@@ -1,0 +1,10 @@
+{
+  "normalized_keys": [
+    "PATH",
+    "PERF_BUILDID_DIR",
+    "PREFIX",
+    "DEBUGINFOD_URLS"
+  ],
+  "after_normalization": [],
+  "all_values_equal": true
+}

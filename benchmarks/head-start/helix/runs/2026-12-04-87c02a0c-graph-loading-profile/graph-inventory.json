@@ -1,0 +1,102 @@
+{
+  "resolution.json": {
+    "bytes": 19493707,
+    "sha256": "40aa959f452fafc31d90bef3b7f38ffc864b9bdcd9692a837f2c19540624027e",
+    "targets": 109,
+    "reencoded_part_bytes": {
+      "schema": 21,
+      "key": 66,
+      "position": 106,
+      "graph": 19430560,
+      "record": 62905
+    },
+    "reencoded_target_field_bytes": {
+      "deferred": 19278159,
+      "deps": 113012,
+      "label": 10682,
+      "capabilities": 7768,
+      "attrs": 5953,
+      "providers": 3667,
+      "kind": 2188,
+      "tools": 2058,
+      "srcs": 14
+    },
+    "reencoded_attribute_value_bytes": {
+      "url": 2730,
+      "refresh": 871,
+      "_default_test_roots": 827,
+      "_workspace_test_inputs": 103,
+      "resolver_inputs": 80
+    },
+    "equal_payload_inventory": {
+      "deferred": {
+        "occurrences": 41,
+        "unique_values": 1,
+        "total_bytes": 19278159,
+        "unique_payload_bytes": 470199
+      },
+      "definition_deps": {
+        "occurrences": 0,
+        "unique_values": 0,
+        "total_bytes": 0,
+        "unique_payload_bytes": 0
+      }
+    }
+  },
+  "deferred-graph.json": {
+    "bytes": 11380775,
+    "sha256": "cb5a59b4a254dcffd73ff3ad327a092c909f5ae005255df0ffc1b820a1dd8215",
+    "targets": 826,
+    "reencoded_part_bytes": {
+      "schema": 25,
+      "key": 66,
+      "loading": 31172,
+      "graph": 10956788,
+      "evidence": 392674
+    },
+    "reencoded_target_field_bytes": {
+      "definition_deps": 10103978,
+      "attrs": 557409,
+      "label": 76972,
+      "capabilities": 35923,
+      "deps": 25920,
+      "dependency_edges": 18334,
+      "srcs": 17743,
+      "providers": 17140,
+      "tools": 14896,
+      "kind": 14111
+    },
+    "reencoded_attribute_value_bytes": {
+      "rustc_env": 199050,
+      "crate_aliases": 41916,
+      "checksum": 33000,
+      "url": 25432,
+      "crate_root": 19022,
+      "_cargo_build_script_flags": 18180,
+      "rustc_flags": 18060,
+      "source": 14300,
+      "cargo_config_env": 12120,
+      "_cargo_profile_flags": 11514,
+      "_affected_srcs": 6126,
+      "features": 5219,
+      "crate_name": 3490,
+      "_affected_mentions_exclude": 3483,
+      "refresh": 3471
+    },
+    "equal_payload_inventory": {
+      "deferred": {
+        "occurrences": 0,
+        "unique_values": 0,
+        "total_bytes": 0,
+        "unique_payload_bytes": 0
+      },
+      "definition_deps": {
+        "occurrences": 758,
+        "unique_values": 255,
+        "total_bytes": 10103978,
+        "unique_payload_bytes": 5192249
+      }
+    }
+  },
+  "scope": "Post-revert cache inventory, not per-round snapshots; reencoded sizes use compact Python JSON, not Rust allocation measurements"
+}

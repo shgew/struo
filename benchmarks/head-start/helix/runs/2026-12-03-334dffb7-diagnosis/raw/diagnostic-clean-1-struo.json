@@ -1,0 +1,23 @@
+{
+  "scenario": "diagnostic-clean",
+  "round": 1,
+  "tool": "struo",
+  "order": 1,
+  "seconds": 64.61503088000018,
+  "status": 0,
+  "started": 1796298509.944663,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/workspace/amp/repo/.amp/in/helix-diagnosis/clean-state/work"
+}

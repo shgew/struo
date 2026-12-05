@@ -1,0 +1,226 @@
+PASS 12 builds, six matching output pairs,20 unprofiled boundaries, four CPU profiles with verified clock alignment
+Steady rounds [1, 3, 4] misses [2]
+{
+  "unprofiled": {
+    "session": {
+      "n": 20,
+      "median": 2.105080008506775,
+      "minimum": 1.9785192012786865,
+      "maximum": 2.8938231468200684
+    },
+    "before_first": {
+      "n": 20,
+      "median": 0.46667051315307617,
+      "minimum": 0.4306168556213379,
+      "maximum": 0.6102111339569092
+    },
+    "command_union": {
+      "n": 20,
+      "median": 1.4410150051116943,
+      "minimum": 1.3601229190826416,
+      "maximum": 2.0365288257598877
+    },
+    "outside_commands": {
+      "n": 20,
+      "median": 0.6618399620056152,
+      "minimum": 0.6177129745483398,
+      "maximum": 0.8594090938568115
+    },
+    "gaps_tail": {
+      "n": 20,
+      "median": 0.1997532844543457,
+      "minimum": 0.16835808753967285,
+      "maximum": 0.25951480865478516
+    },
+    "through_derived": {
+      "n": 20,
+      "median": 0.0909113883972168,
+      "minimum": 0.08386397361755371,
+      "maximum": 0.12980413436889648
+    },
+    "derived_to_settled": {
+      "n": 20,
+      "median": 0.13398098945617676,
+      "minimum": 0.13036394119262695,
+      "maximum": 0.15798687934875488
+    },
+    "through_settled": {
+      "n": 20,
+      "median": 0.22609496116638184,
+      "minimum": 0.21430516242980957,
+      "maximum": 0.28779101371765137
+    },
+    "settled_to_first": {
+      "n": 20,
+      "median": 0.2453700304031372,
+      "minimum": 0.21449589729309082,
+      "maximum": 0.3224201202392578
+    }
+  },
+  "samples": 1000,
+  "overlapping_cpu": {
+    "dependency_inputs": {
+      "samples": 157,
+      "denominator": 1000
+    },
+    "definition_inputs": {
+      "samples": 32,
+      "denominator": 1000
+    },
+    "settled_reader": {
+      "samples": 71,
+      "denominator": 1000
+    },
+    "seed_key": {
+      "samples": 1,
+      "denominator": 1000
+    },
+    "resolution_cache": {
+      "samples": 2,
+      "denominator": 1000
+    },
+    "graph_validation": {
+      "samples": 33,
+      "denominator": 1000
+    },
+    "loading_freshness": {
+      "samples": 28,
+      "denominator": 1000
+    },
+    "source_position": {
+      "samples": 1,
+      "denominator": 1000
+    },
+    "source_persistence": {
+      "samples": 1,
+      "denominator": 1000
+    },
+    "scheduler_initialization": {
+      "samples": 16,
+      "denominator": 1000
+    },
+    "cached_target": {
+      "samples": 35,
+      "denominator": 1000
+    },
+    "json": {
+      "samples": 126,
+      "denominator": 1000
+    },
+    "starlark": {
+      "samples": 31,
+      "denominator": 1000
+    },
+    "graph_target_clone": {
+      "samples": 0,
+      "denominator": 1000
+    },
+    "read_dependency": {
+      "samples": 91,
+      "denominator": 1000
+    },
+    "path_map_lookup": {
+      "samples": 44,
+      "denominator": 1000
+    },
+    "analysis_key": {
+      "samples": 33,
+      "denominator": 1000
+    },
+    "provider_fingerprint": {
+      "samples": 15,
+      "denominator": 1000
+    },
+    "compile_prelude": {
+      "samples": 31,
+      "denominator": 1000
+    },
+    "tracing": {
+      "samples": 12,
+      "denominator": 1000
+    },
+    "blake3": {
+      "samples": 180,
+      "denominator": 1000
+    },
+    "sha256": {
+      "samples": 16,
+      "denominator": 1000
+    },
+    "zstd": {
+      "samples": 96,
+      "denominator": 1000
+    }
+  },
+  "phase_counts": {
+    "through_derived": 79,
+    "within_1ms_boundary": 27,
+    "derived_to_settled": 106,
+    "settled_to_first": 507,
+    "gaps_tail": 137,
+    "commands_running": 143,
+    "pre_session": 1
+  }
+}
+Top application frames [
+  [
+    "struo::dispatch::dispatch_build::{closure#0}",
+    326
+  ],
+  [
+    "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+    326
+  ],
+  [
+    "struo::dispatch::run_command::{closure#0}",
+    326
+  ],
+  [
+    "struo::dispatch::dispatch::{closure#0}::{closure#4}",
+    191
+  ],
+  [
+    "struo::startup::run_cli::{closure#0}",
+    190
+  ],
+  [
+    "struo::main",
+    189
+  ],
+  [
+    "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+    184
+  ],
+  [
+    "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+    184
+  ],
+  [
+    "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+    173
+  ],
+  [
+    "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+    172
+  ],
+  [
+    "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+    149
+  ],
+  [
+    "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+    137
+  ],
+  [
+    "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+    136
+  ],
+  [
+    "struo::commands::graph::analysis::build_one::{closure#0}",
+    134
+  ],
+  [
+    "<core::pin::Pin<alloc::boxed::Box<<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}::{closure#0}>> as core::future::future::Future>::poll",
+    127
+  ]
+]

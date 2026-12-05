@@ -1,0 +1,210 @@
+[1m[92m   Compiling[0m scopeguard v1.2.0
+[1m[92m   Compiling[0m mio v1.2.0
+[1m[92m   Compiling[0m tokio v1.53.2
+[1m[92m   Compiling[0m tracing-core v0.1.36
+[1m[92m   Compiling[0m zerocopy v0.8.48
+[1m[92m   Compiling[0m serde_json v1.0.151
+[1m[92m   Compiling[0m lock_api v0.4.14
+[1m[92m   Compiling[0m chrono v0.4.44
+[1m[92m   Compiling[0m rustix v1.1.4
+[1m[92m   Compiling[0m parking_lot v0.12.5
+[1m[92m   Compiling[0m tracing v0.1.44
+[1m[92m   Compiling[0m spin v0.9.8
+[1m[92m   Compiling[0m vmm-sys-util v0.15.0
+[1m[92m   Compiling[0m zlib-rs v0.6.8
+[1m[92m   Compiling[0m kvm-bindings v0.14.0
+[1m[92m   Compiling[0m nix v0.30.1
+[1m[92m   Compiling[0m vm-memory v0.16.2
+[1m[92m   Compiling[0m futures-intrusive v0.5.0
+[1m[92m   Compiling[0m zstd-safe v7.4.1
+[1m[92m   Compiling[0m lazy_static v1.5.0
+[1m[92m   Compiling[0m flume v0.11.1
+[1m[92m   Compiling[0m crossbeam-channel v0.5.15
+[1m[92m   Compiling[0m rand v0.10.1
+[1m[92m   Compiling[0m ppv-lite86 v0.2.21
+[1m[92m   Compiling[0m flate2 v1.1.11
+[1m[92m   Compiling[0m zstd v0.13.5
+[1m[92m   Compiling[0m sea-query v0.32.7
+[1m[92m   Compiling[0m rand_chacha v0.3.1
+[1m[92m   Compiling[0m rand_chacha v0.9.0
+[1m[92m   Compiling[0m ahash v0.8.12
+[1m[92m   Compiling[0m rand v0.9.4
+[1m[92m   Compiling[0m rand v0.8.6
+[1m[92m   Compiling[0m kvm-ioctls v0.24.0
+[1m[92m   Compiling[0m unty v0.0.4
+[1m[92m   Compiling[0m bincode v2.0.1
+[1m[92m   Compiling[0m msb_krun_utils v0.1.13
+[1m[92m   Compiling[0m hashbrown v0.14.5
+[1m[92m   Compiling[0m tokio-util v0.7.19
+[1m[92m   Compiling[0m tokio-rustls v0.26.4
+[1m[92m   Compiling[0m aws-smithy-async v1.3.1
+[1m[92m   Compiling[0m tokio-stream v0.1.19
+[1m[92m   Compiling[0m aws-smithy-runtime-api v1.22.0
+[1m[92m   Compiling[0m h2 v0.4.14
+[1m[92m   Compiling[0m tower v0.5.3
+[1m[92m   Compiling[0m aws-smithy-schema v1.2.0
+[1m[92m   Compiling[0m sqlx-core v0.8.6
+[1m[92m   Compiling[0m tower-http v0.6.11
+[1m[92m   Compiling[0m aws-credential-types v1.3.1
+[1m[92m   Compiling[0m hyper v1.9.0
+[1m[92m   Compiling[0m sqlx-sqlite v0.8.6
+[1m[92m   Compiling[0m aws-smithy-http v0.64.3
+[1m[92m   Compiling[0m hyper-util v0.1.20
+[1m[92m   Compiling[0m sqlx v0.8.6
+[1m[92m   Compiling[0m sea-query-binder v0.7.0
+[1m[92m   Compiling[0m aws-smithy-observability v0.3.1
+[1m[92m   Compiling[0m aws-sigv4 v1.6.6
+[1m[92m   Compiling[0m aws-types v1.7.0
+[1m[92m   Compiling[0m hyper-rustls v0.27.9
+[1m[92m   Compiling[0m imago v0.2.3
+[1m[92m   Compiling[0m msb_krun_smbios v0.1.13
+[1m[92m   Compiling[0m aws-smithy-http-client v1.5.3
+[1m[92m   Compiling[0m miniz_oxide v0.8.9
+[1m[92m   Compiling[0m derive_more v2.1.1
+[1m[92m   Compiling[0m page_size v0.6.0
+[1m[92m   Compiling[0m msb_krun_arch_gen v0.1.13
+[1m[92m   Compiling[0m sea-orm v1.1.20
+[1m[92m   Compiling[0m msb_krun_arch v0.1.13
+[1m[92m   Compiling[0m reqwest v0.13.5
+[1m[92m   Compiling[0m msb_krun_devices v0.1.13
+[1m[92m   Compiling[0m aws-smithy-json v0.65.1
+[1m[92m   Compiling[0m msb_krun_polly v0.1.13
+[1m[92m   Compiling[0m aws-smithy-runtime v1.16.4
+[1m[92m   Compiling[0m dirs-sys v0.5.0
+[1m[92m   Compiling[0m bzip2-sys v0.1.13+1.0.8
+[1m[92m   Compiling[0m capng v0.2.3
+[1m[92m   Compiling[0m ureq-proto v0.6.0
+[1m[92m   Compiling[0m caps v0.5.6
+[1m[92m   Compiling[0m libloading v0.8.9
+[1m[92m   Compiling[0m konst_macro_rules v0.2.19
+[1m[92m   Compiling[0m virtio-bindings v0.2.7
+[1m[92m   Compiling[0m utf8-zero v0.8.1
+[1m[92m   Compiling[0m aws-smithy-xml v0.64.1
+[1m[92m   Compiling[0m aws-runtime v1.10.4
+[1m[92m   Compiling[0m axum v0.8.9
+[1m[92m   Compiling[0m ureq v3.3.0
+[1m[92m   Compiling[0m konst v0.2.20
+[1m[92m   Compiling[0m msb_krun_vmm v0.1.13
+[1m[92m   Compiling[0m bzip2 v0.5.2
+[1m[92m   Compiling[0m num-bigint-dig v0.8.6
+[1m[92m   Compiling[0m dirs v6.0.0
+[1m[92m   Compiling[0m hyper-timeout v0.5.2
+[1m[92m   Compiling[0m msb_krun_kernel v0.1.13
+[1m[92m   Compiling[0m msb_krun_cpuid v0.1.13
+[1m[92m   Compiling[0m half v2.7.1
+[1m[92m   Compiling[0m linux-loader v0.13.0
+[1m[92m   Compiling[0m tempfile v3.27.0
+[1m[92m   Compiling[0m reflink-copy v0.1.29
+[1m[92m   Compiling[0m ciborium-io v0.2.2
+[1m[92m   Compiling[0m compression-codecs v0.4.38
+[1m[92m   Compiling[0m aws-smithy-query v0.64.0
+[1m[92m   Compiling[0m ciborium-ll v0.2.2
+[1m[92m   Compiling[0m rsa v0.9.10
+[1m[92m   Compiling[0m tonic v0.14.6
+[1m[92m   Compiling[0m microsandbox-utils v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m msb_krun v0.1.13
+[1m[92m   Compiling[0m const_format v0.2.36
+[1m[92m   Compiling[0m async-compression v0.4.42
+[1m[92m   Compiling[0m sea-schema v0.16.2
+[1m[92m   Compiling[0m sharded-slab v0.1.7
+[1m[92m   Compiling[0m xattr v1.6.1
+[1m[92m   Compiling[0m derive_builder v0.20.2
+[1m[92m   Compiling[0m portable-atomic v1.13.1
+[1m[92m   Compiling[0m tracing-log v0.2.0
+[1m[92m   Compiling[0m tracing-serde v0.2.0
+[1m[92m   Compiling[0m strum v0.27.2
+[1m[92m   Compiling[0m nu-ansi-term v0.50.3
+[1m[92m   Compiling[0m lock_free_hashtable v0.1.4
+[1m[92m   Compiling[0m astral-tokio-tar v0.6.2
+[1m[92m   Compiling[0m tracing-subscriber v0.3.23
+[1m[92m   Compiling[0m oci-spec v0.9.0
+[1m[92m   Compiling[0m microsandbox-protocol v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m oci-client v0.16.1
+[1m[92m   Compiling[0m tonic-prost v0.14.6
+[1m[92m   Compiling[0m sea-orm-migration v1.1.20
+[1m[92m   Compiling[0m jsonwebtoken v10.4.0
+[1m[92m   Compiling[0m heapless v0.7.17
+[1m[92m   Compiling[0m olpc-cjson v0.1.4
+[1m[92m   Compiling[0m microsandbox-filesystem v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m quickcheck v1.1.0
+[1m[92m   Compiling[0m ciborium v0.2.2
+[1m[92m   Compiling[0m aws-sdk-sts v1.128.0
+[1m[92m   Compiling[0m aws-sdk-sso v1.122.0
+[1m[92m   Compiling[0m aws-sdk-ssooidc v1.124.0
+[1m[92m   Compiling[0m microsandbox-db v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m reqwest v0.12.28
+[1m[92m   Compiling[0m signal-hook v0.3.18
+[1m[92m   Compiling[0m http-auth v0.1.10
+[1m[92m   Compiling[0m serde_bytes v0.11.19
+[1m[92m   Compiling[0m inotify-sys v0.1.5
+[1m[92m   Compiling[0m rustc-hash v2.1.2
+[1m[92m   Compiling[0m inotify v0.11.1
+[1m[92m   Compiling[0m object_store v0.14.2
+[1m[92m   Compiling[0m schlussel v0.17.1 (https://github.com/tuist/schlussel.git?rev=80a7bc1fc0b68bdc2cd2379b16240ddbfbe0267b#80a7bc1f)
+[1m[92m   Compiling[0m microsandbox-image v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m sorted_vector_map v0.2.1
+[1m[92m   Compiling[0m postcard v1.1.3
+[1m[92m   Compiling[0m microsandbox-runtime v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m signal-hook-mio v0.2.5
+[1m[92m   Compiling[0m aws-config v1.13.3
+[1m[92m   Compiling[0m microsandbox-migration v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m bazel-remote-apis v0.29.0
+[1m[92m   Compiling[0m static_interner v0.1.3
+[1m[92m   Compiling[0m dashmap v6.2.1
+[1m[92m   Compiling[0m fd-lock v4.0.4
+[1m[92m   Compiling[0m microsandbox-metrics v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m rustls-pemfile v2.2.0
+[1m[92m   Compiling[0m notify-types v2.1.0
+[1m[92m   Compiling[0m tungstenite v0.28.0
+[1m[92m   Compiling[0m notify v8.2.0
+[1m[92m   Compiling[0m pagable v0.4.1
+[1m[92m   Compiling[0m microsandbox v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m struo-cas v0.0.0 (/workspace/amp/repo/crates/struo-cas)
+[1m[92m   Compiling[0m crossterm v0.29.0
+[1m[92m   Compiling[0m tokio-tungstenite v0.28.0
+[1m[92m   Compiling[0m tar v0.4.46
+[1m[92m   Compiling[0m hashlink v0.9.1
+[1m[92m   Compiling[0m typed-builder v0.23.2
+[1m[92m   Compiling[0m docker_credential v1.4.0
+[1m[92m   Compiling[0m which v8.0.2
+[1m[92m   Compiling[0m rusqlite v0.32.1
+[1m[92m   Compiling[0m zip v9.4.1
+[1m[92m   Compiling[0m struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+[1m[92m   Compiling[0m lsp-types v0.97.0
+[1m[92m   Compiling[0m starlark_map v0.14.2
+[1m[92m   Compiling[0m alsa-sys v0.4.0
+[1m[92m   Compiling[0m rustyline v14.0.0
+[1m[92m   Compiling[0m starlark_syntax v0.14.2
+[1m[92m   Compiling[0m alsa v0.11.0
+[1m[92m   Compiling[0m debugserver-types v0.5.0
+[1m[92m   Compiling[0m tree-sitter-language v0.1.9
+[1m[92m   Compiling[0m dasp_sample v0.11.0
+[1m[92m   Compiling[0m console v0.16.6
+[1m[92m   Compiling[0m cpal v0.18.2
+[1m[92m   Compiling[0m num-rational v0.4.2
+[1m[92m   Compiling[0m usage-argv v6.12.1
+[1m[92m   Compiling[0m unit-prefix v0.5.2
+[1m[92m   Compiling[0m streaming-iterator v0.1.9
+[1m[92m   Compiling[0m indicatif v0.18.6
+[1m[92m   Compiling[0m tree-sitter v0.27.2
+[1m[92m   Compiling[0m starlark v0.14.2
+[1m[92m   Compiling[0m rodio v0.23.0
+[1m[92m   Compiling[0m tree-sitter-cypher v0.2.6
+[1m[92m   Compiling[0m signal-hook v0.4.6
+[1m[92m   Compiling[0m usage-rs v6.12.1
+[1m[92m   Compiling[0m toon-format v0.7.0
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+[1m[92m   Compiling[0m struo-events-client v0.0.0 (/workspace/amp/repo/crates/struo-events-client)
+[1m[91merror[0m[1m: failed to write /workspace/amp/repo/target/release/build/struo-frontend/681e2f7255c4986a/out/rustcC7uGe9/lib.rmeta: No space left on device (os error 28)[0m
+
+[1m[91merror[0m: could not compile `struo-frontend` (lib) due to 1 previous error
+[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[91merror[0m[1m: failed to write bytecode to /workspace/amp/repo/target/release/build/struo-core/d33a0857ab884b4b/out/struo_core-d33a0857ab884b4b.struo_core.4a3a7b3e490ee1da-cgu.0.rcgu.bc: No space left on device (os error 28)[0m
+
+[1m[91merror[0m: could not compile `struo-core` (lib) due to 1 previous error
+[1m[91merror[0m[1m: failed to write bytecode to /workspace/amp/repo/target/release/build/struo-frontend/c0d44675ad7f92c3/out/struo_frontend-c0d44675ad7f92c3.struo_frontend.25430160a4753c4-cgu.0.rcgu.bc: No space left on device (os error 28)[0m
+
+[1m[91merror[0m: could not compile `struo-frontend` (lib) due to 1 previous error
+[1m[91merror[0m[1m: failed to write bytecode to /workspace/amp/repo/target/release/build/struo-core/fc078798803715df/out/struo_core-fc078798803715df.struo_core.82aed9b8e2c798d7-cgu.0.rcgu.bc: No space left on device (os error 28)[0m
+
+[1m[91merror[0m: could not compile `struo-core` (lib) due to 1 previous error

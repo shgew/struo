@@ -1,0 +1,5 @@
+{
+  "perf_changes_PATH": true,
+  "added_prefix": "/usr/libexec/perf-core:/usr/lib/linux-tools-6.8.0-151:",
+  "classification": "Initial captures confounded by PATH changes; do not pool with normal warm builds"
+}

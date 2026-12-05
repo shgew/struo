@@ -1,0 +1,9 @@
+{
+  "tested_base": "1325ae6a71c19b4bcce8b2b53996ff16f2c4c2bd",
+  "observed_main": "cd7f415c2217c20170d41121cefe8eb1a38ec5db",
+  "observed_utc": "2026-12-04T19:06:21.507227+00:00",
+  "new_main_included": false,
+  "source_worktree": "/home/user/struo-fresh-source",
+  "source_delivery": "detached tested-base worktree, uncommitted and unpushed; root older experimental changes untouched",
+  "publication_note": "New main cd7f415c batch durable small output capture published during final seed build; excluded from tested source and numbers"
+}

@@ -1,0 +1,15 @@
+{"tool": "cargo", "case": "seed", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:checks", "expected": "alpha:checks", "ok": true}
+{"tool": "cargo", "case": "reinstalled", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:checks", "expected": "alpha:checks", "ok": true}
+{"tool": "cargo", "case": "dependency", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "beta:checks", "expected": "beta:checks", "ok": true}
+{"tool": "cargo", "case": "compiler-option", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:no-checks", "expected": "alpha:no-checks", "ok": true}
+{"tool": "cargo", "case": "removed-source", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 101, "memo_reuse_events": 0, "ok": true}
+{"tool": "cargo", "case": "relocated", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:checks", "expected": "alpha:checks", "ok": true}
+{"tool": "cargo", "case": "corrupt-records", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:checks", "expected": "alpha:checks", "ok": true}
+{"tool": "cargo", "case": "unavailable-memos", "argv": ["cargo", "build", "--offline", "--locked", "--bin", "memo-probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:checks", "expected": "alpha:checks", "ok": true}
+Traceback (most recent call last):
+  File "/home/user/struo-memo-source/benchmarks/head-start/helix/runs/2026-12-05-51efc171-shared-memo/controls.py", line 109, in <module>
+    check(tool, case, installed)
+  File "/home/user/struo-memo-source/benchmarks/head-start/helix/runs/2026-12-05-51efc171-shared-memo/controls.py", line 83, in check
+    assert len(artifacts) == 1, artifacts
+           ^^^^^^^^^^^^^^^^^^^
+AssertionError: [PosixPath('/home/user/memo-correctness-state/work/.struo/out/cargo_memo_probe_bin_memo_probe/memo-probe'), PosixPath('/home/user/memo-correctness-state/work/.struo/out/cargo_memo_probe_bin_memo_probe_unit_tests/deps/memo-probe')]

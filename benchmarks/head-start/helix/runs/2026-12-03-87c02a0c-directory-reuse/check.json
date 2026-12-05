@@ -1,0 +1,460 @@
+{
+  "successful_builds": 51,
+  "matching_output_triplets": 17,
+  "semantic_change_and_revert": true,
+  "summary_recomputed": true,
+  "actions": [
+    {
+      "scenario": "fresh",
+      "round": 1,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "fresh",
+      "round": 1,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "leaf",
+      "round": 1,
+      "variant": "baseline",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 17,
+      "materializations": 4818,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 1,
+      "variant": "candidate",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 1,
+      "materializations": 546,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "core",
+      "round": 1,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "core",
+      "round": 1,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "fresh",
+      "round": 2,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "fresh",
+      "round": 2,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "leaf",
+      "round": 2,
+      "variant": "candidate",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 1,
+      "materializations": 546,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 2,
+      "variant": "baseline",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 17,
+      "materializations": 4818,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "core",
+      "round": 2,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "core",
+      "round": 2,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "fresh",
+      "round": 3,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "fresh",
+      "round": 3,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "leaf",
+      "round": 3,
+      "variant": "baseline",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 17,
+      "materializations": 4818,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 3,
+      "variant": "candidate",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 1,
+      "materializations": 546,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "core",
+      "round": 3,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "core",
+      "round": 3,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "fresh",
+      "round": 4,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "fresh",
+      "round": 4,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "leaf",
+      "round": 4,
+      "variant": "candidate",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 1,
+      "materializations": 546,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 4,
+      "variant": "baseline",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 17,
+      "materializations": 4818,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "core",
+      "round": 4,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "core",
+      "round": 4,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "fresh",
+      "round": 5,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "fresh",
+      "round": 5,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "leaf",
+      "round": 5,
+      "variant": "baseline",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 17,
+      "materializations": 4818,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 5,
+      "variant": "candidate",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 1,
+      "materializations": 546,
+      "hit": 841,
+      "expansions": 110,
+      "commands": 4,
+      "miss": 4
+    },
+    {
+      "scenario": "core",
+      "round": 5,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "core",
+      "round": 5,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 837,
+      "expansions": 110,
+      "commands": 8,
+      "miss": 8
+    },
+    {
+      "scenario": "semantic",
+      "round": 1,
+      "variant": "baseline",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 17,
+      "materializations": 4817,
+      "hit": 842,
+      "expansions": 110,
+      "commands": 3,
+      "miss": 3
+    },
+    {
+      "scenario": "semantic",
+      "round": 1,
+      "variant": "candidate",
+      "unique_materialized_paths": 546,
+      "max_materializations_per_path": 1,
+      "materializations": 546,
+      "hit": 842,
+      "expansions": 110,
+      "commands": 3,
+      "miss": 3
+    },
+    {
+      "scenario": "revert",
+      "round": 1,
+      "variant": "baseline",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 17,
+      "materializations": 4820,
+      "hit": 845,
+      "expansions": 110
+    },
+    {
+      "scenario": "revert",
+      "round": 1,
+      "variant": "candidate",
+      "unique_materialized_paths": 548,
+      "max_materializations_per_path": 1,
+      "materializations": 548,
+      "hit": 845,
+      "expansions": 110
+    }
+  ],
+  "paired_ratios": {
+    "fresh": {
+      "cargo": {
+        "ratios": [
+          0.6967041256084295,
+          0.8314171819696622,
+          0.7812846778862417,
+          0.8383312509821337,
+          0.8007040601079762
+        ],
+        "median": 0.8007040601079762
+      },
+      "baseline": {
+        "ratios": [
+          0.8078994041134959,
+          0.9449329815133016,
+          0.9009599871141202,
+          0.9517512124566604,
+          0.8941099228387778
+        ],
+        "median": 0.9009599871141202
+      }
+    },
+    "leaf": {
+      "cargo": {
+        "ratios": [
+          1.0876506391968481,
+          1.0859824471456507,
+          1.0663865809355102,
+          1.1903350459727007,
+          1.1410958511745704
+        ],
+        "median": 1.0876506391968481
+      },
+      "baseline": {
+        "ratios": [
+          0.9015088067066505,
+          0.9470165902777635,
+          0.945565829278368,
+          1.0426335349508986,
+          0.9619009155773046
+        ],
+        "median": 0.9470165902777635
+      }
+    },
+    "core": {
+      "cargo": {
+        "ratios": [
+          1.319780099355178,
+          1.1694616552587243,
+          1.091606804541439,
+          1.5721041424963216,
+          1.2590903466628278
+        ],
+        "median": 1.2590903466628278
+      },
+      "baseline": {
+        "ratios": [
+          1.0091104574155683,
+          0.8875576479843773,
+          0.8321292679500961,
+          1.0448998269900889,
+          0.9036843665059551
+        ],
+        "median": 0.9036843665059551
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round 12
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_graph_solve;struo//modules/all.star._cargo_resolve_manifest_graph;struo//modules/all.star._cargo_resolve_versions 2
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_graph_solve;struo//modules/all.star._cargo_resolve_manifest_graph;struo//modules/all.star._cargo_resolve_versions;struo//modules/all.star._cargo_version_parse 1
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_registry_candidates 2

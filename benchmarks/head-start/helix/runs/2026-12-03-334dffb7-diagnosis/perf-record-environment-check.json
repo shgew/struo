@@ -1,0 +1,11 @@
+{
+  "record_changes": [
+    "DEBUGINFOD_URLS",
+    "PATH",
+    "PERF_BUILDID_DIR",
+    "PREFIX"
+  ],
+  "after_stat_normalization": [
+    "DEBUGINFOD_URLS"
+  ]
+}

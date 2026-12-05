@@ -1,0 +1,22 @@
+Verified 35 successful builds, 17 matching version/help pairs, semantic change/revert, seed check and exact summary
+fresh: n=5/tool Cargo 20.211027s / Struo 43.930161s; ratio of medians 2.173574
+leaf: n=5/tool Cargo 21.610938s / Struo 43.340013s; ratio of medians 2.005467
+core: n=5/tool Cargo 20.389502s / Struo 43.644947s; ratio of medians 2.140560
+seed 0 {'miss': 845} commands 338
+fresh 1 {'hit': 821, 'miss': 24} commands 24
+leaf 1 {'hit': 821, 'miss': 24} commands 24
+core 1 {'hit': 821, 'miss': 24} commands 24
+fresh 2 {'hit': 821, 'miss': 24} commands 24
+leaf 2 {'hit': 821, 'miss': 24} commands 24
+core 2 {'hit': 821, 'miss': 24} commands 24
+fresh 3 {'hit': 821, 'miss': 24} commands 24
+leaf 3 {'hit': 821, 'miss': 24} commands 24
+core 3 {'hit': 821, 'miss': 24} commands 24
+fresh 4 {'hit': 821, 'miss': 24} commands 24
+leaf 4 {'hit': 821, 'miss': 24} commands 24
+core 4 {'hit': 821, 'miss': 24} commands 24
+fresh 5 {'hit': 821, 'miss': 24} commands 24
+leaf 5 {'hit': 821, 'miss': 24} commands 24
+core 5 {'hit': 821, 'miss': 24} commands 24
+semantic 1 {'hit': 821, 'miss': 24} commands 24
+revert 1 {'hit': 821, 'miss': 24} commands 24

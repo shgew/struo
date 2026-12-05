@@ -1,0 +1,124 @@
+Randomized with seed 74242
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+struo cache stats
+  emits a single TOON object under --format toon
+
+graph declared actions
+  runs custom target kind declared actions through the graph command
+
+struo cache gc
+  trims entries unused for longer than the grace period once the cache exceeds STRUO_CACHE_MAX_SIZE
+
+struo query graph-fingerprint
+  changes the digest when a tracked source changes
+
+struo cache gc
+  emits a structured record under --format json
+
+struo cache gc
+  defaults to [local_cache] max_size from struo.toml
+
+graph declared actions
+  keeps later graph actions cached when they skip prior action digests
+
+graph declared actions
+  keeps other outputs of uncached sandboxed actions restorable, so cacheable consumers hit
+
+struo cache gc
+  rejects a malformed size
+
+struo cache gc
+  previews reclaimable space with --dry-run without deleting
+
+graph declared actions
+  uses declared logs as the verdict when a build declares no other artifacts
+
+graph declared actions
+  builds custom target kind declared actions through the graph command
+
+graph declared actions
+  keeps intermediate outputs of uncached sandboxed actions out of the cache
+
+struo query graph-fingerprint
+  discovers both Gradle DSLs without interpreting first-party source bytes
+
+struo cache gc
+  reclaims the whole store under a zero budget
+
+struo query graph-fingerprint
+  excludes source contents from a structure-only digest
+
+struo query graph-fingerprint
+  returns the schema and categorized components
+
+struo query graph-fingerprint
+  changes the digest when the Mise toolchain declaration changes
+
+struo cache stats
+  reports zero counts on an empty workspace
+
+struo cache gc
+  leaves the cache intact when it already fits the budget
+
+struo cache stats
+  counts blobs and actions after an exec
+
+graph declared actions
+  tests custom target kind declared actions through the graph command
+
+struo cache gc
+  rejects a malformed [local_cache] max_size when the manifest loads
+
+struo query graph-fingerprint
+  excludes disposable runtime directories from broad source globs
+
+struo cache stats
+  emits a single JSON object under --format json
+
+graph declared actions
+  caches the effective inherited environment, restores outputs, and honors explicit overrides (FAILED - 1)
+
+struo cache gc
+  is a no-op on an empty workspace
+
+struo query graph-fingerprint
+  produces a stable digest across runs
+
+struo cache gc
+  lets STRUO_CACHE_MAX_SIZE override struo.toml
+
+graph declared actions
+  records evidence for graph build declared actions
+
+struo query graph-fingerprint
+  keeps Gradle projects from installed packages out of the workspace graph
+
+graph declared actions
+  names a declared output an uncached sandboxed action did not produce
+
+graph declared actions
+  verifies build artifacts independently of declared logs nested in directory outputs
+
+struo cache gc
+  warns about a malformed STRUO_CACHE_MAX_SIZE once per check, without failing the command
+
+Examples:
+  1) graph declared actions caches the effective inherited environment, restores outputs, and honors explicit overrides
+     When call exercise_cached_environment
+
+     1.1) The status should be success
+
+            expected: success (zero)
+                 got: failure (non-zero) [status: 1]
+
+          # spec/graph_action_spec.sh:234
+
+Finished in 7.96 seconds (user 7.57 seconds, sys 1.37 seconds)
+34 examples, 1 failure
+
+
+Failure examples / Errors: (Listed here affect your suite's status)
+
+shellspec spec/graph_action_spec.sh:232 # 1) graph declared actions caches the effective inherited environment, restores outputs, and honors explicit overrides FAILED
+

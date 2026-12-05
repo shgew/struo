@@ -1,0 +1,14 @@
+{
+  "time": "2026-12-04T12:41:23.140236+00:00",
+  "interruption": "After all candidate main cells, before semantic-revert pair three; 136 successful builds retained, ten extra controls remain",
+  "archive": "/home/user/helix-benchmark-state/retained-diagnostics/compact-graph/inactive-restoration-store.tar.gz",
+  "archive_sha256": "8c9a343cab8d8fad09c970eb64af773f11ba95e610cce5aeb80cbb484f390f93",
+  "archive_bytes": 284525629,
+  "original": ".amp/in/helix-cache-restore-state/store",
+  "original_du_bytes": 1160225804,
+  "validation": "tar -dzf compares all archived contents and metadata against original; exit zero, empty verification/store-archive-compare.log",
+  "active_state": "Active Struo/native outputs, compiler state and cache untouched; inactive restoration store archived outside timing",
+  "restore": "tar -xzf /home/user/helix-benchmark-state/retained-diagnostics/compact-graph/inactive-restoration-store.tar.gz -C .amp/in/helix-cache-restore-state",
+  "continued_observations": 10,
+  "main_observations_repeated": 0
+}

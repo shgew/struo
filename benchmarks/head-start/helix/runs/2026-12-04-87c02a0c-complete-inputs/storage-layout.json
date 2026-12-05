@@ -1,0 +1,12 @@
+{
+  "reason": "Initial attempt stopped before a timed build at the800MiB disk-safety threshold; all81 successful samples retained separately, not pooled",
+  "cache_path": "/home/user/helix-benchmark-state/cache/struo",
+  "cache_target": "/workspace/amp/repo/.amp/in/helix-active-cache/struo",
+  "retained_binary_directory": "/home/user/helix-benchmark-state/retained-binaries",
+  "archives": {
+    "cache-restore-outputs.tar.zst": "fec3230af09fb749c0661a09a300c6f2bca7612f2eba1d9b78b18fd80f48b7e0",
+    "cache-restore-seed.tar.zst": "d8afe241f09b14146e155ad0e306e2129e7ab92a92c45eec6f70a5c00cf5583f"
+  },
+  "archive_validation": "tar --zstd -df compared both inactive runtime archives with originals before removing unpacked copies; sources and logs retained",
+  "policy": "No cold reset; active native/compiler/output state retained; only cache storage relocated before all replacement blocks"
+}

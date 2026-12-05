@@ -1,0 +1,9 @@
+stable-profile-prime 1 cargo: 2.743061s status=0
+stable-profile-prime 1 struo: 3.598509s status=0
+native-verbose-leaf 1 cargo: 1.615395s status=0
+stable-profile-leaf 1 struo: 19.152733s status=0
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-334dffb7-diagnosis/stable-profile.py", line 66, in <module>
+    assert any(r['fields'].get('message') == 'reused the settled graph' for r in rows)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

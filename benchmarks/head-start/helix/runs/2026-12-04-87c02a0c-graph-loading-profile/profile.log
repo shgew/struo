@@ -1,0 +1,14 @@
+prime 1 cargo: 1.788566s status=0
+prime 1 struo: 4.591551s status=0
+leaf 1 cargo: 2.081766s status=0
+leaf 1 struo: 3.131840s status=0
+leaf 2 struo: 9.830839s status=0
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/profile.py", line 108, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/profile.py", line 94, in main
+    pair("leaf", round_, True)
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/profile.py", line 45, in pair
+    assert messages.count("reused the settled graph") == 1
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

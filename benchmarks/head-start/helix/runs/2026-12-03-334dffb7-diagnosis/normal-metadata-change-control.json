@@ -1,0 +1,40 @@
+[
+  {
+    "edit": "leaf",
+    "before": {
+      ".struo/out/cargo_helix_core/metadata/libhelix_core-CARGO_HELIX_CORE.rmeta": "698489b669a19a61a55a85552f2ad0149a1ef3e327df4719e30331901c9a4b5f",
+      ".struo/out/cargo_helix_term/metadata/libhelix_term-CARGO_HELIX_TERM.rmeta": "4059a8efc79b9cdd21ec2e9368493ee97fecb37036b16a069a7f5f00e19c1519",
+      ".struo/out/cargo_helix_view/metadata/libhelix_view-CARGO_HELIX_VIEW.rmeta": "7ce59bd130bfc455db50a5276bac5c3a9340fb7216fd9047d0212ac267ca58f0",
+      ".struo/out/cargo_helix_tui/metadata/libhelix_tui-CARGO_HELIX_TUI.rmeta": "cc599c06fa1cb5808d0af5634a39c4a3493c102993101e9375581a162e376297",
+      ".struo/out/cargo_helix_dap/metadata/libhelix_dap-CARGO_HELIX_DAP.rmeta": "876df726af5cf37d37452539d09c616ca2f0f2a5908bc92ad5f73f5685f55863",
+      ".struo/out/cargo_helix_lsp/metadata/libhelix_lsp-CARGO_HELIX_LSP.rmeta": "626353320e9c58b408dabc3799587e4e22fc9875e79717066ac8b1f81d2fa5d2"
+    },
+    "after": {
+      ".struo/out/cargo_helix_core/metadata/libhelix_core-CARGO_HELIX_CORE.rmeta": "698489b669a19a61a55a85552f2ad0149a1ef3e327df4719e30331901c9a4b5f",
+      ".struo/out/cargo_helix_term/metadata/libhelix_term-CARGO_HELIX_TERM.rmeta": "4059a8efc79b9cdd21ec2e9368493ee97fecb37036b16a069a7f5f00e19c1519",
+      ".struo/out/cargo_helix_view/metadata/libhelix_view-CARGO_HELIX_VIEW.rmeta": "7ce59bd130bfc455db50a5276bac5c3a9340fb7216fd9047d0212ac267ca58f0",
+      ".struo/out/cargo_helix_tui/metadata/libhelix_tui-CARGO_HELIX_TUI.rmeta": "cc599c06fa1cb5808d0af5634a39c4a3493c102993101e9375581a162e376297",
+      ".struo/out/cargo_helix_dap/metadata/libhelix_dap-CARGO_HELIX_DAP.rmeta": "876df726af5cf37d37452539d09c616ca2f0f2a5908bc92ad5f73f5685f55863",
+      ".struo/out/cargo_helix_lsp/metadata/libhelix_lsp-CARGO_HELIX_LSP.rmeta": "626353320e9c58b408dabc3799587e4e22fc9875e79717066ac8b1f81d2fa5d2"
+    }
+  },
+  {
+    "edit": "core",
+    "before": {
+      ".struo/out/cargo_helix_core/metadata/libhelix_core-CARGO_HELIX_CORE.rmeta": "698489b669a19a61a55a85552f2ad0149a1ef3e327df4719e30331901c9a4b5f",
+      ".struo/out/cargo_helix_term/metadata/libhelix_term-CARGO_HELIX_TERM.rmeta": "4059a8efc79b9cdd21ec2e9368493ee97fecb37036b16a069a7f5f00e19c1519",
+      ".struo/out/cargo_helix_view/metadata/libhelix_view-CARGO_HELIX_VIEW.rmeta": "7ce59bd130bfc455db50a5276bac5c3a9340fb7216fd9047d0212ac267ca58f0",
+      ".struo/out/cargo_helix_tui/metadata/libhelix_tui-CARGO_HELIX_TUI.rmeta": "cc599c06fa1cb5808d0af5634a39c4a3493c102993101e9375581a162e376297",
+      ".struo/out/cargo_helix_dap/metadata/libhelix_dap-CARGO_HELIX_DAP.rmeta": "876df726af5cf37d37452539d09c616ca2f0f2a5908bc92ad5f73f5685f55863",
+      ".struo/out/cargo_helix_lsp/metadata/libhelix_lsp-CARGO_HELIX_LSP.rmeta": "626353320e9c58b408dabc3799587e4e22fc9875e79717066ac8b1f81d2fa5d2"
+    },
+    "after": {
+      ".struo/out/cargo_helix_core/metadata/libhelix_core-CARGO_HELIX_CORE.rmeta": "698489b669a19a61a55a85552f2ad0149a1ef3e327df4719e30331901c9a4b5f",
+      ".struo/out/cargo_helix_term/metadata/libhelix_term-CARGO_HELIX_TERM.rmeta": "4059a8efc79b9cdd21ec2e9368493ee97fecb37036b16a069a7f5f00e19c1519",
+      ".struo/out/cargo_helix_view/metadata/libhelix_view-CARGO_HELIX_VIEW.rmeta": "7ce59bd130bfc455db50a5276bac5c3a9340fb7216fd9047d0212ac267ca58f0",
+      ".struo/out/cargo_helix_tui/metadata/libhelix_tui-CARGO_HELIX_TUI.rmeta": "cc599c06fa1cb5808d0af5634a39c4a3493c102993101e9375581a162e376297",
+      ".struo/out/cargo_helix_dap/metadata/libhelix_dap-CARGO_HELIX_DAP.rmeta": "876df726af5cf37d37452539d09c616ca2f0f2a5908bc92ad5f73f5685f55863",
+      ".struo/out/cargo_helix_lsp/metadata/libhelix_lsp-CARGO_HELIX_LSP.rmeta": "626353320e9c58b408dabc3799587e4e22fc9875e79717066ac8b1f81d2fa5d2"
+    }
+  }
+]

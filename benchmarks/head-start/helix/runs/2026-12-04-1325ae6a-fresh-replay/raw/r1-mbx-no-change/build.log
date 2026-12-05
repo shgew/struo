@@ -1,0 +1,25 @@
+   Compiling helix-loader v25.7.1 (/home/user/fresh-cache-bench/work/helix-loader)
+   Compiling helix-stdx v25.7.1 (/home/user/fresh-cache-bench/work/helix-stdx)
+   Compiling helix-parsec v25.7.1 (/home/user/fresh-cache-bench/work/helix-parsec)
+   Compiling helix-event v25.7.1 (/home/user/fresh-cache-bench/work/helix-event)
+   Compiling helix-dap-types v25.7.1 (/home/user/fresh-cache-bench/work/helix-dap-types)
+   Compiling helix-lsp-types v0.95.1 (/home/user/fresh-cache-bench/work/helix-lsp-types)
+   Compiling helix-core v25.7.1 (/home/user/fresh-cache-bench/work/helix-core)
+   Compiling helix-term v25.7.1 (/home/user/fresh-cache-bench/work/helix-term)
+   Compiling helix-lsp v25.7.1 (/home/user/fresh-cache-bench/work/helix-lsp)
+   Compiling helix-vcs v25.7.1 (/home/user/fresh-cache-bench/work/helix-vcs)
+   Compiling helix-dap v25.7.1 (/home/user/fresh-cache-bench/work/helix-dap)
+   Compiling helix-view v25.7.1 (/home/user/fresh-cache-bench/work/helix-view)
+   Compiling helix-tui v25.7.1 (/home/user/fresh-cache-bench/work/helix-tui)
+mbx[warning]: the cache disk is nearly full: 1.4 GiB free at /home/user/fresh-cache-bench/cache-mbx/actions, and storing more would leave less than the 2.0 GiB reserve; the build goes on, but results it compiles from here are not cached. Free space or run `mbx gc`, or lower `gc.store_reserve_size` (MBX_GC_STORE_RESERVE_SIZE)
+    Finished `dev` profile [unoptimized] target(s) in 1.79s
+mbx[cache]: object cache: 18 hits, 2 misses; 0 B downloaded, 0 B uploaded, 112.3 MiB stored locally
+mbx[cache]: 2.02s session; 13.17s estimated compiler time avoided (summed across compilations)
+mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above
+mbx[gc]: an earlier background collection (finished 2026-12-04 18:06 UTC): 1.4 GiB free on the disk holding /home/user/fresh-cache-bench/cache-mbx, under the 5.0 GiB minimum; collecting private state and managed targets past their budgets, then shared cache objects if the cache disk is short
+mbx[gc]: an earlier background collection (finished 2026-12-04 18:06 UTC): kept 1 target directories in use by running commands
+mbx[gc]: an earlier background collection (finished 2026-12-04 18:06 UTC): removed 0 learned incremental units and 0 checkout directories (0 B logical); 18 units (260.8 MiB logical) remain
+mbx[gc]: an earlier background collection (finished 2026-12-04 18:06 UTC): kept 18 learned incremental units used by active builds (1 active checkouts)
+mbx[gc]: an earlier background collection (finished 2026-12-04 18:06 UTC): kept 1 target directories in use by running commands
+mbx[gc]: an earlier background collection (finished 2026-12-04 18:06 UTC): evicted 2117 shared cache objects and 325 action results below gc.max_size because the disk was under gc.min_free_size (982.8 MiB logical freed)
+mbx[savings]: disposed of 1.3 GiB logical without being asked. that is rather the point.

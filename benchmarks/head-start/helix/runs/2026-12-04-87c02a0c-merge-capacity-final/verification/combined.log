@@ -1,0 +1,27 @@
+PASS before: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS before: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS candidate: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS after: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+unchanged {'before': {'cargo': 0.093113, 'struo': 0.011339}, 'candidate': {'cargo': 0.087958, 'struo': 0.010242}, 'after': {'cargo': 0.085901, 'struo': 0.010409}}
+leaf {'before': {'cargo': 1.756256, 'struo': 2.391237}, 'candidate': {'cargo': 1.759405, 'struo': 2.407192}, 'after': {'cargo': 1.684524, 'struo': 2.321429}}
+core {'before': {'cargo': 2.613288, 'struo': 1.457147}, 'candidate': {'cargo': 2.587997, 'struo': 1.517402}, 'after': {'cargo': 3.278699, 'struo': 1.683465}}
+leaf elapsed boundary medians {'before': {'session': 2.379364490509033, 'before_first': 0.5114209651947021, 'command_union': 1.6461399793624878, 'outside_commands': 0.7158191204071045, 'through_derived': 0.1001894474029541, 'through_settled': 0.24278247356414795, 'derived_to_settled': 0.14177215099334717, 'settled_to_first': 0.27102041244506836, 'gaps_tail': 0.21036136150360107}, 'candidate': {'session': 2.39337694644928, 'before_first': 0.5527344942092896, 'command_union': 1.6410576105117798, 'outside_commands': 0.7710955142974854, 'through_derived': 0.09859442710876465, 'through_settled': 0.2372274398803711, 'derived_to_settled': 0.13930165767669678, 'settled_to_first': 0.31594395637512207, 'gaps_tail': 0.20871949195861816}, 'after': {'session': 2.3097214698791504, 'before_first': 0.49593400955200195, 'command_union': 1.6041173934936523, 'outside_commands': 0.6883165836334229, 'through_derived': 0.09719252586364746, 'through_settled': 0.23740994930267334, 'derived_to_settled': 0.13950765132904053, 'settled_to_first': 0.2565561532974243, 'gaps_tail': 0.20293354988098145}}
+PASS offline: 438 builds,219 matching output pairs,15 semantic changes/reverts; summaries, traces, graph inventories and source provenance
+PASS before: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS before: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS candidate: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS after: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+unchanged {'before': {'cargo': 0.088542, 'struo': 0.010519}, 'candidate': {'cargo': 0.087613, 'struo': 0.010557}, 'after': {'cargo': 0.080693, 'struo': 0.009923}}
+leaf {'before': {'cargo': 2.123944, 'struo': 2.898066}, 'candidate': {'cargo': 1.979915, 'struo': 2.662181}, 'after': {'cargo': 1.564232, 'struo': 2.220139}}
+core {'before': {'cargo': 3.058458, 'struo': 1.648365}, 'candidate': {'cargo': 2.743153, 'struo': 1.58161}, 'after': {'cargo': 2.541241, 'struo': 1.444752}}
+leaf elapsed boundary medians {'before': {'session': 2.884289503097534, 'before_first': 0.5853874683380127, 'command_union': 2.063953995704651, 'outside_commands': 0.8019615411758423, 'through_derived': 0.1168900728225708, 'through_settled': 0.26565253734588623, 'derived_to_settled': 0.15364611148834229, 'settled_to_first': 0.318727970123291, 'gaps_tail': 0.21540534496307373}, 'candidate': {'session': 2.6494964361190796, 'before_first': 0.5655405521392822, 'command_union': 1.8676655292510986, 'outside_commands': 0.7630164623260498, 'through_derived': 0.11296939849853516, 'through_settled': 0.2675706148147583, 'derived_to_settled': 0.15263664722442627, 'settled_to_first': 0.2942054271697998, 'gaps_tail': 0.21497714519500732}, 'after': {'session': 2.2090920209884644, 'before_first': 0.4769759178161621, 'command_union': 1.558455467224121, 'outside_commands': 0.6778333187103271, 'through_derived': 0.09233438968658447, 'through_settled': 0.2302330732345581, 'derived_to_settled': 0.1384364366531372, 'settled_to_first': 0.24830198287963867, 'gaps_tail': 0.20021426677703857}}
+PASS offline: 438 builds,219 matching output pairs,15 semantic changes/reverts; summaries, traces, graph inventories and source provenance
+PASS combined: 1,314 successful builds,657 matching output pairs; rejected cache trial and superseded prototype retained separately; known integration and prototype lint/source-guard failures preserved

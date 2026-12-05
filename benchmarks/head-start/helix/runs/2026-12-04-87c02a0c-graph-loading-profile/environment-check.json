@@ -1,0 +1,9 @@
+{
+  "full_child_environment_equal": true,
+  "restored": [
+    "PATH",
+    "DEBUGINFOD_URLS",
+    "PERF_BUILDID_DIR",
+    "PREFIX"
+  ]
+}

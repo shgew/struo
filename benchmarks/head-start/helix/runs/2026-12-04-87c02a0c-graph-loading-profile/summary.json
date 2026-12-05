@@ -1,0 +1,59 @@
+{
+  "scope": "Instrumented diagnostics and controls only, not new benchmark statistics; no cross-tool ratios or interrupted-pair matching",
+  "cells": {
+    "prime/cargo": {
+      "n": 1,
+      "median": 1.7885664880013792,
+      "minimum": 1.7885664880013792,
+      "maximum": 1.7885664880013792
+    },
+    "prime/struo": {
+      "n": 1,
+      "median": 4.591551062992949,
+      "minimum": 4.591551062992949,
+      "maximum": 4.591551062992949
+    },
+    "leaf/cargo": {
+      "n": 6,
+      "median": 1.9988092384992342,
+      "minimum": 1.9269110499953968,
+      "maximum": 2.081765868002549
+    },
+    "leaf/struo": {
+      "n": 7,
+      "median": 2.8746999289942323,
+      "minimum": 2.7613477510021767,
+      "maximum": 9.830838620997383
+    },
+    "initial-missing-native/cargo": {
+      "n": 1,
+      "median": 1.717811572001665,
+      "minimum": 1.717811572001665,
+      "maximum": 1.717811572001665
+    },
+    "resume-prime/cargo": {
+      "n": 1,
+      "median": 0.09125913100433536,
+      "minimum": 0.09125913100433536,
+      "maximum": 0.09125913100433536
+    },
+    "resume-prime/struo": {
+      "n": 1,
+      "median": 1.6066348509993986,
+      "minimum": 1.6066348509993986,
+      "maximum": 1.6066348509993986
+    },
+    "revert/cargo": {
+      "n": 1,
+      "median": 1.7052999549996457,
+      "minimum": 1.7052999549996457,
+      "maximum": 1.7052999549996457
+    },
+    "revert/struo": {
+      "n": 1,
+      "median": 1.5672829100003582,
+      "minimum": 1.5672829100003582,
+      "maximum": 1.5672829100003582
+    }
+  }
+}

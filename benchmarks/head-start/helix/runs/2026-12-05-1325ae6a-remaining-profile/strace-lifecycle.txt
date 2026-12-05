@@ -1,0 +1,1 @@
+The build completed in 31.7 seconds under strace. strace -f then waited for the detached change-tracker child. Sent SIGTERM to verified disposable tracker PID 28289 after the build; the resulting total duration and aggregated waits are not a benchmark observation.

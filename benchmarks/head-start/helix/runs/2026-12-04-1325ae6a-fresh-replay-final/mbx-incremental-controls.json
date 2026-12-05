@@ -1,0 +1,28 @@
+{
+  "reported": {
+    "r2-mbx-commit-term": 0,
+    "r4-mbx-commit-term": 0,
+    "r1-mbx-commit-term": 0,
+    "r1-mbx-commit-core": 0,
+    "r3-mbx-commit-term": 0,
+    "r3-mbx-commit-core": 0,
+    "r2-mbx-commit-core": 0,
+    "r0-mbx-commit-core": 0,
+    "r0-mbx-commit-term": 0,
+    "r0-mbx-semantic": 0,
+    "r0-mbx-semantic-revert": 0,
+    "seed-mbx": 0,
+    "r5-mbx-commit-core": 0,
+    "r4-mbx-commit-core": 0,
+    "r5-mbx-commit-term": 0
+  },
+  "all_hit_summaries_without_incremental_line": [
+    "r5-mbx-no-change",
+    "r1-mbx-no-change",
+    "r0-mbx-no-change",
+    "r4-mbx-no-change",
+    "r3-mbx-no-change",
+    "r2-mbx-no-change"
+  ],
+  "total_explicitly_reported_fetched_compilations": 0
+}

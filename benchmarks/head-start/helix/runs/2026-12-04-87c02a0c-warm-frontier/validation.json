@@ -1,0 +1,9 @@
+{
+  "paired_version_help": true,
+  "novel_semantic_versions": 5,
+  "semantic_reverts": 5,
+  "observations": 146,
+  "source_and_binary_hashes_unchanged": true,
+  "dependency_option_removed_source_controls": false,
+  "full_editor_behavior": false
+}

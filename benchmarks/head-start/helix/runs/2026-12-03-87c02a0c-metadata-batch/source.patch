@@ -1,0 +1,36 @@
+diff --git a/crates/struo-frontend/prelude/cargo_graph.star b/crates/struo-frontend/prelude/cargo_graph.star
+index 28a09adf..5677b614 100644
+--- a/crates/struo-frontend/prelude/cargo_graph.star
++++ b/crates/struo-frontend/prelude/cargo_graph.star
+@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
+         requests = {key: dict(request, git = True, key = key)}
+     else:
+         requests = {}
+-        for name in ["", request["name"]]:
++        for name in [""] + [item["name"] for item in answer["requests"]]:
+             key = _json_encode([source, name])
+             if key not in seen:
+                 requests[key] = {"source": source, "name": name}
+diff --git a/crates/struo-frontend/prelude/cargo_solver.star b/crates/struo-frontend/prelude/cargo_solver.star
+index 8926530e..240bfda0 100644
+--- a/crates/struo-frontend/prelude/cargo_solver.star
++++ b/crates/struo-frontend/prelude/cargo_solver.star
+@@ -213,7 +213,17 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         request = state["pending"].pop()
+         last_request = request[2]
+         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
++            missing = {"name": last_request["name"], "source": last_request["source"]}
++            requests = [missing]
++            if last_request["source"].startswith(("registry+", "sparse+")):
++                names = {last_request["name"]: True}
++                for _, _, sibling in reversed(state["pending"]):
++                    if not _cargo_solver_spend(budget, 1 + len(sibling["name"]) + len(sibling["source"])):
++                        return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
++                    if sibling["source"] == missing["source"] and sibling["name"] not in names and (sibling["name"], sibling["source"]) not in metadata_available:
++                        requests.append({"name": sibling["name"], "source": sibling["source"]})
++                        names[sibling["name"]] = True
++            return {"status": "needs_metadata", "request": missing, "requests": requests}
+         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+         if candidates == None:
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))

@@ -1,0 +1,72 @@
+{
+  "no-change": {
+    "before": {
+      "n": 5,
+      "median_build": 6.176,
+      "median_total": 6.448,
+      "range_total": [
+        5.52,
+        7.847
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 5.935,
+      "median_total": 6.17,
+      "range_total": [
+        5.635,
+        7.369999999999999
+      ]
+    },
+    "median_paired_ratio": 0.9871668311944718,
+    "after_wins": 4,
+    "ratio_of_total_medians": 0.9568858560794044
+  },
+  "commit-term": {
+    "before": {
+      "n": 5,
+      "median_build": 18.448,
+      "median_total": 18.726,
+      "range_total": [
+        16.055,
+        22.666999999999998
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 18.511,
+      "median_total": 18.774,
+      "range_total": [
+        18.106,
+        21.173
+      ]
+    },
+    "median_paired_ratio": 1.0037068872891373,
+    "after_wins": 2,
+    "ratio_of_total_medians": 1.0025632809996796
+  },
+  "commit-core": {
+    "before": {
+      "n": 5,
+      "median_build": 17.851,
+      "median_total": 18.073999999999998,
+      "range_total": [
+        16.084,
+        20.674
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 17.806,
+      "median_total": 18.045,
+      "range_total": [
+        16.111,
+        19.168000000000003
+      ]
+    },
+    "median_paired_ratio": 1.0016786868938077,
+    "after_wins": 2,
+    "ratio_of_total_medians": 0.9983954852273986
+  }
+}
+PASS: 32 builds, 15 alternating pairs, exact commits, help and action counts

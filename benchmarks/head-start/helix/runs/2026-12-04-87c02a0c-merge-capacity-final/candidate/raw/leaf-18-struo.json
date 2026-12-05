@@ -1,0 +1,23 @@
+{
+  "scenario": "leaf",
+  "round": 18,
+  "tool": "struo",
+  "order": 1,
+  "seconds": 2.9007417100001476,
+  "status": 0,
+  "started": 1796402402.313051,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo-merge-capacity-final",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

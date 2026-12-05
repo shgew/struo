@@ -1,0 +1,23 @@
+{
+  "no-change": {
+    "reduction_percent": 70.976353928299,
+    "fixed_over_mbx": 5.17687074829932,
+    "median_paired_fixed_over_baseline": 0.28475210477081386,
+    "wins_over_baseline": 5,
+    "wins_over_mbx": 0
+  },
+  "commit-term": {
+    "reduction_percent": 51.829463999144096,
+    "fixed_over_mbx": 3.723382261732479,
+    "median_paired_fixed_over_baseline": 0.4296155928532755,
+    "wins_over_baseline": 5,
+    "wins_over_mbx": 0
+  },
+  "commit-core": {
+    "reduction_percent": 53.06737029282702,
+    "fixed_over_mbx": 3.6674137158225015,
+    "median_paired_fixed_over_baseline": 0.4619823686347291,
+    "wins_over_baseline": 5,
+    "wins_over_mbx": 0
+  }
+}

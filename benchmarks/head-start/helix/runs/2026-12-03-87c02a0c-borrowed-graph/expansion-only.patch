@@ -1,0 +1,287 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
+index 6a49c395..7b73b668 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
+@@ -42,7 +42,7 @@ impl BuildScheduler<'_> {
+         let targets = self.targets.clone();
+         let mut reachable = self.reachable.clone();
+         extend_reachable(
+-            &targets,
++            |id| targets.get(id).map(AsRef::as_ref),
+             &mut reachable,
+             &self.context.analyzer,
+             !self.resolve_only,
+@@ -69,7 +69,7 @@ impl BuildScheduler<'_> {
+                 .clone(),
+             expanding: HashSet::new(),
+         };
+-        validate_keys(&state.targets)?;
++        validate_keys(state.targets.values().map(AsRef::as_ref))?;
+         loop {
+             if self.resolve_only
+                 && state
+@@ -275,24 +275,30 @@ impl DeferredState {
+                 &self.builds.outcomes,
+             );
+         }
+-        let mut candidate = self.targets.clone();
+-        let additions =
+-            self.expansion_additions(target, result.targets, producers, &mut candidate)?;
++        let additions = self.expansion_additions(target, result.targets, producers)?;
+         let mut next_reachable = self.reachable.clone();
+         extend_reachable(
+-            &candidate,
++            |id| {
++                additions
++                    .get(id)
++                    .or_else(|| self.targets.get(id))
++                    .map(AsRef::as_ref)
++            },
+             &mut next_reachable,
+             &scheduler.context.analyzer,
+             !scheduler.resolve_only,
+         )?;
+-        let graph = candidate
+-            .values()
+-            .map(|target| target.as_ref().clone())
+-            .collect::<Vec<_>>();
++        let graph = || {
++            self.targets
++                .iter()
++                .filter(|(id, _)| !additions.contains_key(*id))
++                .map(|(_, target)| target.as_ref())
++                .chain(additions.values().map(AsRef::as_ref))
++        };
+         if let Some(diagnostic) = scheduler
+             .context
+             .analyzer
+-            .validate_graph(&scheduler.context.workspace, &graph)
++            .validate_graph(&scheduler.context.workspace, graph())
+             .into_iter()
+             .find(|diagnostic| {
+                 diagnostic
+@@ -303,13 +309,17 @@ impl DeferredState {
+         {
+             return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
+         }
+-        self.targets = candidate;
++        validate_keys(graph())?;
++        self.targets.extend(
++            additions
++                .iter()
++                .map(|(id, target)| (id.clone(), Arc::clone(target))),
++        );
+         self.expanded.insert(key.clone(), fingerprint);
+         anyhow::ensure!(
+             self.targets.len() <= 100_000,
+             "deferred graph exceeds 100000 targets"
+         );
+-        validate_keys(&self.targets)?;
+         self.reachable = next_reachable;
+         let previous = std::mem::take(&mut self.builds.outcomes);
+         self.builds = BuildState::new(
+@@ -341,7 +351,6 @@ impl DeferredState {
+         target: &GraphTarget,
+         emitted_targets: Vec<GraphTarget>,
+         producers: &[String],
+-        candidate: &mut HashMap<String, Arc<GraphTarget>>,
+     ) -> Result<HashMap<String, Arc<GraphTarget>>> {
+         let expansion = target
+             .deferred
+@@ -398,8 +407,7 @@ impl DeferredState {
+             emitted.definition_deps.sort();
+             emitted.definition_deps.dedup();
+             let emitted = Arc::new(emitted);
+-            additions.insert(id.clone(), emitted.clone());
+-            candidate.insert(id, emitted);
++            additions.insert(id, emitted);
+         }
+         Ok(additions)
+     }
+@@ -479,9 +487,9 @@ fn same_expansion(left: &DeferredExpansion, right: &DeferredExpansion) -> bool {
+     std::ptr::eq(left, right) || left == right
+ }
+ 
+-fn validate_keys(targets: &HashMap<String, Arc<GraphTarget>>) -> Result<()> {
++fn validate_keys<'a>(targets: impl IntoIterator<Item = &'a GraphTarget>) -> Result<()> {
+     let mut keys = HashMap::new();
+-    for target in targets.values() {
++    for target in targets {
+         let Some(expansion) = target.deferred.as_deref() else {
+             continue;
+         };
+@@ -496,17 +504,15 @@ fn validate_keys(targets: &HashMap<String, Arc<GraphTarget>>) -> Result<()> {
+     Ok(())
+ }
+ 
+-fn extend_reachable(
+-    targets: &HashMap<String, Arc<GraphTarget>>,
++fn extend_reachable<'a>(
++    get: impl Fn(&str) -> Option<&'a GraphTarget>,
+     reachable: &mut HashSet<String>,
+     analyzer: &struo_frontend::analysis::AnalysisEngine,
+     include_build_deps: bool,
+ ) -> Result<()> {
+     let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
+     while let Some(id) = pending.pop() {
+-        let target = targets
+-            .get(&id)
+-            .with_context(|| format!("unresolved promised target `{id}`"))?;
++        let target = get(&id).with_context(|| format!("unresolved promised target `{id}`"))?;
+         super::super::ensure_graph_target_valid(target)?;
+         let build_deps = target
+             .deferred
+@@ -516,7 +522,7 @@ fn extend_reachable(
+             .into_iter()
+             .flatten();
+         for dependency in target.dependency_ids().chain(build_deps) {
+-            let target = targets.get(dependency).with_context(|| {
++            let target = get(dependency).with_context(|| {
+                 format!("unresolved promised target `{dependency}` required by `{id}`")
+             })?;
+             if (target.deferred.is_some() || analyzer.target_kind_has_impl(&target.kind))
+@@ -737,17 +743,17 @@ project = target_kind(resolver = _seed)
+             Arc::new(target)
+         };
+         let shared = Arc::new(request.clone());
+-        let mut targets = HashMap::from([
++        let mut targets: HashMap<String, _> = HashMap::from([
+             ("a".into(), target("a", shared.clone())),
+             ("b".into(), target("b", shared)),
+         ]);
+-        validate_keys(&targets).unwrap();
++        validate_keys(targets.values().map(AsRef::as_ref)).unwrap();
+         targets.insert("b".into(), target("b", Arc::new(request.clone())));
+-        validate_keys(&targets).unwrap();
++        validate_keys(targets.values().map(AsRef::as_ref)).unwrap();
+         let mut changed = request;
+         changed.request.args["source"] = "changed".into();
+         targets.insert("b".into(), target("b", Arc::new(changed)));
+-        assert!(validate_keys(&targets)
++        assert!(validate_keys(targets.values().map(AsRef::as_ref))
+             .unwrap_err()
+             .to_string()
+             .contains("conflicting expansion key"));
+diff --git a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+index 768a27ac..16fd1c29 100644
+--- a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
++++ b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+@@ -7,7 +7,11 @@ pub struct ExpandedGraph {
+ }
+ 
+ impl AnalysisEngine {
+-    pub fn validate_graph(&self, workspace: &Path, graph: &[GraphTarget]) -> Vec<Diagnostic> {
++    pub fn validate_graph<'a>(
++        &self,
++        workspace: &Path,
++        graph: impl IntoIterator<Item = &'a GraphTarget>,
++    ) -> Vec<Diagnostic> {
+         crate::workspace_validator::validate_graph(
+             workspace,
+             graph,
+diff --git a/crates/struo-frontend/src/workspace_validator.rs b/crates/struo-frontend/src/workspace_validator.rs
+index cfd3d3d9..26156756 100644
+--- a/crates/struo-frontend/src/workspace_validator.rs
++++ b/crates/struo-frontend/src/workspace_validator.rs
+@@ -19,27 +19,28 @@ pub fn validate_workspace_graph(
+     Ok(validate_graph(workspace, graph, &schemas))
+ }
+ 
+-pub(crate) fn validate_graph(
++pub(crate) fn validate_graph<'a>(
+     workspace: &Path,
+-    graph: &[GraphTarget],
++    graph: impl IntoIterator<Item = &'a GraphTarget>,
+     schemas: &[TargetKindSchema],
+ ) -> Vec<Diagnostic> {
++    let graph = graph.into_iter().collect::<Vec<_>>();
+     let mut diagnostics = graph
+         .iter()
+         .flat_map(|target| target.diagnostics.clone())
+         .collect::<Vec<_>>();
+     let targets = graph
+         .iter()
+-        .map(|target| (target.label.id.as_str(), target))
++        .map(|target| (target.label.id.as_str(), *target))
+         .collect::<BTreeMap<_, _>>();
+ 
+-    validate_unique_ids(graph, &mut diagnostics);
+-    validate_target_schemas(graph, schemas, &mut diagnostics);
+-    validate_target_attributes(graph, schemas, &targets, &mut diagnostics);
+-    validate_dependencies(graph, schemas, &targets, &mut diagnostics);
+-    validate_visibility(graph, &targets, &mut diagnostics);
+-    validate_sources(workspace, graph, &mut diagnostics);
+-    validate_cycles(graph, &targets, &mut diagnostics);
++    validate_unique_ids(&graph, &mut diagnostics);
++    validate_target_schemas(&graph, schemas, &mut diagnostics);
++    validate_target_attributes(&graph, schemas, &targets, &mut diagnostics);
++    validate_dependencies(&graph, schemas, &targets, &mut diagnostics);
++    validate_visibility(&graph, &targets, &mut diagnostics);
++    validate_sources(workspace, &graph, &mut diagnostics);
++    validate_cycles(&graph, &targets, &mut diagnostics);
+     diagnostics.sort_by(|left, right| {
+         (&left.target, &left.attribute, &left.code, &left.message).cmp(&(
+             &right.target,
+@@ -53,7 +54,7 @@ pub(crate) fn validate_graph(
+ }
+ 
+ fn validate_target_attributes(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+@@ -134,7 +135,7 @@ fn target_attribute_values(value: &AttrValue) -> Vec<&str> {
+ }
+ 
+ fn validate_target_schemas(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+@@ -172,7 +173,7 @@ fn validate_target_schemas(
+     }
+ }
+ 
+-fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
++fn validate_unique_ids(graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+     let mut seen = BTreeSet::new();
+     for target in graph {
+         if !seen.insert(target.label.id.as_str()) {
+@@ -190,7 +191,7 @@ fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>)
+ }
+ 
+ fn validate_dependencies(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+@@ -414,7 +415,7 @@ fn validate_dependency_role(
+ }
+ 
+ fn validate_visibility(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+@@ -549,7 +550,7 @@ fn visibility_repair_for(consumer: &GraphTarget) -> String {
+     }
+ }
+ 
+-fn validate_sources(workspace: &Path, graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
++fn validate_sources(workspace: &Path, graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+     for target in graph {
+         for source in &target.srcs {
+             let package = if source.starts_with(".struo/") {
+@@ -600,7 +601,7 @@ fn source_diagnostic(target: &GraphTarget, source: &str, message: &str) -> Diagn
+ }
+ 
+ fn validate_cycles(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {

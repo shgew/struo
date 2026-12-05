@@ -1,0 +1,16 @@
+{
+  "project": "Helix",
+  "results": "benchmarks/head-start/helix/runs/2026-12-03-9cbebd57-cache-restore",
+  "warm_controls": "benchmarks/head-start/helix/runs/2026-12-03-283af68e-recovery/accepted-summary.json",
+  "private_controls": "benchmarks/head-start/helix/runs/2026-12-03-9cbebd57-cache-focus/accepted-summary.json",
+  "variant": "restored",
+  "sample_count": 5,
+  "source_commit": "9cbebd571412f7b9af0484468f806508716caa5c",
+  "helix_commit": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+  "scenes": [
+    {"scenario":"fresh", "title":"fresh checkout · unchanged sources", "label":"unchanged sources", "speed":4},
+    {"scenario":"leaf", "title":"fresh checkout · leaf edit", "label":"leaf comment edit", "speed":4},
+    {"scenario":"core", "title":"fresh checkout · core edit", "label":"core comment edit", "speed":4}
+  ],
+  "video": {"fps":30,"controls_seconds":8}
+}

@@ -1,0 +1,37 @@
+{
+  "original-worktree": {
+    "expected": "ea0f4e4a43d18eb47fded94050c02ee22d5f6080a3fd634366249e64be71e983",
+    "actual": "ea0f4e4a43d18eb47fded94050c02ee22d5f6080a3fd634366249e64be71e983",
+    "ok": true
+  },
+  "prior-candidate": {
+    "expected": "0ca6a4d66735edb8028decda7d7a7b04a70d64c4454eb80f346c7801a83a9239",
+    "actual": "0ca6a4d66735edb8028decda7d7a7b04a70d64c4454eb80f346c7801a83a9239",
+    "ok": true
+  },
+  "restored_archives": {
+    "mise": {
+      "compare_exit": 0,
+      "log": "mise-restoration.log"
+    },
+    "registry": {
+      "compare_exit": 0,
+      "log": "registry-restoration.log"
+    },
+    "diagnostics": {
+      "compare_exit": 0,
+      "log": "diagnostics-restoration.log"
+    },
+    "cache": {
+      "compare_exit": 0,
+      "log": "cache-restoration.log"
+    },
+    "analysis": {
+      "compare_exit": 0,
+      "log": "analysis-restoration.log"
+    }
+  },
+  "cache_aliases_same_inode": true,
+  "temporary_backups_removed": true,
+  "benchmark_outputs_removed": true
+}

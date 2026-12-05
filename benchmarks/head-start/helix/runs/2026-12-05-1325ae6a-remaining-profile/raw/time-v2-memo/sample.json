@@ -1,0 +1,18 @@
+{
+  "label": "time-v2-memo",
+  "memo": true,
+  "profiled": false,
+  "seconds": 5.506171262008138,
+  "system_diagnostic": "rusage",
+  "user_cpu_seconds": 5.53819,
+  "system_cpu_seconds": 3.62129,
+  "restore_seconds": 0.23840288999781478,
+  "exit": 0,
+  "actions": 845,
+  "missed": 0,
+  "reused": 21,
+  "expanded": 0,
+  "artifact_version": "helix 25.07.1 (d19f4436)",
+  "artifact_ok": true,
+  "free_bytes": 1315577856
+}

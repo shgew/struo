@@ -1,0 +1,13 @@
+{
+  "perf_changes": [
+    "PATH",
+    "PERF_BUILDID_DIR",
+    "PREFIX"
+  ],
+  "after_normalization": [],
+  "normalized_keys": [
+    "PATH",
+    "PERF_BUILDID_DIR",
+    "PREFIX"
+  ]
+}

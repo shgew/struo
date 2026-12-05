@@ -1,0 +1,17 @@
+{
+  "before": {
+    "n": 3,
+    "median_build": 5.069,
+    "median_total": 5.254
+  },
+  "quiet": {
+    "n": 3,
+    "median_build": 5.133,
+    "median_total": 5.314
+  },
+  "quiet_threads": {
+    "tokio_threads": 37,
+    "processes": 10,
+    "other_threads": 1
+  }
+}

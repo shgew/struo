@@ -1,0 +1,32 @@
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 48.39s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m tests/prelude.rs (target/release/build/struo-frontend/b17748b24d6a04f9/out/prelude-b17748b24d6a04f9)
+
+running 1 test
+test cargo_solver::registry::cargo_registry_discovers_metadata_beyond_known_active_branches ... FAILED
+
+failures:
+
+---- cargo_solver::registry::cargo_registry_discovers_metadata_beyond_known_active_branches stdout ----
+
+thread 'cargo_solver::registry::cargo_registry_discovers_metadata_beyond_known_active_branches' (20926) panicked at crates/struo-frontend/tests/prelude/cargo_solver/registry.rs:27:5:
+assertion `left == right` failed
+  left: "(\"needs_metadata\", [\"missing\"], \"needs_metadata\", [], True)"
+ right: "(\"needs_metadata\", [\"missing\", \"leaf\"], \"resolved\", [(\"known\", \"1.0.0\"), (\"leaf\", \"1.0.0\"), (\"missing\", \"1.0.0\"), (\"transit\", \"1.0.0\")], True)"
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::string::String, &str>
+   4: <prelude::cargo_solver::registry::cargo_registry_discovers_metadata_beyond_known_active_branches::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    cargo_solver::registry::cargo_registry_discovers_metadata_beyond_known_active_branches
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1206 filtered out; finished in 0.22s
+
+[1m[91merror[0m: test failed, to rerun pass `-p struo-frontend --test prelude`

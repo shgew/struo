@@ -1,0 +1,38 @@
+[
+  [
+    "556fdcced3e3 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\nffffffffffffffff [unknown] ([unknown])",
+    148
+  ],
+  [
+    "556fdcced519 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\nffffffffffffffff [unknown] ([unknown])",
+    7
+  ],
+  [
+    "556fdcced3e3 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbe8a46a tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::ingest_impl<struo_cas::remote::RemoteReader, (alloc::sync::Arc<std::sync::poison::mutex::Mutex<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>>, tokio::sync::semaphore::OwnedSemaphorePermit, struo_cas::budget::Reservation, struo_cas::budget::Reservation)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd3714cd std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd376f14 <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbc8dc83 <std::sys::thread::unix::Thread>::new::thread_start (/home/user/helix-benchmark-state/struo-directory-reuse)\n7f76aa49cb63 [unknown] (/usr/lib/x86_64-linux-gnu/libc.so.6)",
+    3
+  ],
+  [
+    "556fdcced3e3 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbe8a46a tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::ingest_impl<struo_cas::remote::RemoteReader, (alloc::sync::Arc<std::sync::poison::mutex::Mutex<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>>, tokio::sync::semaphore::OwnedSemaphorePermit, struo_cas::budget::Reservation, struo_cas::budget::Reservation)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd3714cd std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd376f14 <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} (/home/user/helix-benchmark-state/struo-directory-reuse)\nffffffffffffffff [unknown] ([unknown])",
+    3
+  ],
+  [
+    "556fdcced3fa struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbe8a46a tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::ingest_impl<struo_cas::remote::RemoteReader, (alloc::sync::Arc<std::sync::poison::mutex::Mutex<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>>, tokio::sync::semaphore::OwnedSemaphorePermit, struo_cas::budget::Reservation, struo_cas::budget::Reservation)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd3714cd std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd376f14 <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbc8dc83 <std::sys::thread::unix::Thread>::new::thread_start (/home/user/helix-benchmark-state/struo-directory-reuse)\n7f76aa49cb63 [unknown] (/usr/lib/x86_64-linux-gnu/libc.so.6)",
+    2
+  ],
+  [
+    "556fdcced3b2 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\nffffffffffffffff [unknown] ([unknown])",
+    1
+  ],
+  [
+    "556fdcced2f7 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbe8a46a tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::ingest_impl<struo_cas::remote::RemoteReader, (alloc::sync::Arc<std::sync::poison::mutex::Mutex<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>>, tokio::sync::semaphore::OwnedSemaphorePermit, struo_cas::budget::Reservation, struo_cas::budget::Reservation)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd3714cd std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd376f14 <std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbc8dc83 <std::sys::thread::unix::Thread>::new::thread_start (/home/user/helix-benchmark-state/struo-directory-reuse)\n7f76aa49cb63 [unknown] (/usr/lib/x86_64-linux-gnu/libc.so.6)",
+    1
+  ],
+  [
+    "556fdcced3e3 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbe8a46a tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::ingest_impl<struo_cas::remote::RemoteReader, (alloc::sync::Arc<std::sync::poison::mutex::Mutex<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>>, tokio::sync::semaphore::OwnedSemaphorePermit, struo_cas::budget::Reservation, struo_cas::budget::Reservation)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule> (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdd3714cd std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()> (/home/user/helix-benchmark-state/struo-directory-reuse)\nffffffffffffffff [unknown] ([unknown])",
+    1
+  ],
+  [
+    "556fdcced3b2 struo_cas::store::stream::encode (/home/user/helix-benchmark-state/struo-directory-reuse)\n556fdbe8a46a tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::ingest_impl<struo_cas::remote::RemoteReader, (alloc::sync::Arc<std::sync::poison::mutex::Mutex<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>>, tokio::sync::semaphore::OwnedSemaphorePermit, struo_cas::budget::Reservation, struo_cas::budget::Reservation)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule> (/home/user/helix-benchmark-state/struo-directory-reuse)\nffffffffffffffff [unknown] ([unknown])",
+    1
+  ]
+]

@@ -1,0 +1,188 @@
+{
+  "baseline": {
+    "no-change": {
+      "build": {
+        "n": 5,
+        "median": 30.976,
+        "minimum": 28.058,
+        "maximum": 35.872
+      },
+      "unpack": {
+        "n": 5,
+        "median": 0.204,
+        "minimum": 0.185,
+        "maximum": 0.33
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 31.18,
+        "minimum": 28.278,
+        "maximum": 36.202
+      }
+    },
+    "commit-term": {
+      "build": {
+        "n": 5,
+        "median": 43.245,
+        "minimum": 40.746,
+        "maximum": 44.324
+      },
+      "unpack": {
+        "n": 5,
+        "median": 0.201,
+        "minimum": 0.189,
+        "maximum": 0.242
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 43.434,
+        "minimum": 40.944,
+        "maximum": 44.531
+      }
+    },
+    "commit-core": {
+      "build": {
+        "n": 5,
+        "median": 41.548,
+        "minimum": 39.238,
+        "maximum": 44.046
+      },
+      "unpack": {
+        "n": 5,
+        "median": 0.215,
+        "minimum": 0.168,
+        "maximum": 0.223
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 41.771,
+        "minimum": 39.458,
+        "maximum": 44.241
+      }
+    }
+  },
+  "struo": {
+    "no-change": {
+      "build": {
+        "n": 5,
+        "median": 5.456,
+        "minimum": 5.054,
+        "maximum": 5.583
+      },
+      "unpack": {
+        "n": 5,
+        "median": 0.245,
+        "minimum": 0.233,
+        "maximum": 0.298
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 5.7540000000000004,
+        "minimum": 5.299,
+        "maximum": 5.8180000000000005
+      }
+    },
+    "commit-term": {
+      "build": {
+        "n": 5,
+        "median": 16.772,
+        "minimum": 15.667,
+        "maximum": 17.786
+      },
+      "unpack": {
+        "n": 5,
+        "median": 0.258,
+        "minimum": 0.216,
+        "maximum": 0.295
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 17.029999999999998,
+        "minimum": 15.883,
+        "maximum": 18.081000000000003
+      }
+    },
+    "commit-core": {
+      "build": {
+        "n": 5,
+        "median": 16.874,
+        "minimum": 15.349,
+        "maximum": 18.134
+      },
+      "unpack": {
+        "n": 5,
+        "median": 0.234,
+        "minimum": 0.197,
+        "maximum": 0.292
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 17.122,
+        "minimum": 15.546,
+        "maximum": 18.426000000000002
+      }
+    }
+  },
+  "mbx": {
+    "no-change": {
+      "build": {
+        "n": 5,
+        "median": 0.808,
+        "minimum": 0.507,
+        "maximum": 0.906
+      },
+      "unpack": {
+        "n": 5,
+        "median": 2.059,
+        "minimum": 1.458,
+        "maximum": 2.956
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 2.868,
+        "minimum": 1.9649999999999999,
+        "maximum": 3.7439999999999998
+      }
+    },
+    "commit-term": {
+      "build": {
+        "n": 5,
+        "median": 3.936,
+        "minimum": 3.862,
+        "maximum": 5.184
+      },
+      "unpack": {
+        "n": 5,
+        "median": 2.311,
+        "minimum": 1.398,
+        "maximum": 2.459
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 6.2509999999999994,
+        "minimum": 5.334,
+        "maximum": 7.643000000000001
+      }
+    },
+    "commit-core": {
+      "build": {
+        "n": 5,
+        "median": 4.472,
+        "minimum": 4.094,
+        "maximum": 5.01
+      },
+      "unpack": {
+        "n": 5,
+        "median": 2.103,
+        "minimum": 1.364,
+        "maximum": 2.322
+      },
+      "unpack_plus_build": {
+        "n": 5,
+        "median": 6.367000000000001,
+        "minimum": 6.021000000000001,
+        "maximum": 7.321
+      }
+    }
+  }
+}

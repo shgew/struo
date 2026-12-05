@@ -1,0 +1,1375 @@
+{
+  "fresh": {
+    "session_seconds": 17.884443998336792,
+    "before_first_command_seconds": null,
+    "command_union_seconds": 0,
+    "commands": [],
+    "hits_misses": {
+      "hit": 845
+    },
+    "expansions": 110,
+    "first_expansion_seconds": 0.8053011894226074,
+    "last_expansion_seconds": 15.883018016815186,
+    "materializations": 548,
+    "unique_paths": 548,
+    "all_user_cpu_samples": 1653,
+    "struo_user_cpu_samples": 1651,
+    "pre_command_samples": 1653,
+    "overlapping_cpu_attribution": {
+      "graph_expansion": {
+        "samples": 642,
+        "percent_all": 38.83847549909256,
+        "percent_struo": 38.885523924894
+      },
+      "graph_application": {
+        "samples": 304,
+        "percent_all": 18.39080459770115,
+        "percent_struo": 18.413082980012113
+      },
+      "scheduler_rebuild": {
+        "samples": 64,
+        "percent_all": 3.8717483363581366,
+        "percent_struo": 3.8764385221078133
+      },
+      "cas_stream_encode": {
+        "samples": 167,
+        "percent_all": 10.102843315184513,
+        "percent_struo": 10.115081768625076
+      },
+      "output_check": {
+        "samples": 5,
+        "percent_all": 0.3024803387779794,
+        "percent_struo": 0.30284675953967294
+      },
+      "output_description": {
+        "samples": 4,
+        "percent_all": 0.24198427102238354,
+        "percent_struo": 0.24227740763173833
+      },
+      "restore_prefetch": {
+        "samples": 53,
+        "percent_all": 3.206291591046582,
+        "percent_struo": 3.210175651120533
+      }
+    },
+    "commands_by_sample": {
+      "struo-directory": 431,
+      "tokio-rt-worker": 1220,
+      "rustc": 2
+    }
+  },
+  "leaf": {
+    "session_seconds": 22.702173948287964,
+    "before_first_command_seconds": 16.476579904556274,
+    "command_union_seconds": 5.568634986877441,
+    "commands": [
+      {
+        "identifier": "cargo_helix_term:build-script",
+        "start": 16.476579904556274,
+        "end": 16.479214906692505,
+        "duration_ms": "2"
+      },
+      {
+        "identifier": "cargo_helix_term:rustc",
+        "start": 16.586359977722168,
+        "end": 21.67478084564209,
+        "duration_ms": "5088"
+      },
+      {
+        "identifier": "cargo_helix_term_bin_hx:build-script",
+        "start": 21.93980383872986,
+        "end": 21.941545963287354,
+        "duration_ms": "1"
+      },
+      {
+        "identifier": "cargo_helix_term_bin_hx:rustc",
+        "start": 22.03974199295044,
+        "end": 22.515578985214233,
+        "duration_ms": "475"
+      }
+    ],
+    "hits_misses": {
+      "hit": 841,
+      "miss": 4
+    },
+    "expansions": 110,
+    "first_expansion_seconds": 0.8224859237670898,
+    "last_expansion_seconds": 15.377387046813965,
+    "materializations": 546,
+    "unique_paths": 546,
+    "all_user_cpu_samples": 2439,
+    "struo_user_cpu_samples": 1591,
+    "pre_command_samples": 1553,
+    "overlapping_cpu_attribution": {
+      "graph_expansion": {
+        "samples": 584,
+        "percent_all": 23.944239442394423,
+        "percent_struo": 36.70647391577624
+      },
+      "graph_application": {
+        "samples": 302,
+        "percent_all": 12.382123821238212,
+        "percent_struo": 18.981772470144563
+      },
+      "scheduler_rebuild": {
+        "samples": 66,
+        "percent_all": 2.706027060270603,
+        "percent_struo": 4.14833438089252
+      },
+      "cas_stream_encode": {
+        "samples": 149,
+        "percent_all": 6.109061090610906,
+        "percent_struo": 9.365179132620993
+      },
+      "output_check": {
+        "samples": 6,
+        "percent_all": 0.24600246002460024,
+        "percent_struo": 0.3771213073538655
+      },
+      "output_description": {
+        "samples": 5,
+        "percent_all": 0.2050020500205002,
+        "percent_struo": 0.3142677561282212
+      },
+      "restore_prefetch": {
+        "samples": 63,
+        "percent_all": 2.5830258302583027,
+        "percent_struo": 3.9597737272155875
+      }
+    },
+    "commands_by_sample": {
+      "struo-directory": 438,
+      "tokio-rt-worker": 1153,
+      "rustc": 451,
+      "opt cgu.00": 22,
+      "opt cgu.15": 32,
+      "opt cgu.01": 21,
+      "opt cgu.14": 20,
+      "opt cgu.02": 20,
+      "opt cgu.13": 19,
+      "opt cgu.03": 19,
+      "opt cgu.12": 27,
+      "opt cgu.04": 32,
+      "opt cgu.11": 16,
+      "opt cgu.05": 18,
+      "opt cgu.10": 26,
+      "opt cgu.06": 15,
+      "opt cgu.09": 24,
+      "opt cgu.07": 22,
+      "opt cgu.08": 21,
+      "opt cgu.0": 1,
+      "opt cgu.8": 1,
+      "opt cgu.1": 1,
+      "opt cgu.7": 1,
+      "opt cgu.2": 1,
+      "opt cgu.6": 1,
+      "opt cgu.3": 1,
+      "opt cgu.5": 1,
+      "opt cgu.4": 1,
+      "rust-lld": 34
+    },
+    "native_units": 325,
+    "native_helix_units": [
+      {
+        "i": 136,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": " build-script",
+        "features": [],
+        "start": 3.74,
+        "duration": 0.16,
+        "unblocked_units": [
+          135
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 135,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "run-custom-build",
+        "target": " build-script (run)",
+        "features": [],
+        "start": 3.89,
+        "duration": 0.01,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 141,
+        "name": "helix-stdx",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 4.39,
+        "duration": 0.5,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          138
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.17
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.17,
+              "end": 0.5
+            }
+          ]
+        ]
+      },
+      {
+        "i": 133,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 5.34,
+        "duration": 0.89,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.31
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.31,
+              "end": 0.89
+            }
+          ]
+        ]
+      },
+      {
+        "i": 139,
+        "name": "helix-parsec",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 5.92,
+        "duration": 0.08,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          129
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.06
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.06,
+              "end": 0.08
+            }
+          ]
+        ]
+      },
+      {
+        "i": 129,
+        "name": "helix-core",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 6.0,
+        "duration": 2.78,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 1.44
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 1.44,
+              "end": 2.78
+            }
+          ]
+        ]
+      },
+      {
+        "i": 140,
+        "name": "helix-stdx",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 7.24,
+        "duration": 0.54,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.18
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.18,
+              "end": 0.54
+            }
+          ]
+        ]
+      },
+      {
+        "i": 132,
+        "name": "helix-event",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 7.45,
+        "duration": 0.22,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.1
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.1,
+              "end": 0.22
+            }
+          ]
+        ]
+      },
+      {
+        "i": 138,
+        "name": "helix-lsp-types",
+        "version": "0.95.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "default"
+        ],
+        "start": 7.46,
+        "duration": 3.96,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          137
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 3.82
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 3.82,
+              "end": 3.96
+            }
+          ]
+        ]
+      },
+      {
+        "i": 131,
+        "name": "helix-dap-types",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 7.5,
+        "duration": 0.8,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          130
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.77
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.77,
+              "end": 0.8
+            }
+          ]
+        ]
+      },
+      {
+        "i": 134,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 7.63,
+        "duration": 0.79,
+        "unblocked_units": [
+          145
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.3
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.3,
+              "end": 0.79
+            }
+          ]
+        ]
+      },
+      {
+        "i": 130,
+        "name": "helix-dap",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 8.27,
+        "duration": 0.7,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.37
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.37,
+              "end": 0.7
+            }
+          ]
+        ]
+      },
+      {
+        "i": 145,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": " build-script",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 8.42,
+        "duration": 0.14,
+        "unblocked_units": [
+          144
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 144,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "run-custom-build",
+        "target": " build-script (run)",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 8.56,
+        "duration": 0.0,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 147,
+        "name": "helix-vcs",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "git",
+          "gix"
+        ],
+        "start": 8.66,
+        "duration": 0.42,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.25
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.25,
+              "end": 0.42
+            }
+          ]
+        ]
+      },
+      {
+        "i": 137,
+        "name": "helix-lsp",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 11.28,
+        "duration": 1.03,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          148
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.67
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.67,
+              "end": 1.03
+            }
+          ]
+        ]
+      },
+      {
+        "i": 148,
+        "name": "helix-view",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "crossterm",
+          "default",
+          "term",
+          "termina"
+        ],
+        "start": 11.95,
+        "duration": 2.01,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          146
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 1.65
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 1.65,
+              "end": 2.01
+            }
+          ]
+        ]
+      },
+      {
+        "i": 146,
+        "name": "helix-tui",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "crossterm",
+          "termina"
+        ],
+        "start": 13.61,
+        "duration": 0.46,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          142
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.37
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.37,
+              "end": 0.46
+            }
+          ]
+        ]
+      },
+      {
+        "i": 142,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 13.98,
+        "duration": 6.11,
+        "unblocked_units": [
+          143
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 4.54
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 4.54,
+              "end": 6.11
+            }
+          ]
+        ]
+      },
+      {
+        "i": 143,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": " hx \"bin\"",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 20.09,
+        "duration": 0.59,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      }
+    ]
+  },
+  "core": {
+    "session_seconds": 25.43025493621826,
+    "before_first_command_seconds": 16.000535011291504,
+    "command_union_seconds": 8.653388977050781,
+    "commands": [
+      {
+        "identifier": "cargo_helix_core:rustc",
+        "start": 16.000535011291504,
+        "end": 17.2111759185791,
+        "duration_ms": "1210"
+      },
+      {
+        "identifier": "cargo_helix_vcs:rustc",
+        "start": 17.303838968276978,
+        "end": 17.524640798568726,
+        "duration_ms": "220"
+      },
+      {
+        "identifier": "cargo_helix_dap:rustc",
+        "start": 17.29320979118347,
+        "end": 17.673048973083496,
+        "duration_ms": "379"
+      },
+      {
+        "identifier": "cargo_helix_lsp:rustc",
+        "start": 17.317548990249634,
+        "end": 18.140119791030884,
+        "duration_ms": "822"
+      },
+      {
+        "identifier": "cargo_helix_view:rustc",
+        "start": 18.197808980941772,
+        "end": 19.51969599723816,
+        "duration_ms": "1321"
+      },
+      {
+        "identifier": "cargo_helix_tui:rustc",
+        "start": 19.579298973083496,
+        "end": 19.836046934127808,
+        "duration_ms": "256"
+      },
+      {
+        "identifier": "cargo_helix_term:rustc",
+        "start": 19.87407684326172,
+        "end": 24.461695909500122,
+        "duration_ms": "4587"
+      },
+      {
+        "identifier": "cargo_helix_term_bin_hx:rustc",
+        "start": 24.7953679561615,
+        "end": 25.22495198249817,
+        "duration_ms": "429"
+      }
+    ],
+    "hits_misses": {
+      "hit": 837,
+      "miss": 8
+    },
+    "expansions": 110,
+    "first_expansion_seconds": 0.8151149749755859,
+    "last_expansion_seconds": 15.161329984664917,
+    "materializations": 548,
+    "unique_paths": 548,
+    "all_user_cpu_samples": 2929,
+    "struo_user_cpu_samples": 1577,
+    "pre_command_samples": 1474,
+    "overlapping_cpu_attribution": {
+      "graph_expansion": {
+        "samples": 620,
+        "percent_all": 21.16763400477979,
+        "percent_struo": 39.315155358275206
+      },
+      "graph_application": {
+        "samples": 298,
+        "percent_all": 10.174120860361898,
+        "percent_struo": 18.896639188332276
+      },
+      "scheduler_rebuild": {
+        "samples": 77,
+        "percent_all": 2.6288835780129736,
+        "percent_struo": 4.882688649334179
+      },
+      "cas_stream_encode": {
+        "samples": 141,
+        "percent_all": 4.813929668828952,
+        "percent_struo": 8.941027266962587
+      },
+      "output_check": {
+        "samples": 5,
+        "percent_all": 0.1707067258449983,
+        "percent_struo": 0.31705770450221943
+      },
+      "output_description": {
+        "samples": 4,
+        "percent_all": 0.13656538067599863,
+        "percent_struo": 0.2536461636017755
+      },
+      "restore_prefetch": {
+        "samples": 44,
+        "percent_all": 1.502219187435985,
+        "percent_struo": 2.790107799619531
+      }
+    },
+    "commands_by_sample": {
+      "struo-directory": 435,
+      "tokio-rt-worker": 1142,
+      "rustc": 780,
+      "opt cgu.00": 35,
+      "opt cgu.15": 40,
+      "opt cgu.01": 30,
+      "opt cgu.14": 25,
+      "opt cgu.02": 31,
+      "opt cgu.13": 27,
+      "opt cgu.03": 30,
+      "opt cgu.04": 43,
+      "opt cgu.12": 36,
+      "opt cgu.11": 25,
+      "opt cgu.05": 26,
+      "opt cgu.10": 36,
+      "opt cgu.06": 26,
+      "opt cgu.09": 35,
+      "opt cgu.07": 32,
+      "opt cgu.08": 33,
+      "opt cgu.0": 3,
+      "opt cgu.8": 2,
+      "opt cgu.1": 4,
+      "opt cgu.7": 3,
+      "opt cgu.6": 3,
+      "opt cgu.3": 2,
+      "opt cgu.5": 3,
+      "opt cgu.4": 3,
+      "opt cgu.2": 1,
+      "rust-lld": 38
+    },
+    "native_units": 325,
+    "native_helix_units": [
+      {
+        "i": 136,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": " build-script",
+        "features": [],
+        "start": 3.95,
+        "duration": 0.19,
+        "unblocked_units": [
+          135
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 135,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "run-custom-build",
+        "target": " build-script (run)",
+        "features": [],
+        "start": 4.15,
+        "duration": 0.01,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 140,
+        "name": "helix-stdx",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 4.45,
+        "duration": 0.64,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.18
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.18,
+              "end": 0.64
+            }
+          ]
+        ]
+      },
+      {
+        "i": 134,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 5.64,
+        "duration": 0.91,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.33
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.33,
+              "end": 0.91
+            }
+          ]
+        ]
+      },
+      {
+        "i": 139,
+        "name": "helix-parsec",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 6.23,
+        "duration": 0.09,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          129
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.07
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.07,
+              "end": 0.09
+            }
+          ]
+        ]
+      },
+      {
+        "i": 129,
+        "name": "helix-core",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 6.38,
+        "duration": 3.18,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 1.68
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 1.68,
+              "end": 3.18
+            }
+          ]
+        ]
+      },
+      {
+        "i": 141,
+        "name": "helix-stdx",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 7.68,
+        "duration": 0.6,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.18
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.18,
+              "end": 0.6
+            }
+          ]
+        ]
+      },
+      {
+        "i": 132,
+        "name": "helix-event",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 8.07,
+        "duration": 0.23,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.12
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.12,
+              "end": 0.23
+            }
+          ]
+        ]
+      },
+      {
+        "i": 131,
+        "name": "helix-dap-types",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 8.11,
+        "duration": 0.96,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          130
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.91
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.91,
+              "end": 0.96
+            }
+          ]
+        ]
+      },
+      {
+        "i": 138,
+        "name": "helix-lsp-types",
+        "version": "0.95.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "default"
+        ],
+        "start": 8.17,
+        "duration": 4.2,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          137
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 4.05
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 4.05,
+              "end": 4.2
+            }
+          ]
+        ]
+      },
+      {
+        "i": 133,
+        "name": "helix-loader",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 8.31,
+        "duration": 0.89,
+        "unblocked_units": [
+          145
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.34
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.34,
+              "end": 0.89
+            }
+          ]
+        ]
+      },
+      {
+        "i": 130,
+        "name": "helix-dap",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 9.02,
+        "duration": 0.64,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.46
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.46,
+              "end": 0.64
+            }
+          ]
+        ]
+      },
+      {
+        "i": 145,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": " build-script",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 9.2,
+        "duration": 0.14,
+        "unblocked_units": [
+          144
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 144,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "run-custom-build",
+        "target": " build-script (run)",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 9.34,
+        "duration": 0.0,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      },
+      {
+        "i": 147,
+        "name": "helix-vcs",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "git",
+          "gix"
+        ],
+        "start": 9.68,
+        "duration": 0.4,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.26
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.26,
+              "end": 0.4
+            }
+          ]
+        ]
+      },
+      {
+        "i": 137,
+        "name": "helix-lsp",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [],
+        "start": 12.22,
+        "duration": 1.12,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          148
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.74
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.74,
+              "end": 1.12
+            }
+          ]
+        ]
+      },
+      {
+        "i": 148,
+        "name": "helix-view",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "crossterm",
+          "default",
+          "term",
+          "termina"
+        ],
+        "start": 12.96,
+        "duration": 2.0,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          146
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 1.65
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 1.65,
+              "end": 2.0
+            }
+          ]
+        ]
+      },
+      {
+        "i": 146,
+        "name": "helix-tui",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "crossterm",
+          "termina"
+        ],
+        "start": 14.61,
+        "duration": 0.42,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [
+          142
+        ],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 0.35
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 0.35,
+              "end": 0.42
+            }
+          ]
+        ]
+      },
+      {
+        "i": 142,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": "",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 14.96,
+        "duration": 6.0,
+        "unblocked_units": [
+          143
+        ],
+        "unblocked_rmeta_units": [],
+        "sections": [
+          [
+            "frontend",
+            {
+              "start": 0.0,
+              "end": 4.27
+            }
+          ],
+          [
+            "codegen",
+            {
+              "start": 4.27,
+              "end": 6.0
+            }
+          ]
+        ]
+      },
+      {
+        "i": 143,
+        "name": "helix-term",
+        "version": "25.7.1",
+        "mode": "todo",
+        "target": " hx \"bin\"",
+        "features": [
+          "default",
+          "git"
+        ],
+        "start": 20.97,
+        "duration": 0.62,
+        "unblocked_units": [],
+        "unblocked_rmeta_units": [],
+        "sections": null
+      }
+    ]
+  }
+}

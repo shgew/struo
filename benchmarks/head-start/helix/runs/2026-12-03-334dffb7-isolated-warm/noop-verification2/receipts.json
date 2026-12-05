@@ -1,0 +1,107 @@
+[
+  {
+    "round": 0,
+    "scenario": "prime",
+    "receipt_reused": true
+  },
+  {
+    "round": 1,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 2,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 3,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 4,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 5,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 6,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 7,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 8,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 9,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 10,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 11,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 12,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 13,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 14,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 15,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 16,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 17,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 18,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 19,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  },
+  {
+    "round": 20,
+    "scenario": "unchanged",
+    "receipt_reused": true
+  }
+]

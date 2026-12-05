@@ -1,0 +1,296 @@
+{
+  "('seed', 'baseline', 'no-change', 0)": {
+    "actions": 845,
+    "misses": 845,
+    "materializations": 4005,
+    "unique_materialized_paths": 267,
+    "expansions": 281
+  },
+  "('seed', 'struo', 'no-change', 0)": {
+    "actions": 845,
+    "misses": 845,
+    "materializations": 0,
+    "unique_materialized_paths": 0,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'no-change', 0)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 4820,
+    "unique_materialized_paths": 548,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'no-change', 0)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 548,
+    "unique_materialized_paths": 548,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-term', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-term', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-core', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-core', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'semantic', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'semantic', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'semantic-revert', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'semantic-revert', 0)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'no-change', 1)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 4820,
+    "unique_materialized_paths": 548,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'no-change', 1)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 548,
+    "unique_materialized_paths": 548,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-term', 1)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-term', 1)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-core', 1)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-core', 1)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'struo', 'no-change', 2)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 548,
+    "unique_materialized_paths": 548,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'no-change', 2)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 4820,
+    "unique_materialized_paths": 548,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-term', 2)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-term', 2)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-core', 2)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-core', 2)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'baseline', 'no-change', 3)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 4820,
+    "unique_materialized_paths": 548,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'no-change', 3)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 548,
+    "unique_materialized_paths": 548,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-term', 3)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-term', 3)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-core', 3)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-core', 3)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'struo', 'no-change', 4)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 548,
+    "unique_materialized_paths": 548,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'no-change', 4)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 4820,
+    "unique_materialized_paths": 548,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-term', 4)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-term', 4)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-core', 4)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-core', 4)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'baseline', 'no-change', 5)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 4820,
+    "unique_materialized_paths": 548,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'no-change', 5)": {
+    "actions": 845,
+    "misses": 0,
+    "materializations": 548,
+    "unique_materialized_paths": 548,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-term', 5)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-term', 5)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  },
+  "('consumer', 'baseline', 'commit-core', 5)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 4816,
+    "unique_materialized_paths": 544,
+    "expansions": 281
+  },
+  "('consumer', 'struo', 'commit-core', 5)": {
+    "actions": 845,
+    "misses": 16,
+    "materializations": 544,
+    "unique_materialized_paths": 544,
+    "expansions": 21
+  }
+}

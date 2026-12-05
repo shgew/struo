@@ -1,0 +1,76 @@
+[
+  {
+    "scenario": "leaf",
+    "round": 0,
+    "tool": "cargo",
+    "seconds": 20.324772454994672,
+    "status": 0,
+    "started": 1796373542.8433688,
+    "argv": [
+      "taskset",
+      "-c",
+      "0-7",
+      "cargo",
+      "build",
+      "--locked",
+      "--quiet",
+      "-p",
+      "helix-term",
+      "--bin",
+      "hx",
+      "-j",
+      "8",
+      "--offline",
+      "--target-dir",
+      "/workspace/amp/repo/.amp/in/helix-cache-restore-state/native-target"
+    ],
+    "artifact_sha256": "64a24001f064987993494ee217e6c39479d1316899adce7627560edcc90defa7",
+    "variant": "cargo"
+  },
+  {
+    "scenario": "leaf",
+    "round": 0,
+    "tool": "struo",
+    "seconds": 26.57815312800085,
+    "status": 0,
+    "started": 1796373563.5204182,
+    "argv": [
+      "taskset",
+      "-c",
+      "0-7",
+      "/home/user/helix-benchmark-state/struo-selected-lowering",
+      "--cpu-limit",
+      "8",
+      "--memory-limit",
+      "6GiB",
+      "build",
+      "cargo_helix_term_bin_hx",
+      "--quiet"
+    ],
+    "artifact_sha256": "8a9383a44e767068a01353db91cc6856f405286b82cb6626af7c98c1f1ff9724",
+    "variant": "baseline"
+  },
+  {
+    "scenario": "leaf",
+    "round": 0,
+    "tool": "struo",
+    "seconds": 14.337455872002465,
+    "status": 0,
+    "started": 1796373590.6727142,
+    "argv": [
+      "taskset",
+      "-c",
+      "0-7",
+      "/home/user/helix-benchmark-state/struo-metadata-frontier",
+      "--cpu-limit",
+      "8",
+      "--memory-limit",
+      "6GiB",
+      "build",
+      "cargo_helix_term_bin_hx",
+      "--quiet"
+    ],
+    "artifact_sha256": "8a9383a44e767068a01353db91cc6856f405286b82cb6626af7c98c1f1ff9724",
+    "variant": "candidate"
+  }
+]

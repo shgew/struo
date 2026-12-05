@@ -1,0 +1,28 @@
+{
+  "scenario": "semantic-revert",
+  "round": 2,
+  "tool": "cargo",
+  "order": 2,
+  "seconds": 1.4706824419999975,
+  "status": 0,
+  "started": 1796296569.0034223,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "cargo",
+    "build",
+    "--locked",
+    "--quiet",
+    "-p",
+    "helix-term",
+    "--bin",
+    "hx",
+    "-j",
+    "8",
+    "--target-dir",
+    "/home/user/helix-benchmark-state/native-isolated",
+    "--offline"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

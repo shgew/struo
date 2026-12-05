@@ -1,0 +1,1 @@
+PASS: original fixture succeeds on both baseline/candidate; explicit-budget fixture fails safely at1GiB and succeeds at2GiB on both

@@ -1,0 +1,2277 @@
+{
+  "timing": {
+    "fresh": {
+      "n": 3,
+      "seconds": [
+        8.606555053993361,
+        8.694796584008145,
+        8.653066013997886
+      ],
+      "median": 8.653066013997886,
+      "minimum": 8.606555053993361,
+      "maximum": 8.694796584008145,
+      "median_restore_plus_build": 8.811960417006048
+    },
+    "memo": {
+      "n": 3,
+      "seconds": [
+        5.855164379012422,
+        5.472787115999381,
+        5.820632143004332
+      ],
+      "median": 5.820632143004332,
+      "minimum": 5.472787115999381,
+      "maximum": 5.855164379012422,
+      "median_restore_plus_build": 6.0883183980040485
+    }
+  },
+  "profiles": {
+    "fresh": {
+      "sampled_user_cpu_seconds": 7.36683325,
+      "sample_count": 1466,
+      "inclusive_groups": {
+        "apply_expansion": {
+          "seconds": 1.8693465,
+          "percent": 25.37517053206003
+        },
+        "BuildState_new": {
+          "seconds": 0.43216075,
+          "percent": 5.866302864938609
+        },
+        "validate_graph": {
+          "seconds": 0.603015,
+          "percent": 8.185538881309686
+        },
+        "extend_reachable": {
+          "seconds": 0.2211055,
+          "percent": 3.001364256480218
+        },
+        "gather_inputs": {
+          "seconds": 0.080402,
+          "percent": 1.0914051841746248
+        },
+        "evaluate_expansion": {
+          "seconds": 3.582914125,
+          "percent": 48.63574351978172
+        },
+        "analysis_memo": {
+          "seconds": 0.040201,
+          "percent": 0.5457025920873124
+        },
+        "resource_pool": {
+          "seconds": 0.065326625,
+          "percent": 0.8867667121418826
+        },
+        "logging": {
+          "seconds": 0.045226125,
+          "percent": 0.6139154160982264
+        },
+        "canonicalization": {
+          "seconds": 0.11055275,
+          "percent": 1.500682128240109
+        },
+        "materialization_footprints": {
+          "seconds": 0.040201,
+          "percent": 0.5457025920873124
+        },
+        "decompression": {
+          "seconds": 0.281407,
+          "percent": 3.819918144611187
+        },
+        "starlark": {
+          "seconds": 3.291456875,
+          "percent": 44.679399727148706
+        },
+        "dependency_inputs": {
+          "seconds": 0.296482375,
+          "percent": 4.024556616643929
+        },
+        "cached_lookup": {
+          "seconds": 0.0,
+          "percent": 0.0
+        },
+        "materialization": {
+          "seconds": 0.09045225,
+          "percent": 1.2278308321964528
+        }
+      },
+      "top_inclusive_struo": [
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_cache::evaluate",
+          3.5829,
+          48.636
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_expansion::{closure#3}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          3.5829,
+          48.636
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::expand_graph",
+          3.3065,
+          44.884
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run_deferred::{closure#0}",
+          2.2161,
+          30.082
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+          1.8693,
+          25.375
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          0.603,
+          8.186
+        ],
+        [
+          "struo_frontend::analysis::globals::deferred_graph::DEFERRED_GRAPH_GLOBALS_STATICS::build::__starlark_invoke_outer",
+          0.5729,
+          7.776
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          0.4322,
+          5.866
+        ],
+        [
+          "struo_frontend::analysis::globals::codecs::CODEC_GLOBALS_STATICS::build::__starlark_invoke_outer",
+          0.402,
+          5.457
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo_cas::store::Cas>::stage_blob_with<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>), <struo_cas::store::Cas>::stage_blob_guarded<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>::{closure#0}::{closure#1}>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.3065,
+          4.161
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+          0.2965,
+          4.025
+        ],
+        [
+          "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read_buf",
+          0.2814,
+          3.82
+        ],
+        [
+          "<struo_cas::store::Cas>::stage_blob_guarded::<alloc::sync::Arc<std::sync::poison::mutex::Mutex<struo_core::executor::admission::ExecutionPermit>>>::{closure#0}::{closure#1}",
+          0.2814,
+          3.82
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          0.2764,
+          3.752
+        ],
+        [
+          "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read",
+          0.2714,
+          3.683
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          0.2663,
+          3.615
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_at::{closure#0}",
+          0.2513,
+          3.411
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_attempt::{closure#0}",
+          0.2513,
+          3.411
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+          0.2211,
+          3.001
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          0.191,
+          2.592
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<tokio::runtime::scheduler::multi_thread::worker::block_in_place<struo_core::outputs::restore_scoped::{closure#0}::{closure#9}, core::result::Result<(), struo_core::error::Error>>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.1457,
+          1.978
+        ],
+        [
+          "<struo_frontend::graph::GraphTarget as core::clone::Clone>::clone",
+          0.1407,
+          1.91
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          0.1357,
+          1.842
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}",
+          0.1357,
+          1.842
+        ],
+        [
+          "struo_frontend::analysis::values::convert_json::<!, struo_frontend::analysis::values::json_to_value::{closure#0}>",
+          0.1357,
+          1.842
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+          0.1357,
+          1.842
+        ],
+        [
+          "<struo_frontend::analysis::globals::codecs::json::Decoder as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>",
+          0.1256,
+          1.705
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          0.1206,
+          1.637
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          0.1206,
+          1.637
+        ],
+        [
+          "core::ptr::drop_glue::<struo::commands::graph::analysis::scheduler::state::BuildState>",
+          0.1206,
+          1.637
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+          0.1106,
+          1.501
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          0.1106,
+          1.501
+        ],
+        [
+          "struo::commands::graph::analysis::analyze_with_memo",
+          0.1055,
+          1.432
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo::commands::graph::analysis::build_one::{closure#0}::{closure#5}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.1055,
+          1.432
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+          0.1005,
+          1.364
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::check_output",
+          0.0955,
+          1.296
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::output_matches",
+          0.0955,
+          1.296
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analyze_target_capability_with_shared_dependency_roles",
+          0.0955,
+          1.296
+        ],
+        [
+          "struo::commands::graph::analysis::materialization::restore_recovering::{closure#0}",
+          0.0905,
+          1.228
+        ],
+        [
+          "struo::commands::graph::analysis::materialize_cached_outputs::{closure#0}",
+          0.0905,
+          1.228
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::materialize_completed::{closure#0}",
+          0.0905,
+          1.228
+        ],
+        [
+          "struo::commands::graph::analysis::source_digest_cache::describe_output",
+          0.0905,
+          1.228
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          0.0905,
+          1.228
+        ],
+        [
+          "<struo_frontend::deferred_graph::DeferredGraph as serde_core::de::Deserialize>::deserialize::<serde_json::value::Value>",
+          0.0854,
+          1.16
+        ],
+        [
+          "struo_frontend::graph::load_graph_workspace_recorded_with_context",
+          0.0854,
+          1.16
+        ]
+      ],
+      "top_exclusive": [
+        [
+          "[unknown]",
+          2.0754,
+          28.172
+        ],
+        [
+          "starlark::eval::bc::bytecode::run_block::<starlark::eval::runtime::evaluator::EvalCallbacksDisabled>",
+          0.6181,
+          8.39
+        ],
+        [
+          "malloc",
+          0.4271,
+          5.798
+        ],
+        [
+          "cfree",
+          0.3065,
+          4.161
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          0.2312,
+          3.138
+        ],
+        [
+          "ZSTD_decompressSequences_bmi2.constprop.0",
+          0.196,
+          2.66
+        ],
+        [
+          "_blake3_hash_many_avx512",
+          0.1206,
+          1.637
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          0.1106,
+          1.501
+        ],
+        [
+          "<core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write",
+          0.1055,
+          1.432
+        ],
+        [
+          "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+          0.0955,
+          1.296
+        ],
+        [
+          "_blake3_compress_in_place_avx512",
+          0.0955,
+          1.296
+        ],
+        [
+          "<starlark::values::traits::StarlarkValueVTableGet<_>>::VTABLE::at::<starlark::values::types::dict::value::DictGen<core::cell::RefCell<starlark::values::types::dict::value::Dict>>>",
+          0.0854,
+          1.16
+        ],
+        [
+          "starlark::values::types::string::methods::STRING_METHODS_STATICS::build::__starlark_invoke_outer",
+          0.0704,
+          0.955
+        ],
+        [
+          "<starlark::values::traits::StarlarkValueVTableGet<_>>::VTABLE::is_in::<starlark::values::types::dict::value::DictGen<core::cell::RefCell<starlark::values::types::dict::value::Dict>>>",
+          0.0603,
+          0.819
+        ],
+        [
+          "sha2::sha256::x86_sha::compress",
+          0.0603,
+          0.819
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          0.0553,
+          0.75
+        ],
+        [
+          "starlark::values::types::list::methods::LIST_METHODS_STATICS::build::__starlark_invoke_outer",
+          0.0503,
+          0.682
+        ],
+        [
+          "<indexmap::map::IndexMap<alloc::string::String, serde_json::value::Value>>::insert_full",
+          0.0452,
+          0.614
+        ],
+        [
+          "<starlark::values::layout::value::Value as serde_core::ser::Serialize>::serialize::<&mut dyn erased_serde::ser::Serializer>",
+          0.0452,
+          0.614
+        ],
+        [
+          "<starlark::values::traits::StarlarkValueVTableGet<_>>::VTABLE::iter_next::<starlark::values::types::array::Array>",
+          0.0452,
+          0.614
+        ],
+        [
+          "<starlark::values::types::dict::value::Dict>::get_hashed",
+          0.0452,
+          0.614
+        ],
+        [
+          "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>",
+          0.0452,
+          0.614
+        ],
+        [
+          "readlink",
+          0.0452,
+          0.614
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          0.0452,
+          0.614
+        ],
+        [
+          "<starlark::eval::bc::instr_impl::InstrCallFrozenDefImpl<starlark::eval::bc::call::BcCallArgsPos> as starlark::eval::bc::instr_impl::InstrNoFlowImpl>::run_with_args::{closure#0}",
+          0.0402,
+          0.546
+        ]
+      ],
+      "events": {
+        "reservations": {
+          "134217792": 60,
+          "2364": 1,
+          "53587": 1,
+          "54713": 1,
+          "5597853077": 1,
+          "8396779584": 1,
+          "9796242837": 1,
+          "10495974464": 1,
+          "10845840277": 1,
+          "11020773184": 1,
+          "11108239637": 1,
+          "11151972864": 1,
+          "11173839477": 1,
+          "11184772784": 1,
+          "11190239437": 1,
+          "11192972764": 1,
+          "11194339427": 1,
+          "11195022759": 1,
+          "11195364425": 1,
+          "11195535258": 1,
+          "11195620674": 1,
+          "11195577966": 1,
+          "11195599320": 1,
+          "11195588643": 1,
+          "11195593981": 1,
+          "11195596650": 1,
+          "11195595315": 1,
+          "11195595982": 1,
+          "11195595648": 1,
+          "11195595481": 1,
+          "11195595398": 1,
+          "11195595356": 1,
+          "11195595377": 1,
+          "11195595366": 1,
+          "11195595361": 1,
+          "11195595363": 1,
+          "11195595362": 1,
+          "16777216": 9355,
+          "18192": 507,
+          "1250": 7288,
+          "671088640": 21,
+          "3584": 2,
+          "3776": 2,
+          "3200": 1,
+          "3872": 1,
+          "944": 1,
+          "22442": 1,
+          "23114": 1,
+          "22828": 1,
+          "23230": 1,
+          "22576": 1,
+          "22712": 1,
+          "22942": 1,
+          "22366": 1,
+          "45200": 1,
+          "45562": 1,
+          "45738": 1,
+          "45466": 1,
+          "45794": 1,
+          "45814": 1,
+          "45852": 1,
+          "45718": 1,
+          "44456": 1,
+          "80684": 2,
+          "80950": 2,
+          "81162": 2,
+          "81046": 4,
+          "80912": 1,
+          "81066": 1,
+          "80456": 3,
+          "81916": 2,
+          "81974": 1,
+          "81878": 1,
+          "80494": 3,
+          "44206": 1,
+          "80418": 6,
+          "80772": 1,
+          "45066": 1,
+          "80054": 1,
+          "80800": 1,
+          "79920": 1,
+          "79844": 1,
+          "81384": 1,
+          "80570": 3,
+          "44628": 1,
+          "81404": 1,
+          "80924": 1,
+          "79882": 4,
+          "81024": 1,
+          "80582": 15,
+          "83102": 15,
+          "83082": 29,
+          "82840": 15,
+          "82896": 25,
+          "82990": 15,
+          "82878": 15,
+          "82932": 15,
+          "83046": 28,
+          "82728": 15,
+          "82952": 52,
+          "82858": 36,
+          "83270": 15,
+          "83138": 15,
+          "83008": 31,
+          "80754": 15,
+          "82934": 14,
+          "83176": 19,
+          "82764": 15,
+          "82802": 16,
+          "82914": 17,
+          "82838": 14,
+          "274784": 1,
+          "256848": 2,
+          "255552": 2,
+          "222752": 2,
+          "248240": 1,
+          "274208": 1,
+          "403136": 2,
+          "522000": 1,
+          "426640": 1,
+          "1994": 253,
+          "367936": 1,
+          "262144000": 1263,
+          "340480": 1,
+          "247904": 2,
+          "83044": 16,
+          "82988": 38,
+          "348512": 2,
+          "1498": 51,
+          "1746": 37,
+          "288928": 1,
+          "315616": 1,
+          "264544": 1,
+          "388576": 1,
+          "252960": 1,
+          "248000": 1,
+          "285616": 1,
+          "297104": 1,
+          "486416": 1,
+          "468368": 1,
+          "82634": 11,
+          "283888": 1,
+          "82538": 5,
+          "82424": 8,
+          "82464": 3,
+          "82238": 5,
+          "82614": 3,
+          "82596": 3,
+          "82650": 3,
+          "82482": 10,
+          "82258": 5,
+          "82576": 7,
+          "82388": 5,
+          "82574": 3,
+          "82350": 3,
+          "80660": 4,
+          "289264": 1,
+          "373232": 1,
+          "306576": 1,
+          "506208": 1,
+          "223328": 1,
+          "272240": 1,
+          "342080": 1,
+          "289360": 2,
+          "256320": 1,
+          "231360": 1,
+          "289888": 1,
+          "322640": 1,
+          "333264": 1,
+          "273296": 1,
+          "377600": 1,
+          "297776": 1,
+          "313696": 1,
+          "511184": 1,
+          "310336": 1,
+          "247952": 1,
+          "82784": 13,
+          "300128": 1,
+          "344384": 1,
+          "230736": 1,
+          "298832": 1,
+          "273200": 1,
+          "365200": 1,
+          "230976": 1,
+          "264928": 1,
+          "281376": 1,
+          "356640": 1,
+          "380400": 1,
+          "314272": 1,
+          "82820": 2,
+          "82746": 2,
+          "82520": 4,
+          "340240": 1,
+          "82894": 6,
+          "82670": 2,
+          "82950": 4,
+          "82726": 4,
+          "82652": 2,
+          "82690": 2,
+          "82612": 2,
+          "82540": 2,
+          "82856": 2,
+          "82632": 2,
+          "82162": 2,
+          "82142": 2,
+          "82088": 2,
+          "81956": 2,
+          "82220": 2,
+          "82180": 2,
+          "81954": 2,
+          "82294": 6,
+          "81918": 2,
+          "82518": 2,
+          "82010": 2,
+          "82256": 2,
+          "299264": 1,
+          "82444": 2,
+          "82276": 2,
+          "82502": 2,
+          "82556": 2,
+          "272528": 1,
+          "82330": 2,
+          "82104": 2,
+          "270416": 1,
+          "253920": 1,
+          "496752": 1,
+          "382848": 1,
+          "82708": 2,
+          "82800": 2,
+          "20468": 2,
+          "331152": 1,
+          "44492": 2,
+          "80810": 4,
+          "80572": 2,
+          "80590": 2,
+          "21618": 2,
+          "45088": 2,
+          "81462": 2,
+          "79902": 2,
+          "81214": 2,
+          "43748": 2,
+          "401984": 1,
+          "381936": 1,
+          "340000": 1,
+          "264496": 1,
+          "324896": 1,
+          "383200": 1,
+          "446384": 1,
+          "325040": 1,
+          "268976": 1,
+          "374816": 1,
+          "223088": 1,
+          "381264": 1,
+          "364528": 1,
+          "247856": 1,
+          "419632": 1,
+          "230832": 1,
+          "334992": 1,
+          "274304": 1,
+          "272912": 1,
+          "401168": 1,
+          "467504": 1,
+          "261616": 1,
+          "80488": 3,
+          "269792": 1,
+          "348992": 1,
+          "263920": 1,
+          "222464": 1,
+          "352176": 1,
+          "390448": 1,
+          "157616": 1,
+          "156976": 1,
+          "159084": 1,
+          "159128": 1,
+          "159778": 1,
+          "159626": 2,
+          "157242": 1,
+          "81636": 1,
+          "321632": 1,
+          "509696": 1,
+          "366832": 1,
+          "259600": 1,
+          "363664": 1,
+          "380912": 1,
+          "243920": 1,
+          "317632": 1,
+          "506144": 1,
+          "490672": 1,
+          "490928": 1,
+          "323792": 1,
+          "279456": 1,
+          "281520": 1,
+          "393984": 1,
+          "156816": 1,
+          "330288": 1,
+          "287968": 1,
+          "231072": 1,
+          "262576": 1,
+          "270752": 1,
+          "273152": 1,
+          "272432": 1,
+          "322592": 1,
+          "264112": 1,
+          "256272": 1,
+          "470288": 1,
+          "246896": 1,
+          "346976": 1,
+          "420128": 1,
+          "451856": 1,
+          "333712": 1,
+          "406624": 1,
+          "267456": 1,
+          "453152": 1,
+          "490784": 1,
+          "398784": 1,
+          "420672": 1
+        },
+        "acquired": 19772,
+        "positive_waits": 8,
+        "summed_wait_ms": 30,
+        "max_wait_ms": 5,
+        "materializations": 548
+      }
+    },
+    "memo": {
+      "sampled_user_cpu_seconds": 4.005024625,
+      "sample_count": 797,
+      "inclusive_groups": {
+        "apply_expansion": {
+          "seconds": 2.035175625,
+          "percent": 50.815558343789206
+        },
+        "BuildState_new": {
+          "seconds": 0.597989875,
+          "percent": 14.93099121706399
+        },
+        "validate_graph": {
+          "seconds": 0.618090375,
+          "percent": 15.432873274780427
+        },
+        "extend_reachable": {
+          "seconds": 0.236180875,
+          "percent": 5.89711417816813
+        },
+        "gather_inputs": {
+          "seconds": 0.095477375,
+          "percent": 2.383939774153074
+        },
+        "evaluate_expansion": {
+          "seconds": 0.296482375,
+          "percent": 7.402760351317441
+        },
+        "analysis_memo": {
+          "seconds": 0.11055275,
+          "percent": 2.7603513174404015
+        },
+        "resource_pool": {
+          "seconds": 0.0603015,
+          "percent": 1.5056461731493098
+        },
+        "logging": {
+          "seconds": 0.0603015,
+          "percent": 1.5056461731493098
+        },
+        "canonicalization": {
+          "seconds": 0.065326625,
+          "percent": 1.631116687578419
+        },
+        "materialization_footprints": {
+          "seconds": 0.05025125,
+          "percent": 1.2547051442910917
+        },
+        "decompression": {
+          "seconds": 0.286432125,
+          "percent": 7.151819322459222
+        },
+        "starlark": {
+          "seconds": 0.11055275,
+          "percent": 2.7603513174404015
+        },
+        "dependency_inputs": {
+          "seconds": 0.27135675,
+          "percent": 6.7754077791718945
+        },
+        "cached_lookup": {
+          "seconds": 0.0,
+          "percent": 0.0
+        },
+        "materialization": {
+          "seconds": 0.075376875,
+          "percent": 1.8820577164366374
+        }
+      },
+      "top_inclusive_struo": [
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run_deferred::{closure#0}",
+          2.3869,
+          59.598
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+          2.0352,
+          50.816
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          0.6181,
+          15.433
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          0.598,
+          14.931
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_expansion::{closure#3}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.402,
+          10.038
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo_cas::store::Cas>::stage_blob_with<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>), <struo_cas::store::Cas>::stage_blob_guarded<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>::{closure#0}::{closure#1}>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.3065,
+          7.654
+        ],
+        [
+          "<struo_cas::store::Cas>::stage_blob_guarded::<alloc::sync::Arc<std::sync::poison::mutex::Mutex<struo_core::executor::admission::ExecutionPermit>>>::{closure#0}::{closure#1}",
+          0.2965,
+          7.403
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_cache::evaluate",
+          0.2965,
+          7.403
+        ],
+        [
+          "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read",
+          0.2864,
+          7.152
+        ],
+        [
+          "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read_buf",
+          0.2864,
+          7.152
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+          0.2714,
+          6.775
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+          0.2362,
+          5.897
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          0.2111,
+          5.27
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          0.201,
+          5.019
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          0.191,
+          4.768
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          0.1759,
+          4.391
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          0.1608,
+          4.015
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_at::{closure#0}",
+          0.1508,
+          3.764
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_attempt::{closure#0}",
+          0.1457,
+          3.639
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          0.1407,
+          3.513
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<tokio::runtime::scheduler::multi_thread::worker::block_in_place<struo_core::outputs::restore_scoped::{closure#0}::{closure#9}, core::result::Result<(), struo_core::error::Error>>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.1357,
+          3.388
+        ],
+        [
+          "<struo_frontend::graph::GraphTarget as core::clone::Clone>::clone",
+          0.1307,
+          3.262
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+          0.1307,
+          3.262
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}",
+          0.1256,
+          3.137
+        ],
+        [
+          "core::ptr::drop_glue::<struo::commands::graph::analysis::scheduler::state::BuildState>",
+          0.1206,
+          3.011
+        ],
+        [
+          "<struo::commands::graph::analysis::analysis_memo::AnalysisMemo>::read",
+          0.1106,
+          2.76
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          0.1106,
+          2.76
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::load_graph_workspace_from_seeds_recorded",
+          0.1055,
+          2.635
+        ],
+        [
+          "struo_frontend::graph::load_graph_workspace_recorded_with_context",
+          0.1055,
+          2.635
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          0.1005,
+          2.509
+        ],
+        [
+          "core::ptr::drop_glue::<struo_frontend::graph::GraphTarget>",
+          0.1005,
+          2.509
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+          0.0955,
+          2.384
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_inputs::gather",
+          0.0955,
+          2.384
+        ],
+        [
+          "core::ptr::drop_glue::<alloc::vec::Vec<struo_frontend::graph::GraphTarget>>",
+          0.0754,
+          1.882
+        ],
+        [
+          "struo::commands::graph::analysis::materialization::restore_recovering::{closure#0}",
+          0.0754,
+          1.882
+        ],
+        [
+          "struo::commands::graph::analysis::materialize_cached_outputs::{closure#0}",
+          0.0754,
+          1.882
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::materialize_completed::{closure#0}",
+          0.0754,
+          1.882
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::check_output",
+          0.0653,
+          1.631
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::output_matches",
+          0.0653,
+          1.631
+        ],
+        [
+          "struo::commands::graph::analysis::build_one::{closure#0}",
+          0.0653,
+          1.631
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint",
+          0.0653,
+          1.631
+        ],
+        [
+          "struo_frontend::resolution::expand_resolver_targets::<dyn for<'a, 'b> core::ops::function::FnMut<(&'a struo_frontend::graph::GraphTarget, &'b alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>), Output = core::result::Result<core::option::Option<serde_json::value::Value>, anyhow::Error>>>",
+          0.0653,
+          1.631
+        ],
+        [
+          "<alloc::sync::Arc<struo_frontend::graph::GraphTarget>>::drop_slow",
+          0.0603,
+          1.506
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::CanonicalArgs as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<&mut blake3::Hasher>, struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::EqualFloats>>",
+          0.0603,
+          1.506
+        ],
+        [
+          "struo::dispatch::dispatch_build::{closure#0}",
+          0.0603,
+          1.506
+        ]
+      ],
+      "top_exclusive": [
+        [
+          "[unknown]",
+          1.3116,
+          32.748
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          0.3819,
+          9.536
+        ],
+        [
+          "ZSTD_decompressSequences_bmi2.constprop.0",
+          0.2412,
+          6.023
+        ],
+        [
+          "malloc",
+          0.1709,
+          4.266
+        ],
+        [
+          "cfree",
+          0.1357,
+          3.388
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          0.0955,
+          2.384
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          0.0905,
+          2.258
+        ],
+        [
+          "<core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write",
+          0.0854,
+          2.133
+        ],
+        [
+          "_blake3_compress_in_place_avx512",
+          0.0854,
+          2.133
+        ],
+        [
+          "_blake3_hash_many_avx512",
+          0.0854,
+          2.133
+        ],
+        [
+          "sha2::sha256::x86_sha::compress",
+          0.0704,
+          1.757
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          0.0653,
+          1.631
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          0.0653,
+          1.631
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+          0.0553,
+          1.38
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          0.0503,
+          1.255
+        ],
+        [
+          "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+          0.0452,
+          1.129
+        ],
+        [
+          "<serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>",
+          0.0352,
+          0.878
+        ],
+        [
+          "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>",
+          0.0352,
+          0.878
+        ],
+        [
+          "<blake3::Hasher>::update",
+          0.0302,
+          0.753
+        ],
+        [
+          "<std::path::Path>::_strip_prefix",
+          0.0302,
+          0.753
+        ],
+        [
+          "serde_json::ser::format_escaped_str::<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>",
+          0.0302,
+          0.753
+        ],
+        [
+          "<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<&mut blake3::Hasher>, struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::EqualFloats> as serde_core::ser::Serializer>::serialize_str",
+          0.0251,
+          0.627
+        ],
+        [
+          "<glob::Pattern>::matches_from",
+          0.0251,
+          0.627
+        ],
+        [
+          "readlink",
+          0.0251,
+          0.627
+        ],
+        [
+          "realpath",
+          0.0251,
+          0.627
+        ]
+      ],
+      "events": {
+        "reservations": {
+          "134217792": 60,
+          "2364": 1,
+          "53587": 1,
+          "54713": 1,
+          "5597853077": 1,
+          "8396779584": 1,
+          "9796242837": 1,
+          "10495974464": 1,
+          "10845840277": 1,
+          "11020773184": 1,
+          "11108239637": 1,
+          "11151972864": 1,
+          "11173839477": 1,
+          "11184772784": 1,
+          "11190239437": 1,
+          "11192972764": 1,
+          "11194339427": 1,
+          "11195022759": 1,
+          "11195364425": 1,
+          "11195535258": 1,
+          "11195620674": 1,
+          "11195577966": 1,
+          "11195599320": 1,
+          "11195588643": 1,
+          "11195593981": 1,
+          "11195596650": 1,
+          "11195595315": 1,
+          "11195595982": 1,
+          "11195595648": 1,
+          "11195595481": 1,
+          "11195595398": 1,
+          "11195595356": 1,
+          "11195595377": 1,
+          "11195595366": 1,
+          "11195595361": 1,
+          "11195595363": 1,
+          "11195595362": 1,
+          "16777216": 9355,
+          "18192": 507,
+          "1250": 7263,
+          "671088640": 21,
+          "3584": 2,
+          "3776": 2,
+          "3200": 1,
+          "3872": 1,
+          "944": 1,
+          "22442": 1,
+          "23114": 1,
+          "22828": 1,
+          "23230": 1,
+          "22576": 1,
+          "22712": 1,
+          "22942": 1,
+          "22366": 1,
+          "45200": 1,
+          "45562": 1,
+          "45738": 1,
+          "45466": 1,
+          "45794": 1,
+          "45814": 1,
+          "45852": 1,
+          "45718": 1,
+          "44456": 1,
+          "80684": 2,
+          "80950": 2,
+          "81162": 2,
+          "81046": 4,
+          "80912": 1,
+          "81066": 1,
+          "80456": 3,
+          "81916": 2,
+          "81974": 1,
+          "81878": 1,
+          "80494": 3,
+          "44206": 1,
+          "80418": 6,
+          "80772": 1,
+          "45066": 1,
+          "80054": 1,
+          "80800": 1,
+          "79920": 1,
+          "79844": 1,
+          "81384": 1,
+          "80570": 3,
+          "44628": 1,
+          "81404": 1,
+          "80924": 1,
+          "79882": 4,
+          "81024": 1,
+          "80582": 15,
+          "83102": 11,
+          "83082": 22,
+          "82840": 15,
+          "82896": 24,
+          "82990": 11,
+          "82878": 11,
+          "82932": 14,
+          "83046": 22,
+          "82728": 11,
+          "82952": 53,
+          "82858": 35,
+          "83270": 11,
+          "83138": 11,
+          "83008": 28,
+          "80754": 14,
+          "82934": 10,
+          "83176": 23,
+          "82764": 15,
+          "82802": 17,
+          "82914": 17,
+          "82838": 14,
+          "367936": 1,
+          "248240": 1,
+          "274208": 1,
+          "256848": 2,
+          "222752": 2,
+          "340480": 1,
+          "403136": 2,
+          "426640": 1,
+          "1994": 253,
+          "274784": 1,
+          "522000": 1,
+          "262144000": 1263,
+          "255552": 2,
+          "247904": 2,
+          "82988": 40,
+          "348512": 2,
+          "288928": 1,
+          "315616": 1,
+          "264544": 1,
+          "1498": 51,
+          "1746": 37,
+          "388576": 1,
+          "248000": 1,
+          "83044": 16,
+          "82162": 2,
+          "82142": 2,
+          "82088": 2,
+          "81956": 2,
+          "82238": 7,
+          "82220": 2,
+          "82180": 2,
+          "81954": 2,
+          "82294": 6,
+          "82258": 6,
+          "81918": 2,
+          "82518": 2,
+          "82010": 2,
+          "82256": 2,
+          "80660": 6,
+          "289264": 1,
+          "373232": 1,
+          "306576": 1,
+          "82820": 4,
+          "82746": 4,
+          "82520": 6,
+          "82784": 16,
+          "82894": 7,
+          "82634": 14,
+          "264928": 1,
+          "82670": 4,
+          "82950": 5,
+          "82726": 5,
+          "82538": 5,
+          "82424": 8,
+          "82464": 3,
+          "82614": 4,
+          "82596": 3,
+          "82650": 3,
+          "82482": 10,
+          "82576": 7,
+          "82388": 5,
+          "82574": 3,
+          "82350": 3,
+          "82652": 2,
+          "82690": 2,
+          "82612": 2,
+          "82540": 2,
+          "82856": 3,
+          "82632": 3,
+          "82444": 2,
+          "82276": 2,
+          "82502": 2,
+          "82556": 2,
+          "82330": 2,
+          "82104": 2,
+          "223328": 1,
+          "486416": 1,
+          "272240": 1,
+          "289360": 2,
+          "256320": 1,
+          "231360": 1,
+          "322640": 1,
+          "273296": 1,
+          "377600": 1,
+          "297776": 1,
+          "313696": 1,
+          "511184": 1,
+          "310336": 1,
+          "247952": 1,
+          "300128": 1,
+          "344384": 1,
+          "382848": 1,
+          "230736": 1,
+          "230976": 1,
+          "281376": 1,
+          "270416": 1,
+          "253920": 1,
+          "340240": 1,
+          "381936": 1,
+          "289888": 1,
+          "333264": 1,
+          "364528": 1,
+          "298832": 1,
+          "273200": 1,
+          "268976": 1,
+          "324896": 1,
+          "365200": 1,
+          "342080": 1,
+          "223088": 1,
+          "356640": 1,
+          "390448": 1,
+          "314272": 1,
+          "325040": 1,
+          "272528": 1,
+          "299264": 1,
+          "20468": 2,
+          "44492": 2,
+          "80810": 4,
+          "80572": 2,
+          "80590": 2,
+          "21618": 2,
+          "45088": 2,
+          "81462": 2,
+          "79902": 2,
+          "81214": 2,
+          "43748": 2,
+          "496752": 1,
+          "468368": 1,
+          "331152": 1,
+          "82708": 2,
+          "82800": 2,
+          "380400": 1,
+          "401984": 1,
+          "340000": 1,
+          "297104": 1,
+          "264496": 1,
+          "446384": 1,
+          "374816": 1,
+          "506208": 1,
+          "247856": 1,
+          "381264": 1,
+          "383200": 1,
+          "230832": 1,
+          "334992": 1,
+          "274304": 1,
+          "272912": 1,
+          "401168": 1,
+          "363664": 1,
+          "467504": 1,
+          "261616": 1,
+          "80488": 3,
+          "269792": 1,
+          "348992": 1,
+          "263920": 1,
+          "222464": 1,
+          "352176": 1,
+          "157616": 1,
+          "156976": 1,
+          "159084": 1,
+          "159128": 1,
+          "159778": 1,
+          "159626": 2,
+          "157242": 1,
+          "81636": 1,
+          "419632": 1,
+          "321632": 1,
+          "509696": 1,
+          "366832": 1,
+          "259600": 1,
+          "252960": 1,
+          "380912": 1,
+          "285616": 1,
+          "283888": 1,
+          "243920": 1,
+          "317632": 1,
+          "490672": 1,
+          "330288": 1,
+          "506144": 1,
+          "490928": 1,
+          "393984": 1,
+          "156816": 1,
+          "323792": 1,
+          "279456": 1,
+          "281520": 1,
+          "287968": 1,
+          "231072": 1,
+          "267456": 1,
+          "262576": 1,
+          "270752": 1,
+          "273152": 1,
+          "272432": 1,
+          "264112": 1,
+          "256272": 1,
+          "470288": 1,
+          "246896": 1,
+          "453152": 1,
+          "346976": 1,
+          "451856": 1,
+          "333712": 1,
+          "420672": 1,
+          "420128": 1,
+          "322592": 1,
+          "406624": 1,
+          "398784": 1,
+          "490784": 1
+        },
+        "acquired": 19732,
+        "positive_waits": 6,
+        "summed_wait_ms": 16,
+        "max_wait_ms": 4,
+        "materializations": 548
+      }
+    },
+    "memo_confirmation": {
+      "sampled_user_cpu_seconds": 4.356783375,
+      "sample_count": 867,
+      "inclusive_groups": {
+        "apply_expansion": {
+          "seconds": 2.165828875,
+          "percent": 49.7116493656286
+        },
+        "BuildState_new": {
+          "seconds": 0.65326625,
+          "percent": 14.994232987312571
+        },
+        "validate_graph": {
+          "seconds": 0.643216,
+          "percent": 14.763552479815456
+        },
+        "extend_reachable": {
+          "seconds": 0.256281375,
+          "percent": 5.882352941176471
+        },
+        "gather_inputs": {
+          "seconds": 0.075376875,
+          "percent": 1.7301038062283738
+        },
+        "evaluate_expansion": {
+          "seconds": 0.256281375,
+          "percent": 5.882352941176471
+        },
+        "analysis_memo": {
+          "seconds": 0.095477375,
+          "percent": 2.1914648212226067
+        },
+        "resource_pool": {
+          "seconds": 0.07035175,
+          "percent": 1.6147635524798154
+        },
+        "logging": {
+          "seconds": 0.0603015,
+          "percent": 1.3840830449826989
+        },
+        "canonicalization": {
+          "seconds": 0.07035175,
+          "percent": 1.6147635524798154
+        },
+        "materialization_footprints": {
+          "seconds": 0.075376875,
+          "percent": 1.7301038062283738
+        },
+        "decompression": {
+          "seconds": 0.321608,
+          "percent": 7.381776239907728
+        },
+        "starlark": {
+          "seconds": 0.05025125,
+          "percent": 1.1534025374855825
+        },
+        "dependency_inputs": {
+          "seconds": 0.266331625,
+          "percent": 6.113033448673587
+        },
+        "cached_lookup": {
+          "seconds": 0.0,
+          "percent": 0.0
+        },
+        "materialization": {
+          "seconds": 0.145728625,
+          "percent": 3.344867358708189
+        }
+      },
+      "top_inclusive_struo": [
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run_deferred::{closure#0}",
+          2.5075,
+          57.555
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+          2.1658,
+          49.712
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          0.6533,
+          14.994
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          0.6432,
+          14.764
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_expansion::{closure#3}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.3367,
+          7.728
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo_cas::store::Cas>::stage_blob_with<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>), <struo_cas::store::Cas>::stage_blob_guarded<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>::{closure#0}::{closure#1}>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.3166,
+          7.266
+        ],
+        [
+          "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read",
+          0.3065,
+          7.036
+        ],
+        [
+          "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read_buf",
+          0.3065,
+          7.036
+        ],
+        [
+          "<struo_cas::store::Cas>::stage_blob_guarded::<alloc::sync::Arc<std::sync::poison::mutex::Mutex<struo_core::executor::admission::ExecutionPermit>>>::{closure#0}::{closure#1}",
+          0.3065,
+          7.036
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+          0.2663,
+          6.113
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+          0.2563,
+          5.882
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_cache::evaluate",
+          0.2563,
+          5.882
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<tokio::runtime::scheduler::multi_thread::worker::block_in_place<struo_core::outputs::restore_scoped::{closure#0}::{closure#9}, core::result::Result<(), struo_core::error::Error>>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          0.2462,
+          5.652
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}",
+          0.2312,
+          5.306
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+          0.2312,
+          5.306
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_at::{closure#0}",
+          0.2161,
+          4.96
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_attempt::{closure#0}",
+          0.2161,
+          4.96
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          0.206,
+          4.729
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          0.201,
+          4.614
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          0.191,
+          4.383
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          0.191,
+          4.383
+        ],
+        [
+          "<struo_frontend::graph::GraphTarget as core::clone::Clone>::clone",
+          0.1759,
+          4.037
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          0.1508,
+          3.46
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::materialize_completed::{closure#0}",
+          0.1457,
+          3.345
+        ],
+        [
+          "struo::commands::graph::analysis::materialization::restore_recovering::{closure#0}",
+          0.1407,
+          3.23
+        ],
+        [
+          "struo::commands::graph::analysis::materialize_cached_outputs::{closure#0}",
+          0.1407,
+          3.23
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          0.1357,
+          3.114
+        ],
+        [
+          "core::ptr::drop_glue::<struo::commands::graph::analysis::scheduler::state::BuildState>",
+          0.1307,
+          2.999
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          0.1206,
+          2.768
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          0.1156,
+          2.653
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+          0.1055,
+          2.422
+        ],
+        [
+          "struo::commands::graph::analysis::build_one::{closure#0}",
+          0.1005,
+          2.307
+        ],
+        [
+          "<struo::commands::graph::analysis::analysis_memo::AnalysisMemo>::read",
+          0.0955,
+          2.191
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+          0.0905,
+          2.076
+        ],
+        [
+          "struo::dispatch::dispatch_build::{closure#0}",
+          0.0905,
+          2.076
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::CanonicalArgs as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<&mut blake3::Hasher>, struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::EqualFloats>>",
+          0.0804,
+          1.845
+        ],
+        [
+          "core::ptr::drop_glue::<struo_frontend::graph::GraphTarget>",
+          0.0804,
+          1.845
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint",
+          0.0804,
+          1.845
+        ],
+        [
+          "struo::commands::graph::analysis::materialization::paths::footprint",
+          0.0754,
+          1.73
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_inputs::gather",
+          0.0754,
+          1.73
+        ],
+        [
+          "core::ptr::drop_glue::<alloc::vec::Vec<struo_frontend::graph::GraphTarget>>",
+          0.0704,
+          1.615
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::new_with_analyzer",
+          0.0653,
+          1.499
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::check_output",
+          0.0653,
+          1.499
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::output_matches",
+          0.0653,
+          1.499
+        ],
+        [
+          "<struo_core::resources::pool::ResourcePool>::admit::{closure#0}",
+          0.0653,
+          1.499
+        ]
+      ],
+      "top_exclusive": [
+        [
+          "[unknown]",
+          1.3166,
+          30.219
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          0.4422,
+          10.15
+        ],
+        [
+          "ZSTD_decompressSequences_bmi2.constprop.0",
+          0.2362,
+          5.421
+        ],
+        [
+          "malloc",
+          0.2161,
+          4.96
+        ],
+        [
+          "_blake3_hash_many_avx512",
+          0.2111,
+          4.844
+        ],
+        [
+          "cfree",
+          0.1407,
+          3.23
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          0.1156,
+          2.653
+        ],
+        [
+          "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+          0.1005,
+          2.307
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          0.0754,
+          1.73
+        ],
+        [
+          "<core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write",
+          0.0704,
+          1.615
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          0.0653,
+          1.499
+        ],
+        [
+          "<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>> as serde_core::ser::Serializer>::serialize_str",
+          0.0603,
+          1.384
+        ],
+        [
+          "_blake3_compress_in_place_avx512",
+          0.0553,
+          1.269
+        ],
+        [
+          "sha2::sha256::x86_sha::compress",
+          0.0553,
+          1.269
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          0.0503,
+          1.153
+        ],
+        [
+          "core::str::converts::from_utf8",
+          0.0452,
+          1.038
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          0.0452,
+          1.038
+        ],
+        [
+          "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>",
+          0.0402,
+          0.923
+        ],
+        [
+          "readlink",
+          0.0402,
+          0.923
+        ],
+        [
+          "<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<&mut blake3::Hasher>, struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::EqualFloats> as serde_core::ser::Serializer>::serialize_str",
+          0.0352,
+          0.807
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String,",
+          0.0352,
+          0.807
+        ],
+        [
+          "ZSTD_buildFSETable_body_bmi2.isra.0",
+          0.0352,
+          0.807
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+          0.0302,
+          0.692
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+          0.0251,
+          0.577
+        ],
+        [
+          "std::sys::fs::symlink_metadata",
+          0.0201,
+          0.461
+        ]
+      ],
+      "events": {
+        "reservations": {
+          "134217792": 60,
+          "2364": 1,
+          "53587": 1,
+          "54713": 1,
+          "5597853077": 1,
+          "8396779584": 1,
+          "9796242837": 1,
+          "10495974464": 1,
+          "10845840277": 1,
+          "11020773184": 1,
+          "11108239637": 1,
+          "11151972864": 1,
+          "11173839477": 1,
+          "11184772784": 1,
+          "11190239437": 1,
+          "11192972764": 1,
+          "11194339427": 1,
+          "11195022759": 1,
+          "11195364425": 1,
+          "11195535258": 1,
+          "11195620674": 1,
+          "11195577966": 1,
+          "11195599320": 1,
+          "11195588643": 1,
+          "11195593981": 1,
+          "11195596650": 1,
+          "11195595315": 1,
+          "11195595982": 1,
+          "11195595648": 1,
+          "11195595481": 1,
+          "11195595398": 1,
+          "11195595356": 1,
+          "11195595377": 1,
+          "11195595366": 1,
+          "11195595361": 1,
+          "11195595363": 1,
+          "11195595362": 1,
+          "16777216": 9355,
+          "18192": 507,
+          "1250": 7259,
+          "671088640": 21,
+          "3584": 2,
+          "3776": 2,
+          "3200": 1,
+          "3872": 1,
+          "944": 1,
+          "22442": 1,
+          "23114": 1,
+          "22828": 1,
+          "23230": 1,
+          "22576": 1,
+          "22712": 1,
+          "22942": 1,
+          "22366": 1,
+          "45200": 1,
+          "45562": 1,
+          "45738": 1,
+          "45466": 1,
+          "45794": 1,
+          "45814": 1,
+          "45852": 1,
+          "45718": 1,
+          "44456": 1,
+          "80684": 2,
+          "80950": 2,
+          "81162": 2,
+          "81046": 4,
+          "80912": 1,
+          "81066": 1,
+          "80456": 3,
+          "81916": 2,
+          "81974": 1,
+          "81878": 1,
+          "80494": 3,
+          "44206": 1,
+          "80418": 6,
+          "80772": 1,
+          "45066": 1,
+          "80054": 1,
+          "80800": 1,
+          "79920": 1,
+          "79844": 1,
+          "81384": 1,
+          "80570": 3,
+          "44628": 1,
+          "81404": 1,
+          "80924": 1,
+          "79882": 4,
+          "81024": 1,
+          "80582": 15,
+          "83102": 14,
+          "83082": 27,
+          "82840": 15,
+          "82896": 28,
+          "82990": 15,
+          "82878": 15,
+          "82932": 15,
+          "83046": 30,
+          "82728": 15,
+          "82952": 55,
+          "82858": 39,
+          "83270": 15,
+          "83138": 15,
+          "83008": 32,
+          "80754": 15,
+          "82934": 15,
+          "83176": 21,
+          "82764": 15,
+          "82802": 16,
+          "82914": 17,
+          "82838": 14,
+          "256848": 2,
+          "248240": 1,
+          "274208": 1,
+          "222752": 2,
+          "1994": 253,
+          "274784": 1,
+          "262144000": 1264,
+          "522000": 1,
+          "426640": 1,
+          "403136": 2,
+          "255552": 2,
+          "340480": 1,
+          "367936": 1,
+          "247904": 2,
+          "82988": 40,
+          "1498": 51,
+          "1746": 37,
+          "348512": 2,
+          "288928": 1,
+          "315616": 1,
+          "264544": 1,
+          "83044": 16,
+          "486416": 1,
+          "82162": 2,
+          "82142": 2,
+          "82088": 2,
+          "81956": 2,
+          "82238": 6,
+          "82220": 2,
+          "82180": 2,
+          "81954": 2,
+          "82294": 6,
+          "82258": 6,
+          "81918": 2,
+          "82518": 2,
+          "82010": 2,
+          "82256": 2,
+          "80660": 7,
+          "248000": 1,
+          "274304": 1,
+          "289264": 1,
+          "388576": 1,
+          "373232": 1,
+          "306576": 1,
+          "264928": 1,
+          "82820": 3,
+          "82746": 3,
+          "82520": 5,
+          "342080": 1,
+          "82784": 16,
+          "82894": 6,
+          "82634": 13,
+          "82670": 3,
+          "82950": 4,
+          "82726": 4,
+          "82538": 5,
+          "82424": 8,
+          "82464": 3,
+          "82614": 3,
+          "82596": 3,
+          "82650": 3,
+          "82482": 10,
+          "82576": 7,
+          "82388": 5,
+          "82574": 3,
+          "82350": 3,
+          "82652": 2,
+          "82690": 2,
+          "82612": 2,
+          "82540": 2,
+          "82856": 3,
+          "82632": 3,
+          "272240": 1,
+          "223328": 1,
+          "289360": 2,
+          "256320": 1,
+          "231360": 1,
+          "322640": 1,
+          "273296": 1,
+          "377600": 1,
+          "297776": 1,
+          "313696": 1,
+          "270416": 1,
+          "253920": 1,
+          "511184": 1,
+          "310336": 1,
+          "468368": 1,
+          "289888": 1,
+          "333264": 1,
+          "247952": 1,
+          "300128": 1,
+          "344384": 1,
+          "230736": 1,
+          "230976": 1,
+          "298832": 1,
+          "273200": 1,
+          "299264": 1,
+          "281376": 1,
+          "340240": 1,
+          "356640": 1,
+          "268976": 1,
+          "365200": 1,
+          "223088": 1,
+          "272528": 1,
+          "82444": 2,
+          "82276": 2,
+          "82502": 2,
+          "82556": 2,
+          "82330": 2,
+          "82104": 2,
+          "382848": 1,
+          "381936": 1,
+          "364528": 1,
+          "380400": 1,
+          "314272": 1,
+          "324896": 1,
+          "383200": 1,
+          "20468": 2,
+          "44492": 2,
+          "80810": 4,
+          "80572": 2,
+          "80590": 2,
+          "21618": 2,
+          "45088": 2,
+          "81462": 2,
+          "79902": 2,
+          "81214": 2,
+          "43748": 2,
+          "247856": 1,
+          "401984": 1,
+          "496752": 1,
+          "325040": 1,
+          "82708": 2,
+          "82800": 2,
+          "390448": 1,
+          "340000": 1,
+          "297104": 1,
+          "331152": 1,
+          "264496": 1,
+          "374816": 1,
+          "381264": 1,
+          "506208": 1,
+          "230832": 1,
+          "334992": 1,
+          "446384": 1,
+          "272912": 1,
+          "401168": 1,
+          "363664": 1,
+          "467504": 1,
+          "261616": 1,
+          "80488": 3,
+          "269792": 1,
+          "348992": 1,
+          "263920": 1,
+          "222464": 1,
+          "352176": 1,
+          "419632": 1,
+          "321632": 1,
+          "509696": 1,
+          "366832": 1,
+          "157616": 1,
+          "156976": 1,
+          "159084": 1,
+          "159128": 1,
+          "159778": 1,
+          "159626": 2,
+          "157242": 1,
+          "81636": 1,
+          "259600": 1,
+          "252960": 1,
+          "380912": 1,
+          "285616": 1,
+          "243920": 1,
+          "283888": 1,
+          "317632": 1,
+          "330288": 1,
+          "506144": 1,
+          "490928": 1,
+          "323792": 1,
+          "279456": 1,
+          "393984": 1,
+          "156816": 1,
+          "281520": 1,
+          "267456": 1,
+          "490672": 1,
+          "453152": 1,
+          "287968": 1,
+          "231072": 1,
+          "262576": 1,
+          "270752": 1,
+          "273152": 1,
+          "420672": 1,
+          "272432": 1,
+          "322592": 1,
+          "264112": 1,
+          "256272": 1,
+          "346976": 1,
+          "470288": 1,
+          "451856": 1,
+          "490784": 1,
+          "333712": 1,
+          "246896": 1,
+          "406624": 1,
+          "398784": 1,
+          "420128": 1
+        },
+        "acquired": 19778,
+        "positive_waits": 10,
+        "summed_wait_ms": 38,
+        "max_wait_ms": 5,
+        "materializations": 548
+      }
+    }
+  }
+}

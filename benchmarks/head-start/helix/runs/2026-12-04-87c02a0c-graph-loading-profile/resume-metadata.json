@@ -1,0 +1,6 @@
+{
+  "harness_sha256": "e4b1f67eee8f383e291bed47b2847a476c1cd1cb746adb927ff878aa74c9017e",
+  "retained_initial_builds": 5,
+  "initial_stop": "Warm-state assertion after successful leaf-2 Struo build; source restored by finally",
+  "policy": "Five additional alternating pairs; any cache misses retained and separately classified"
+}

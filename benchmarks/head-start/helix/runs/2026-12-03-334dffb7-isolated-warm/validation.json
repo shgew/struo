@@ -1,0 +1,11 @@
+{
+  "paired_version_help": true,
+  "novel_semantic_versions": 5,
+  "semantic_reverts": 5,
+  "dependency_option_removed_source_controls": false,
+  "full_editor_behavior": false,
+  "binaries": {
+    "cargo": "07b135d187e79965529760f6190af54512fbdb9db6d44165af156444b10c2f2c",
+    "struo": "dc6d7100262827af99384d8575d5b315fd1a155b51eb64da7184267de9e99fd2"
+  }
+}

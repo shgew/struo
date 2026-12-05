@@ -1,0 +1,66 @@
+Randomized with seed 81984
+Running: /usr/bin/bash [bash 5.2.21(1)-release] {--random examples}
+
+graph declared actions
+  caches the effective inherited environment, restores outputs, and honors explicit overrides
+
+struo --list
+  emits structured output for agents
+
+struo --version
+  prints the version
+
+graph declared actions
+  builds custom target kind declared actions through the graph command
+
+graph declared actions
+  uses declared logs as the verdict when a build declares no other artifacts
+
+struo --list
+  prints a subtree when run under a namespace command
+
+struo --list
+  prints the whole command surface
+
+struo --help
+  prints usage and exits 0
+
+graph declared actions
+  keeps other outputs of uncached sandboxed actions restorable, so cacheable consumers hit
+
+graph declared actions
+  names a declared output an uncached sandboxed action did not produce
+
+graph declared actions
+  keeps intermediate outputs of uncached sandboxed actions out of the cache
+
+graph declared actions
+  keeps later graph actions cached when they skip prior action digests
+
+struo exec -e
+  logs argument parsing failures to an internal session log
+
+struo
+  prints root help when no command is provided
+
+graph declared actions
+  verifies build artifacts independently of declared logs nested in directory outputs
+
+struo exec -e
+  rejects a malformed env entry without an equals sign
+
+graph declared actions
+  records evidence for graph build declared actions
+
+terminal control policy
+  accepts the terminal control escape hatch and leaves redirected errors plain
+
+graph declared actions
+  tests custom target kind declared actions through the graph command
+
+graph declared actions
+  runs custom target kind declared actions through the graph command
+
+Finished in 5.63 seconds (user 5.47 seconds, sys 0.71 seconds)
+20 examples, 0 failures
+

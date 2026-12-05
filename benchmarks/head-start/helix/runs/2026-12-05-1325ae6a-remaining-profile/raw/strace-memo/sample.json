@@ -1,0 +1,18 @@
+{
+  "label": "strace-memo",
+  "memo": true,
+  "profiled": false,
+  "seconds": 153.22956767999858,
+  "system_diagnostic": "strace",
+  "user_cpu_seconds": 6.868480999999999,
+  "system_cpu_seconds": 35.494769,
+  "restore_seconds": 0.25897685601375997,
+  "exit": 0,
+  "actions": 845,
+  "missed": 0,
+  "reused": 21,
+  "expanded": 0,
+  "artifact_version": "helix 25.07.1 (d19f4436)",
+  "artifact_ok": true,
+  "free_bytes": 1315569664
+}

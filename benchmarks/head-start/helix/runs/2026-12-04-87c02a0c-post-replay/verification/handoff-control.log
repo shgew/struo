@@ -1,0 +1,16 @@
+[
+  {
+    "tool": "baseline",
+    "binary": "/home/user/helix-benchmark-state/struo-compact-graph",
+    "binary_sha256": "ba80f76b988e673dfd10bd4084e8bbe0c360746810787299896b109ef23f7b08",
+    "status": 0,
+    "executed": "ranran"
+  },
+  {
+    "tool": "candidate",
+    "binary": "/home/user/helix-benchmark-state/struo-post-replay",
+    "binary_sha256": "341192bff312ed7d2a869f3c8a7ab38b07a1c36999245422a772415fcc4563ea",
+    "status": 0,
+    "executed": "ranran"
+  }
+]

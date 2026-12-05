@@ -1,0 +1,8 @@
+{
+  "inactive_entries_verified": 22930,
+  "registry_entries_verified": 50641,
+  "sha256_modes_and_nanosecond_timestamps": true,
+  "original_paths_restored": true,
+  "temporary_backups_removed": true,
+  "disposable_benchmark_outputs_caches_and_seeds_removed": true
+}

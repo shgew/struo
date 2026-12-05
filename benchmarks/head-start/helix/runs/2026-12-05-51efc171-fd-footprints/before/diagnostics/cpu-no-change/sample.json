@@ -1,0 +1,13 @@
+{
+  "variant": "before",
+  "mode": "cpu",
+  "case": "no-change",
+  "seconds": 5.936764324011165,
+  "exit": 0,
+  "user_cpu": 5.678077999999999,
+  "system_cpu": 4.055321999999999,
+  "actions": 845,
+  "missed": 0,
+  "version": "helix 25.07.1 (d19f4436)",
+  "artifact_ok": true
+}

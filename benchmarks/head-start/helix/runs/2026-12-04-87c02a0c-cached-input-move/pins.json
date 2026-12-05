@@ -1,0 +1,21 @@
+{
+  "baseline": "1f43d8e1c6aac3a257f02a47ebd3788196c7bd5778455ecb61336c26976591b6",
+  "candidate": "73cb16ceea4f1f56ccecef1c547bc72fdbb3668bbfde76e8b828c5b602fcf0c7",
+  "origin_main": "4253b4c495a222378c1782216b631635d8a2f28a",
+  "build_command": "mise exec -- cargo build --release --locked -p struo-cli --bin struo -j 4",
+  "source_hashes": {
+    "crates/struo-cli/src/commands/graph/analysis.rs": "cb1cfe4d905f04c50ccc88ab2d295f28ef7a8edab3e81ee9147206ec0298d57e",
+    "crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs": "867be0ecf8c1db11f6a7a1a2d69b73ec31fb6a29ef26d0163b2764135394c669",
+    "crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs": "8a535e21c83f8af898de5ee4e6d03e4a618582e483e1ed8065a50fd5a48f7c48",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs": "5b577a8a8b1ee8efc4840092ca4820a105804aa910e65029641a677a763e7ce6",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs": "03c292eb255483252a0672b24f5b33ad8925fbb462ddc1cf374e83253660ad9e",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs": "23061cd480544704d43d94b5af2c4de3f4ed779f05207ba2f5232cd7d44865e9",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs": "b7e7eb01f54243cee998d656f0845d4468835c35c7b67e459ea4dfae25608be3",
+    "crates/struo-cli/src/commands/graph/analysis/tests.rs": "d4a8b8c108695782001b0333def0258647619abfc78eefff4984c49e45d78a42",
+    "crates/struo-frontend/prelude/cargo_graph.star": "07ac6338d7b73ed3bc2ac8c1ca4adf780b0ada1b440efbc69f7ce7d96ccca53d",
+    "crates/struo-frontend/prelude/cargo_solver.star": "9f2592241ad9d3ed92e6a9c9e4cafc660f1a38c65fbb909938138ccf04dcdc34",
+    "crates/struo-frontend/prelude/rust.star": "cafa821836bfd0d504171f6a5fe7cc207d14079c75169cb86fdc7d3180efea2a",
+    "crates/struo-frontend/tests/prelude/cargo_solver/registry.rs": "ab112743a4824a1dfdfdbab1b4ee2af6335259de604e4746ee60f7cefdcab17b",
+    "web/priv/docs/reference/modules/index.md": "13e4e514cc93bee2168ec6c6de49891629b420b2d5c53737dc8bc93485cceb74"
+  }
+}

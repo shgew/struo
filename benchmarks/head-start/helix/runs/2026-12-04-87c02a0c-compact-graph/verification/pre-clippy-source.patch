@@ -1,0 +1,1380 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis.rs b/crates/struo-cli/src/commands/graph/analysis.rs
+index 575f3ca1..14ae2b53 100644
+--- a/crates/struo-cli/src/commands/graph/analysis.rs
++++ b/crates/struo-cli/src/commands/graph/analysis.rs
+@@ -18,6 +18,7 @@
+ mod actions;
+ mod analysis_memo;
+ mod cache_record;
++mod cached_graph;
+ mod deferred_replay;
+ mod definitions;
+ mod graph_tools;
+@@ -1476,15 +1477,16 @@ impl BuildSession {
+ /// disk, so it is only usable while the local cache still holds the ones that
+ /// aren't on disk.
+ async fn intermediate_outputs_cached(
+-    outcome: &BuildOutcome,
++    outputs: &BTreeSet<String>,
++    result: &ActionResult,
+     workspace: &Path,
+     cache: &CacheProvider,
+ ) -> bool {
+-    for path in &outcome.intermediate_outputs {
++    for path in outputs {
+         if workspace.join(path).symlink_metadata().is_ok() {
+             continue;
+         }
+-        let Some(digest) = outcome.result.outputs.get(path) else {
++        let Some(digest) = result.outputs.get(path) else {
+             return false;
+         };
+         if !cache.has_local_blob(digest).await.unwrap_or(false) {
+@@ -1677,7 +1679,7 @@ async fn build_one(
+         providers,
+         providers_by_role,
+         action_digests,
+-        available_inputs,
++        mut available_inputs,
+         early_dependencies,
+     } = inputs;
+ 
+@@ -1716,29 +1718,27 @@ async fn build_one(
+         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
+         .filter(|_| reuse_target_outcomes && !early_dependencies)
+     {
+-        let reused = match target_outcomes.reuse_with_inputs(
+-            &target,
+-            &key,
+-            &changes,
+-            &available_inputs,
+-            &producers,
+-            |observations| {
+-                if let Some(replay) = &replay {
+-                    replay.observe(&target_id, observations, &[]);
+-                }
+-                analyzer.observations_hold(
+-                    &workspace,
+-                    observations,
+-                    CommandPolicy::Rerun,
+-                    &unchanged,
+-                )
+-            },
+-        ) {
+-            Some(outcome) if intermediate_outputs_cached(&outcome, &workspace, &cache).await => {
+-                Some(outcome)
+-            }
+-            _ => None,
+-        };
++        let reused = target_outcomes
++            .reuse_with_inputs(
++                &target,
++                &key,
++                &changes,
++                &mut available_inputs,
++                &producers,
++                &cache,
++                |observations| {
++                    if let Some(replay) = &replay {
++                        replay.observe(&target_id, observations, &[]);
++                    }
++                    analyzer.observations_hold(
++                        &workspace,
++                        observations,
++                        CommandPolicy::Rerun,
++                        &unchanged,
++                    )
++                },
++            )
++            .await;
+         if let Some(outcome) = reused {
+             if outcome.workspace_local {
+                 producers.mark_workspace_target(&target_id);
+diff --git a/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs b/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
+index ecdc0c42..72cf7516 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
+@@ -1,4 +1,5 @@
+ use std::collections::{BTreeMap, HashMap, HashSet};
++use std::io::{BufWriter, Write};
+ use std::path::Path;
+ use std::sync::{Arc, Mutex};
+ 
+@@ -9,15 +10,14 @@ use struo_frontend::analysis::{
+ };
+ use struo_frontend::GraphTarget;
+ 
++use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
+ use super::{analysis_memo::AnalysisMemo, BuildOutcome};
+ 
+ mod reader;
+ pub(crate) use reader::replay;
+ pub(super) use reader::settled;
+ 
+-const SCHEMA: &str = "struo.deferred-graph.v3";
+-const MAX_BYTES: u64 = 16 * 1024 * 1024;
+-const MEMORY_BYTES: u64 = MAX_BYTES * 8;
++const SCHEMA: &str = "struo.deferred-graph.v4";
+ 
+ #[derive(Default)]
+ pub(super) struct ReplayState {
+@@ -44,11 +44,13 @@ struct Snapshot {
+     key: String,
+     #[serde(default)]
+     loading: Option<struo_frontend::LoadingInputs>,
+-    graph: Vec<GraphTarget>,
++    graph: CachedGraph,
+     evidence: Evidence,
+ }
+ 
+ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Option<String> {
++    let resources = struo_frontend::analysis::analysis_resource_pool();
++    let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
+     let memo = AnalysisMemo::open(workspace, engine.transitive_sets());
+     let mut graph = graph.iter().collect::<Vec<_>>();
+     graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
+@@ -57,12 +59,15 @@ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Opti
+         workspace,
+         &[],
+         &BTreeMap::new(),
+-        "deferred-replay.v1",
++        "deferred-replay.v2",
+         memo.executable_identity()?,
+     )?;
+     let mut hasher = blake3::Hasher::new();
+     hasher.update(first.as_bytes());
+-    serde_json::to_writer(&mut hasher, &graph).ok()?;
++    let mut writer = BufWriter::new(&mut hasher);
++    serde_json::to_writer(&mut writer, &CachedGraph::encode(graph)).ok()?;
++    writer.flush().ok()?;
++    drop(writer);
+     Some(hasher.finalize().to_hex().to_string())
+ }
+ 
+@@ -200,7 +205,7 @@ impl ReplayState {
+             schema: &'static str,
+             key: &'a str,
+             loading: &'a struo_frontend::LoadingInputs,
+-            graph: Vec<&'a GraphTarget>,
++            graph: CachedGraph,
+             evidence: &'a Evidence,
+         }
+ 
+@@ -231,7 +236,7 @@ impl ReplayState {
+             schema: SCHEMA,
+             key: &self.key,
+             loading,
+-            graph,
++            graph: CachedGraph::encode(graph),
+             evidence,
+         };
+         let result = (|| -> anyhow::Result<()> {
+diff --git a/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs b/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs
+index a6d2787d..738f2310 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs
+@@ -35,13 +35,11 @@ pub(in crate::commands::graph::analysis) fn settled(
+         }
+         let snapshot: Snapshot =
+             serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
+-        if snapshot.schema != SCHEMA
+-            || snapshot.key != key(engine, workspace, seed)?
+-            || snapshot
+-                .graph
+-                .iter()
+-                .any(|target| target.deferred.is_some())
+-        {
++        if snapshot.schema != SCHEMA || snapshot.key != key(engine, workspace, seed)? {
++            return None;
++        }
++        let graph = snapshot.graph.decode()?;
++        if graph.iter().any(|target| target.deferred.is_some()) {
+             return None;
+         }
+         snapshot.loading.as_ref()?.validate_current().ok()?;
+@@ -89,9 +87,9 @@ pub(in crate::commands::graph::analysis) fn settled(
+                 return None;
+             }
+         }
+-        if !engine.validate_graph(workspace, &snapshot.graph).is_empty() {
++        if !engine.validate_graph(workspace, &graph).is_empty() {
+             return None;
+         }
+-        Some(snapshot.graph)
++        Some(graph)
+     }
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs b/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs
+index 1903e057..8171f48c 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs
+@@ -20,6 +20,7 @@
+ //! deliberate: the alternative would be looking at every manifest in the
+ //! workspace, which is most of what derivation costs anyway.
+ 
++use std::io::{BufReader, Read};
+ use std::path::{Path, PathBuf};
+ 
+ use serde::{Deserialize, Serialize};
+@@ -27,10 +28,11 @@ use struo_cas::Digest;
+ use struo_frontend::analysis::{AnalysisEngine, CommandPolicy};
+ use struo_frontend::{GraphTarget, ResolutionRecord};
+ 
++use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
+ use super::source_digest_cache::KnownChanges;
+ use crate::commands::change_tracker::ChangePosition;
+ 
+-const SCHEMA: &str = "struo.resolution.v1";
++const SCHEMA: &str = "struo.resolution.v2";
+ 
+ #[derive(Deserialize, Serialize)]
+ struct Stored {
+@@ -39,7 +41,7 @@ struct Stored {
+     key: String,
+     /// Watcher position the recorded inputs describe.
+     position: ChangePosition,
+-    graph: Vec<GraphTarget>,
++    graph: CachedGraph,
+     record: ResolutionRecord,
+ }
+ 
+@@ -48,7 +50,7 @@ struct StoredRef<'a> {
+     schema: &'static str,
+     key: &'a str,
+     position: &'a ChangePosition,
+-    graph: &'a [GraphTarget],
++    graph: CachedGraph,
+     record: &'a ResolutionRecord,
+ }
+ 
+@@ -93,7 +95,14 @@ impl ResolutionCache {
+             // No watcher, or one that cannot account for the whole window.
+             return None;
+         };
+-        let stored = serde_json::from_slice::<Stored>(&std::fs::read(&self.path).ok()?).ok()?;
++        let resources = struo_frontend::analysis::analysis_resource_pool();
++        let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
++        let file = std::fs::File::open(&self.path).ok()?;
++        if file.metadata().ok()?.len() > MAX_BYTES {
++            return None;
++        }
++        let stored: Stored =
++            serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
+         if stored.schema != SCHEMA || stored.key != key {
+             return None;
+         }
+@@ -115,8 +124,9 @@ impl ResolutionCache {
+             );
+             return None;
+         }
+-        tracing::debug!(targets = stored.graph.len(), "reused the derived graph");
+-        Some((stored.graph, stored.record))
++        let graph = stored.graph.decode()?;
++        tracing::debug!(targets = graph.len(), "reused the derived graph");
++        Some((graph, stored.record))
+     }
+ 
+     /// Remember a derivation against the watcher position it describes.
+@@ -136,18 +146,28 @@ impl ResolutionCache {
+         if !record.observations.is_complete() {
+             return;
+         }
++        let resources = struo_frontend::analysis::analysis_resource_pool();
++        let Some(_permit) = resources.try_reserve_memory(MEMORY_BYTES) else {
++            return;
++        };
+         let stored = StoredRef {
+             schema: SCHEMA,
+             key,
+             position,
+-            graph,
++            graph: CachedGraph::encode(graph),
+             record,
+         };
+         let Some(parent) = self.path.parent() else {
+             return;
+         };
+         if let Ok(temporary) = super::cache_record::stage_json(parent, &stored) {
+-            let _ = temporary.persist(&self.path);
++            if temporary
++                .as_file()
++                .metadata()
++                .is_ok_and(|metadata| metadata.len() <= MAX_BYTES)
++            {
++                let _ = temporary.persist(&self.path);
++            }
+         }
+     }
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+index 41620da5..31fc57c4 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+@@ -203,44 +203,72 @@ impl BuildState {
+             providers_by_role.insert(role.clone(), role_providers);
+         }
+         let cache = Arc::clone(&self.definition_inputs);
+-        for ids in cache.groups(
+-            target
+-                .definition_deps
+-                .iter()
+-                .filter(|id| reachable.contains(*id)),
+-        ) {
+-            if early_dependencies {
+-                for id in ids {
+-                    let (_, digest) = self.read_dependency(&id, Some(&mut available_inputs))?;
+-                    action_digests.push((id, digest));
+-                }
+-            } else if let Some(entry) = cache.get(&ids) {
+-                for id in ids {
+-                    let (_, digest) = self.read_dependency(&id, None)?;
+-                    action_digests.push((id, digest));
+-                }
+-                for (path, input) in &entry.inputs {
+-                    if let Some(previous) = available_inputs.get_mut(path) {
+-                        *previous = *input;
+-                    } else {
+-                        available_inputs.insert(path.clone(), *input);
++        let definition_ids: Vec<_> = target
++            .definition_deps
++            .iter()
++            .filter(|id| reachable.contains(*id))
++            .cloned()
++            .collect();
++        let cached = (!early_dependencies && !definition_ids.is_empty())
++            .then(|| cache.get(&definition_ids))
++            .flatten();
++        let mut definition_inputs: BTreeMap<_, _> = if let Some(entry) = cached {
++            for id in definition_ids {
++                let (_, digest) = self.read_dependency(&id, None)?;
++                action_digests.push((id, digest));
++            }
++            entry.inputs.iter().cloned().collect()
++        } else {
++            let mut definition_inputs = FxHashMap::default();
++            for ids in cache.groups(definition_ids.iter()) {
++                if early_dependencies {
++                    for id in ids {
++                        let (_, digest) =
++                            self.read_dependency(&id, Some(&mut definition_inputs))?;
++                        action_digests.push((id, digest));
+                     }
++                } else if let Some(entry) = cache.get(&ids) {
++                    for id in ids {
++                        let (_, digest) = self.read_dependency(&id, None)?;
++                        action_digests.push((id, digest));
++                    }
++                    for (path, input) in &entry.inputs {
++                        if let Some(previous) = definition_inputs.get_mut(path) {
++                            *previous = *input;
++                        } else {
++                            definition_inputs.insert(path.clone(), *input);
++                        }
++                    }
++                } else {
++                    let mut inputs = FxHashMap::default();
++                    for id in &ids {
++                        let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
++                        action_digests.push((id.clone(), digest));
++                    }
++                    let inputs = inputs.into_iter().collect();
++                    cache.store(ids, &inputs);
++                    definition_inputs.extend(inputs);
+                 }
+-            } else {
+-                let mut inputs = FxHashMap::default();
+-                for id in &ids {
+-                    let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
+-                    action_digests.push((id.clone(), digest));
+-                }
+-                cache.store(ids, &inputs);
+-                available_inputs.extend(inputs);
+             }
+-        }
++            let definition_inputs = definition_inputs.into_iter().collect();
++            if !early_dependencies && !definition_ids.is_empty() {
++                cache.store(definition_ids, &definition_inputs);
++            }
++            definition_inputs
++        };
++        let available_inputs = if definition_inputs.is_empty() {
++            available_inputs.into_iter().collect()
++        } else {
++            for (path, input) in available_inputs {
++                definition_inputs.entry(path).or_insert(input);
++            }
++            definition_inputs
++        };
+         Ok(DependencyInputs {
+             providers,
+             providers_by_role,
+             action_digests,
+-            available_inputs: available_inputs.into_iter().collect(),
++            available_inputs,
+             early_dependencies,
+         })
+     }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+index fc558f29..986f32ca 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+@@ -1,14 +1,13 @@
+-use std::collections::HashMap;
++use std::collections::{BTreeMap, HashMap};
+ use std::sync::{Arc, Mutex, PoisonError};
+ 
+-use rustc_hash::FxHashMap;
+ use struo_core::{EvictableCache, ResourcePermit, ResourcePool};
+ 
+ use super::AvailableInput;
+ 
+ #[derive(Debug)]
+ pub(super) struct Entry {
+-    pub inputs: FxHashMap<String, AvailableInput>,
++    pub inputs: Vec<(String, AvailableInput)>,
+     _permit: ResourcePermit,
+ }
+ 
+@@ -63,20 +62,26 @@ impl DefinitionInputs {
+             .cloned()
+     }
+ 
+-    pub fn store(&self, ids: Vec<String>, inputs: &FxHashMap<String, AvailableInput>) {
++    pub fn store(&self, ids: Vec<String>, inputs: &BTreeMap<String, AvailableInput>) {
+         let bytes = size_of::<Entry>()
+             + 2 * size_of::<(Vec<String>, Arc<Entry>)>()
+             + 4 * size_of::<usize>()
+             + ids.capacity() * size_of::<String>()
+             + ids.iter().map(String::capacity).sum::<usize>()
+-            + 2 * inputs.capacity() * (size_of::<(String, AvailableInput)>() + size_of::<usize>())
++            + inputs.len() * size_of::<(String, AvailableInput)>()
+             + inputs.keys().map(String::len).sum::<usize>();
+         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
++        if entries.contains_key(&ids) {
++            return;
++        }
+         if let Some(permit) = self.resources.try_reserve_memory(bytes as u64) {
+             entries.insert(
+                 ids,
+                 Arc::new(Entry {
+-                    inputs: inputs.clone(),
++                    inputs: inputs
++                        .iter()
++                        .map(|(path, input)| (path.clone(), *input))
++                        .collect(),
+                     _permit: permit,
+                 }),
+             );
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+index 94f3a5ed..0d8af143 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+@@ -310,9 +310,10 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             .iter()
+             .map(|id| (id.clone(), target(id, &[], &[])))
+             .collect();
+-        targets.insert("normal".into(), target("normal", &[], &[]));
+         for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+-            let mut root = target(name, &["normal"], &[("tools", vec!["normal"])]);
++            let normal = format!("normal-{name}");
++            targets.insert(normal.clone(), target(&normal, &[], &[]));
++            let mut root = target(name, &[&normal], &[("tools", vec![&normal])]);
+             let ids = &mut Arc::make_mut(&mut root).definition_deps;
+             *ids = definitions.clone();
+             if name == "subset" {
+@@ -333,7 +334,11 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             Arc::clone(&resources),
+         )
+         .unwrap();
+-        for id in definitions.iter().map(String::as_str).chain(["normal"]) {
++        let normal_ids: Vec<_> = ["first", "subset", "reverse", "repeat", "evicted"]
++            .iter()
++            .map(|name| format!("normal-{name}"))
++            .collect();
++        for id in definitions.iter().chain(&normal_ids) {
+             let mut result = outcome();
+             result.action_digest = Digest::of_bytes(id.as_bytes());
+             let input = AvailableInput {
+@@ -342,7 +347,7 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+                 materialized: id.ends_with('9'),
+             };
+             result.available_inputs =
+-                BTreeMap::from([("shared".into(), input), (id.into(), input)]);
++                BTreeMap::from([("shared".into(), input), (id.clone(), input)]);
+             state.record_completion(id, result).unwrap();
+         }
+         for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+@@ -376,7 +381,12 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             );
+             assert_eq!(inputs.providers.len(), 1);
+             assert_eq!(inputs.providers_by_role["tools"].len(), 1);
+-            let expected_digests: Vec<_> = ["normal", "normal"]
++            let normal = format!("normal-{name}");
++            assert_eq!(
++                inputs.available_inputs[&normal].blob_digest,
++                Digest::of_bytes(normal.as_bytes())
++            );
++            let expected_digests: Vec<_> = [normal.as_str(), normal.as_str()]
+                 .into_iter()
+                 .chain(root.definition_deps.iter().map(String::as_str))
+                 .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+index a2b4674a..928d6ad3 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+@@ -455,7 +455,7 @@ impl SourceDigestCache {
+                         || described.fingerprint.unsettled.is_some(),
+                 )
+             });
+-        if matches || (!verify_changed && (!unsettled || described.tree.is_some())) {
++        if matches || (!verify_changed && !unsettled) {
+             return matches;
+         }
+         let path = workspace.join(relative);
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+index 9a02314d..a5281ca3 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+@@ -299,6 +299,32 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
+     assert!(!cache.verify_output(workspace.path(), relative, expected));
+ }
+ 
++#[tokio::test]
++async fn freshly_recorded_directory_outputs_are_verified_before_restoring() {
++    let workspace = tempfile::tempdir().unwrap();
++    let relative = ".struo/out/response";
++    let directory = workspace.path().join(relative);
++    std::fs::create_dir_all(&directory).unwrap();
++    std::fs::write(directory.join("body"), "original").unwrap();
++    let provider = struo_cas::CacheProvider::open_local(workspace.path().join("cache"));
++    let outputs = struo_core::capture_outputs_admitted(
++        &[struo_core::WorkspacePath::try_from(relative).unwrap()],
++        workspace.path(),
++        &provider,
++        struo_core::OutputSymlinkMode::Preserve,
++        None,
++    )
++    .await
++    .unwrap();
++    let expected = outputs[relative];
++    let cache = SourceDigestCache::open(workspace.path());
++    cache.record_output(workspace.path(), relative, expected);
++
++    assert!(cache.output_matches(workspace.path(), relative, expected));
++    std::fs::write(directory.join("body"), "modified").unwrap();
++    assert!(!cache.output_matches(workspace.path(), relative, expected));
++}
++
+ #[tokio::test]
+ async fn verifies_directory_outputs_with_separately_declared_children() {
+     let workspace = tempfile::tempdir().unwrap();
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs
+index 9c0d9b40..0a58a321 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs
+@@ -260,13 +260,15 @@ impl TargetOutcomes {
+ 
+     /// The outcome recorded for `target`, when the build it describes would
+     /// arrive at the same place.
+-    pub(super) fn reuse_with_inputs(
++    #[allow(clippy::too_many_arguments)]
++    pub(super) async fn reuse_with_inputs(
+         &self,
+         target: &GraphTarget,
+         key: &str,
+         changes: &KnownChanges,
+-        dependency_inputs: &BTreeMap<String, AvailableInput>,
++        dependency_inputs: &mut BTreeMap<String, AvailableInput>,
+         producers: &super::actions::Producers,
++        cache: &struo_cas::CacheProvider,
+         observations_hold: impl FnOnce(&AnalysisObservations) -> bool,
+     ) -> Option<BuildOutcome> {
+         if dependency_inputs
+@@ -281,6 +283,16 @@ impl TargetOutcomes {
+             tracing::debug!(target = %target.label.id, "host observations prevent target-outcome reuse");
+             return None;
+         }
++        if !super::intermediate_outputs_cached(
++            &record.intermediate_outputs,
++            &record.result,
++            &self.workspace,
++            cache,
++        )
++        .await
++        {
++            return None;
++        }
+         let outcome = record.into_outcome(&self.fingerprints, dependency_inputs)?;
+         self.note_used(&outcome);
+         Some(outcome)
+@@ -318,7 +330,7 @@ impl TargetOutcomes {
+         changes: &KnownChanges,
+     ) -> Option<BuildOutcome> {
+         self.reusable(target, key, changes)
+-            .and_then(|record| record.into_outcome(&self.fingerprints, &BTreeMap::new()))
++            .and_then(|record| record.into_outcome(&self.fingerprints, &mut BTreeMap::new()))
+     }
+ 
+     fn reusable(&self, target: &GraphTarget, key: &str, changes: &KnownChanges) -> Option<Record> {
+@@ -589,14 +601,14 @@ impl Record {
+     fn into_outcome(
+         self,
+         fingerprints: &FingerprintStore,
+-        dependency_inputs: &BTreeMap<String, AvailableInput>,
++        dependency_inputs: &mut BTreeMap<String, AvailableInput>,
+     ) -> Option<BuildOutcome> {
+         let input_fingerprint = self
+             .input_fingerprint
+             .map(|stored| fingerprints.decode(stored))
+             .transpose()
+             .ok()?;
+-        let mut available_inputs = dependency_inputs.clone();
++        let mut available_inputs = std::mem::take(dependency_inputs);
+         for path in &self.removed_inputs {
+             available_inputs.remove(path);
+         }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs
+index 0c04f968..8b842a65 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs
+@@ -48,9 +48,10 @@ fn local_outcome_key_canonicalizes_dependency_order_and_component_boundaries() {
+     );
+ }
+ 
+-#[test]
+-fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_reuse() {
++#[tokio::test]
++async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_reuse() {
+     let workspace = TempDir::new().unwrap();
++    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+     let target = target("apps/consumer", "consumer");
+     let output = ".struo/out/consumer/result";
+     std::fs::create_dir_all(workspace.path().join(".struo/out/consumer")).unwrap();
+@@ -59,7 +60,7 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
+         "transform".to_string(),
+         Digest::of_bytes(b"unchanged transform action"),
+     )];
+-    let poisoned = BTreeMap::from([(
++    let mut poisoned = BTreeMap::from([(
+         "gen".to_string(),
+         available(b"old transformed manifest text"),
+     )]);
+@@ -90,12 +91,14 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
+             &target,
+             &old_key,
+             &changed(&[], &[]),
+-            &poisoned,
++            &mut poisoned,
+             &producers,
++            &cache,
+             |_| true
+         )
++        .await
+         .is_some());
+-    let corrected = BTreeMap::from([(
++    let mut corrected = BTreeMap::from([(
+         "gen".to_string(),
+         available(b"correct transformed tree contents"),
+     )]);
+@@ -107,25 +110,29 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
+             &target,
+             &new_key,
+             &changed(&[], &[]),
+-            &corrected,
++            &mut corrected,
+             &producers,
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_none());
+ }
+ 
+ /// A record keeps only what the target changed on top of its dependencies,
+ /// so it does not grow with everything beneath it, and reusing it on the same
+ /// dependencies gives back exactly what the build left available.
+-#[test]
+-fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
++#[tokio::test]
++#[allow(clippy::too_many_lines)]
++async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+     let workspace = TempDir::new().unwrap();
++    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+     let target = target("apps/tool", "tool");
+     let own = |bytes: &[u8]| AvailableInput {
+         same_target: true,
+         ..available(bytes)
+     };
+-    let dependencies = BTreeMap::from([
++    let mut dependencies = BTreeMap::from([
+         ("deps/untouched".to_string(), available(b"untouched")),
+         ("deps/replaced".to_string(), available(b"replaced before")),
+         ("deps/tree".to_string(), available(b"tree")),
+@@ -142,6 +149,12 @@ fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+         ("deps/tree".to_string(), own(b"rewritten tree")),
+         ("apps/tool/out".to_string(), own(b"out")),
+     ]);
++    let snapshot = "apps/tool/intermediate".to_string();
++    built.intermediate_outputs.insert(snapshot.clone());
++    built
++        .result
++        .outputs
++        .insert(snapshot, Digest::of_bytes(b"snapshot"));
+     let key = super::super::key("analysis", &[], &dependencies);
+     let reopened = round_trip(&workspace, |outcomes| {
+         outcomes.record_with_inputs(
+@@ -164,15 +177,35 @@ fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+         Digest::of_bytes(&legacy_bytes).to_hex()
+     );
+ 
++    let original_dependencies = dependencies.clone();
++    assert!(reopened
++        .reuse_with_inputs(
++            &target,
++            &key,
++            &changed(&[], &[]),
++            &mut dependencies,
++            &Producers::default(),
++            &cache,
++            |_| true,
++        )
++        .await
++        .is_none());
++    assert_eq!(
++        serde_json::to_value(&dependencies).unwrap(),
++        serde_json::to_value(&original_dependencies).unwrap()
++    );
++    cache.put_blob(b"snapshot").await.unwrap();
+     let reused = reopened
+         .reuse_with_inputs(
+             &target,
+             &key,
+             &changed(&[], &[]),
+-            &dependencies,
++            &mut dependencies,
+             &Producers::default(),
++            &cache,
+             |_| true,
+         )
++        .await
+         .expect("an untouched target is reused");
+     let engine = struo_frontend::analysis::AnalysisEngine::from_source("").unwrap();
+     let consumer_key = |provider| {
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs
+index 0e81a6b4..6ca439c4 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs
+@@ -2,9 +2,10 @@ use super::*;
+ use crate::commands::graph::analysis::actions::{legacy_outputs::FingerprintKind, Producers};
+ use crate::commands::graph::analysis::AvailableInput;
+ 
+-#[test]
+-fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
++#[tokio::test]
++async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+     let workspace = TempDir::new().unwrap();
++    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+     let target = target("apps/tool", "tool");
+     let output = ".struo/out/tool/tool";
+     std::fs::create_dir_all(workspace.path().join(".struo/out/tool")).unwrap();
+@@ -25,7 +26,7 @@ fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+     });
+     assert!(reopened.reuse(&target, "key", &changed(&[], &[])).is_some());
+     let digest = Digest::of_bytes(b"struo.directory_output.v1\n");
+-    let dependency_inputs = BTreeMap::from([(
++    let mut dependency_inputs = BTreeMap::from([(
+         "gen".to_string(),
+         AvailableInput {
+             blob_digest: digest,
+@@ -40,29 +41,35 @@ fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+             &target,
+             "key",
+             &changed(&[], &[]),
+-            &dependency_inputs,
++            &mut dependency_inputs,
+             &producers,
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_none());
+     assert!(reopened
+         .reuse_with_inputs(
+             &target,
+             "key",
+             &changed(&[], &[]),
+-            &dependency_inputs,
++            &mut dependency_inputs,
+             &Producers::default(),
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_some());
+     assert!(reopened
+         .reuse_with_inputs(
+             &target,
+             "key",
+             &changed(&[], &[]),
+-            &BTreeMap::new(),
++            &mut BTreeMap::new(),
+             &producers,
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_some());
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs
+index 334b6a04..2a549da3 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs
+@@ -3,8 +3,8 @@ use crate::commands::graph::analysis::actions::Producers;
+ use sha2::{Digest as _, Sha256};
+ use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
+ 
+-#[test]
+-fn persisted_host_content_observations_invalidate_without_workspace_changes() {
++#[tokio::test]
++async fn persisted_host_content_observations_invalidate_without_workspace_changes() {
+     for (external, tree) in [(false, false), (true, false), (false, true), (true, true)] {
+         let workspace = TempDir::new().unwrap();
+         let host = TempDir::new().unwrap();
+@@ -43,34 +43,39 @@ fn persisted_host_content_observations_invalidate_without_workspace_changes() {
+                 &outcome(&[]),
+             );
+         });
+-        let reuse = || {
++        let cache =
++            struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
++        let reuse = || async {
+             let analyzer = AnalysisEngine::new().unwrap();
+-            let outcome = reopened.reuse_with_inputs(
+-                &target,
+-                "key",
+-                &changed(&[], &[]),
+-                &BTreeMap::new(),
+-                &Producers::default(),
+-                |recorded| {
+-                    assert_eq!(recorded, &observations);
+-                    analyzer.observations_hold(
+-                        workspace.path(),
+-                        recorded,
+-                        CommandPolicy::Rerun,
+-                        &UnchangedWorkspace::Except(BTreeSet::new()),
+-                    )
+-                },
+-            );
++            let outcome = reopened
++                .reuse_with_inputs(
++                    &target,
++                    "key",
++                    &changed(&[], &[]),
++                    &mut BTreeMap::new(),
++                    &Producers::default(),
++                    &cache,
++                    |recorded| {
++                        assert_eq!(recorded, &observations);
++                        analyzer.observations_hold(
++                            workspace.path(),
++                            recorded,
++                            CommandPolicy::Rerun,
++                            &UnchangedWorkspace::Except(BTreeSet::new()),
++                        )
++                    },
++                )
++                .await;
+             assert!(analyzer
+                 .observed_host_paths()
+                 .contains(observed_path.as_os_str()));
+             outcome
+         };
+-        assert!(reuse().is_some());
++        assert!(reuse().await.is_some());
+         std::fs::write(&source, "after").unwrap();
+-        assert!(reuse().is_none());
++        assert!(reuse().await.is_none());
+         std::fs::remove_file(&source).unwrap();
+-        assert!(reuse().is_none());
++        assert!(reuse().await.is_none());
+     }
+ }
+ 
+diff --git a/crates/struo-cli/src/commands/graph/analysis/tests.rs b/crates/struo-cli/src/commands/graph/analysis/tests.rs
+index 91420fe6..67fe555b 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/tests.rs
+@@ -1053,9 +1053,25 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
+         cache_keys: Vec::new(),
+     };
+ 
+-    assert!(!intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
++    assert!(
++        !intermediate_outputs_cached(
++            &outcome.intermediate_outputs,
++            &outcome.result,
++            workspace.path(),
++            &cache
++        )
++        .await
++    );
+     assert_eq!(cache.put_blob(b"snapshot").await.unwrap(), digest);
+-    assert!(intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
++    assert!(
++        intermediate_outputs_cached(
++            &outcome.intermediate_outputs,
++            &outcome.result,
++            workspace.path(),
++            &cache
++        )
++        .await
++    );
+ }
+ 
+ #[tokio::test]
+diff --git a/crates/struo-cli/tests/deferred_graph.rs b/crates/struo-cli/tests/deferred_graph.rs
+index bda04bb6..46c03e8d 100644
+--- a/crates/struo-cli/tests/deferred_graph.rs
++++ b/crates/struo-cli/tests/deferred_graph.rs
+@@ -1906,10 +1906,16 @@ fn settled_replay_requires_original_loading_evidence() {
+     succeeds(workspace.invoke(&["build", "app"]));
+     let path = workspace.root.path().join(".struo/deferred-graph.json");
+     let original = workspace.text(".struo/deferred-graph.json");
+-    let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
+-    assert!(legacy.as_object_mut().unwrap().remove("loading").is_some());
+-    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+-    assert!(!workspace.invoke(&["query", "targets"]).status.success());
++    for invalid in ["loading", "reference", "schema"] {
++        let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
++        match invalid {
++            "loading" => assert!(legacy.as_object_mut().unwrap().remove("loading").is_some()),
++            "reference" => legacy["graph"]["targets"][0]["definition"] = usize::MAX.into(),
++            _ => legacy["schema"] = "struo.deferred-graph.v3".into(),
++        }
++        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
++        assert!(!workspace.invoke(&["query", "targets"]).status.success());
++    }
+     std::fs::write(&path, original).unwrap();
+     let manifest = workspace.text("struo.toml");
+     std::fs::write(
+diff --git a/crates/struo-frontend/prelude/cargo_graph.star b/crates/struo-frontend/prelude/cargo_graph.star
+index 28a09adf..1ae87027 100644
+--- a/crates/struo-frontend/prelude/cargo_graph.star
++++ b/crates/struo-frontend/prelude/cargo_graph.star
+@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
+         requests = {key: dict(request, git = True, key = key)}
+     else:
+         requests = {}
+-        for name in ["", request["name"]]:
++        for name in [""] + [item["name"] for item in answer["requests"]]:
+             key = _json_encode([source, name])
+             if key not in seen:
+                 requests[key] = {"source": source, "name": name}
+@@ -325,8 +325,12 @@ def cargo_graph_lower(ctx):
+     metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None if package["source"].startswith("path+") else package["source"], _graph_host_source_root = _cargo_package_root(package) if package["source"].startswith("path+") else "", _graph_share_host = not args["split_host"] and _cargo_solver_identity(package) not in variants, _graph_member_host = (args["split_host"] or _cargo_solver_identity(package) in variants) and (_cargo_solver_identity(package), "host") in units and not package.get("proc_macro", False)) for package in packages], "_struo_workspace_inputs": args["local"]["manifest_inputs"], "workspace_root": args["local"]["root"], "workspace_members": members, "workspace_default_members": [ids[_cargo_solver_identity(package)] for package in packages if package.get("workspace_member", False) and _parent_dir(package["manifest_path"]) in args["local"]["default_members"]], "resolve": {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "target")}}
+     host_metadata = dict(metadata, resolve = {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "host")})
+     original = args["ctx"]
+-    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata)
+-    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host)
++    emit_package_ids = None
++    if args.get("emit") != None:
++        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
++        emit_package_ids = {package["id"]: True for package in metadata["packages"] if (package["id"] in emitted_ids and package["id"] not in members) or (package["id"] in members and package["name"] == args["consumer"])}
++    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata, emit_package_ids = emit_package_ids)
++    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host, emit_package_ids = emit_package_ids)
+     emitted = _cargo_workspace_emit(original, resolved)
+     duplicate_counts = _cargo_duplicate_counts(metadata["packages"], {member: True for member in members})
+     by_name = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): producers.get(_cargo_solver_identity(package)) for package in metadata["packages"] if package.get("source") != None}
+@@ -335,7 +339,6 @@ def cargo_graph_lower(ctx):
+         if producer:
+             target.setdefault("dependencies", {})["source_deps"] = ["./" + producer]
+     if args.get("emit") != None:
+-        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
+         names = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): True for package in metadata["packages"] if package["id"] in emitted_ids and package["id"] not in members}
+         targets = [target for target in emitted["targets"] if target["attrs"].get("cargo_package") == args["consumer"] or target["name"].removesuffix("-host") in names]
+         for target in targets:
+diff --git a/crates/struo-frontend/prelude/cargo_solver.star b/crates/struo-frontend/prelude/cargo_solver.star
+index 8926530e..8052d223 100644
+--- a/crates/struo-frontend/prelude/cargo_solver.star
++++ b/crates/struo-frontend/prelude/cargo_solver.star
+@@ -81,7 +81,12 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
+     return "activated"
+ 
+ def _cargo_solver_state(initial):
+-    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
++    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}, "metadata": {}}
++
++def _cargo_solver_metadata_request(state):
++    requests = state["metadata"].values()
++    first = requests[0]
++    return {"status": "needs_metadata", "request": first, "requests": [request for request in requests if request["source"] == first["source"]]}
+ 
+ def _cargo_solver_result(state, budget):
+     if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
+@@ -203,6 +208,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+             state = _cargo_solver_state(initial)
+             continue
+         if not state["pending"]:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             result = _cargo_solver_result(state, budget)
+             if budget[0] < 0:
+                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -213,7 +220,13 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         request = state["pending"].pop()
+         last_request = request[2]
+         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
++            missing = {"name": last_request["name"], "source": last_request["source"]}
++            if not last_request["source"].startswith(("registry+", "sparse+")):
++                return _cargo_solver_metadata_request(state) if state["metadata"] else {"status": "needs_metadata", "request": missing, "requests": [missing]}
++            if not _cargo_solver_spend(budget, 1 + len(missing["name"]) + len(missing["source"])):
++                return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
++            state["metadata"].setdefault((missing["name"], missing["source"]), missing)
++            continue
+         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+         if candidates == None:
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -221,6 +234,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if key in bindings:
+             candidates = [p for p in candidates if p["identity"] == bindings[key]]
+         if not candidates:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+             continue
+         package = candidates.pop(0)
+@@ -244,5 +259,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if activation == "limit":
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+         if activation == "conflict":
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+     return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")
+diff --git a/crates/struo-frontend/prelude/rust.star b/crates/struo-frontend/prelude/rust.star
+index 666698bf..2f61be99 100644
+--- a/crates/struo-frontend/prelude/rust.star
++++ b/crates/struo-frontend/prelude/rust.star
+@@ -4236,7 +4236,7 @@ def _cargo_build_script_source_files(ctx, packages, workspace_member_ids, materi
+         result[consumer["id"]] = files
+     return result
+ 
+-def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False):
++def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False, emit_package_ids = None):
+     ctx = dict(ctx, _cargo_path_memo = {})
+     target_packages = metadata.get("packages") or []
+     host_packages = host_metadata.get("packages") if host_metadata != None else []
+@@ -4272,6 +4272,8 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
+     for package in packages:
+         if workspace_member_ids.get(package.get("id")):
+             continue
++        if emit_package_ids != None and package.get("id") not in emit_package_ids:
++            continue
+         target = _cargo_library_target(package)
+         if target == None:
+             continue
+@@ -4817,6 +4819,8 @@ def _cargo_workspace_emit(ctx, resolved):
+     test_roots = []
+ 
+     for package in workspace_packages:
++        if resolved.get("emit_package_ids") != None and package.get("id") not in resolved["emit_package_ids"]:
++            continue
+         source_root = _cargo_workspace_source_root(ctx, package)
+         node = nodes.get(package.get("id")) or {}
+         local_library = library_names.get(package.get("id")) or ""
+diff --git a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+index 75f53abb..41160d2c 100644
+--- a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
++++ b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+@@ -1,6 +1,57 @@
+ use super::*;
+ use serde_json::json;
+ 
++#[test]
++fn cargo_registry_discovers_metadata_beyond_known_active_branches() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": "known", "source": source}, {"name": "missing", "source": source}]
++packages = [
++    {"name": "known", "version": "1.0.0", "source": source, "dependencies": [{"name": "transit", "source": source}, {"name": "disabled", "source": source, "optional": True}]},
++    {"name": "known", "version": "1.1.0", "source": source, "dependencies": [{"name": "unselected", "source": source}]},
++    {"name": "transit", "version": "1.0.0", "source": source, "dependencies": [{"name": "leaf", "source": source}]},
++]
++locked = [{"name": "known", "version": "1.0.0", "source": source}]
++available = {(name, source): True for name in ["known", "transit"]}
++before = repr((roots, packages, locked, available))
++answer = _cargo_resolve_versions(roots, packages, locked = locked, metadata_available = available, activate_features = True)
++unchanged = before == repr((roots, packages, locked, available))
++observed = [dict(request, version = "1.0.0") for request in answer["requests"]]
++next_available = dict(available)
++next_available.update({(request["name"], request["source"]): True for request in answer["requests"]})
++complete = _cargo_resolve_versions(roots, packages + observed, locked = locked, metadata_available = next_available, activate_features = True)
++result = repr((answer["status"], [request["name"] for request in answer["requests"]], complete["status"], [(package["name"], package["version"]) for package in complete.get("packages", [])], unchanged))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", ["missing", "leaf"], "resolved", [("known", "1.0.0"), ("leaf", "1.0.0"), ("missing", "1.0.0"), ("transit", "1.0.0")], True)"#
++    );
++}
++
++#[test]
++fn cargo_registry_discovers_active_siblings_in_one_metadata_round() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": name, "source": origin} for name, origin in [
++    ("git", "git+https://example.com/repo"),
++    ("other", "registry+https://other.example.com/index"),
++    ("known", source), ("right", source), ("left", source), ("left", source),
++]]
++available = {("known", source): True}
++before = repr((roots, available))
++answer = _cargo_resolve_versions(roots, [], metadata_available = available)
++result = repr((answer["status"], answer["request"], answer["requests"], before == repr((roots, available))))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", {"name": "left", "source": "registry+https://example.com/index"}, [{"name": "left", "source": "registry+https://example.com/index"}, {"name": "right", "source": "registry+https://example.com/index"}], True)"#
++    );
++}
++
+ #[test]
+ fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
+     let fixture = r#"
+diff --git a/web/priv/docs/reference/modules/index.md b/web/priv/docs/reference/modules/index.md
+index f93429f6..6d3c522e 100644
+--- a/web/priv/docs/reference/modules/index.md
++++ b/web/priv/docs/reference/modules/index.md
+@@ -1484,6 +1484,8 @@ Generated Rust targets retain their acquisition
+ producer through the `source_deps` dependency role. Registry metadata discovery
+ follows the solver's current candidate branch, including workspace-wide lock
+ selection and feature requests, before acquiring the selected archives. It
++walks already-known active branches to batch metadata requests from the same
++registry, without prefetching disabled optional dependencies. It
+ requests alternative candidates' dependency metadata only when backtracking
+ needs them; unselected historical candidates do not require their registries
+ to be available.
+diff --git a/crates/struo-cli/src/commands/graph/analysis/cached_graph.rs b/crates/struo-cli/src/commands/graph/analysis/cached_graph.rs
+new file mode 100644
+index 00000000..8960c7b3
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/cached_graph.rs
+@@ -0,0 +1,119 @@
++use std::collections::HashMap;
++use std::sync::Arc;
++
++use serde::{Deserialize, Serialize};
++use struo_frontend::deferred_graph::DeferredExpansion;
++use struo_frontend::GraphTarget;
++
++pub(super) const MAX_BYTES: u64 = 16 * 1024 * 1024;
++pub(super) const MEMORY_BYTES: u64 = MAX_BYTES * 16;
++
++#[derive(Deserialize, Serialize)]
++pub(super) struct CachedGraph {
++    targets: Vec<CachedTarget>,
++    expansions: Vec<Arc<DeferredExpansion>>,
++    definitions: Vec<Vec<String>>,
++}
++
++#[derive(Deserialize, Serialize)]
++struct CachedTarget {
++    target: GraphTarget,
++    expansion: Option<usize>,
++    definition: Option<usize>,
++}
++
++impl CachedGraph {
++    pub(super) fn encode<'a>(targets: impl IntoIterator<Item = &'a GraphTarget>) -> Self {
++        let mut result = Self {
++            targets: Vec::new(),
++            expansions: Vec::new(),
++            definitions: Vec::new(),
++        };
++        let mut pointers = HashMap::new();
++        let mut definitions = HashMap::new();
++        for target in targets {
++            let expansion = target.deferred.as_ref().map(|value| {
++                *pointers.entry(Arc::as_ptr(value)).or_insert_with(|| {
++                    if let Some(index) = result.expansions.iter().position(|entry| entry == value) {
++                        index
++                    } else {
++                        result.expansions.push(value.clone());
++                        result.expansions.len() - 1
++                    }
++                })
++            });
++            let definition = (!target.definition_deps.is_empty()).then(|| {
++                *definitions
++                    .entry(target.definition_deps.as_slice())
++                    .or_insert_with(|| {
++                        result.definitions.push(target.definition_deps.clone());
++                        result.definitions.len() - 1
++                    })
++            });
++            result.targets.push(CachedTarget {
++                target: GraphTarget {
++                    label: target.label.clone(),
++                    kind: target.kind.clone(),
++                    deps: target.deps.clone(),
++                    dependency_edges: target.dependency_edges.clone(),
++                    definition_deps: Vec::new(),
++                    srcs: target.srcs.clone(),
++                    visibility: target.visibility.clone(),
++                    attrs: target.attrs.clone(),
++                    capabilities: target.capabilities.clone(),
++                    providers: target.providers.clone(),
++                    tools: target.tools.clone(),
++                    diagnostics: target.diagnostics.clone(),
++                    deferred: None,
++                },
++                expansion,
++                definition,
++            });
++        }
++        result
++    }
++
++    pub(super) fn decode(self) -> Option<Vec<GraphTarget>> {
++        let sizes = self
++            .definitions
++            .iter()
++            .map(|values| {
++                values.iter().fold(0_u64, |bytes, value| {
++                    bytes.saturating_add((size_of::<String>() + value.len()) as u64)
++                })
++            })
++            .collect::<Vec<_>>();
++        let mut bytes = 0_u64;
++        for entry in &self.targets {
++            if entry.target.deferred.is_some() || !entry.target.definition_deps.is_empty() {
++                return None;
++            }
++            if let Some(index) = entry.expansion {
++                self.expansions.get(index)?;
++            }
++            if let Some(index) = entry.definition {
++                bytes = bytes.checked_add(*sizes.get(index)?)?;
++                if bytes > MEMORY_BYTES / 4 {
++                    return None;
++                }
++            }
++        }
++        Some(
++            self.targets
++                .into_iter()
++                .map(|entry| {
++                    let mut target = entry.target;
++                    target.deferred = entry.expansion.map(|index| self.expansions[index].clone());
++                    target.definition_deps = entry
++                        .definition
++                        .map(|index| self.definitions[index].clone())
++                        .unwrap_or_default();
++                    target
++                })
++                .collect(),
++        )
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs b/crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs
+new file mode 100644
+index 00000000..8d36a88a
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs
+@@ -0,0 +1,89 @@
++use super::*;
++
++fn target(name: &str) -> GraphTarget {
++    serde_json::from_value(serde_json::json!({
++        "label": {"package": "pkg", "name": name, "id": format!("pkg/{name}")},
++        "kind": "product",
++        "deps": ["dep-b", "dep-a"],
++        "dependency_edges": {"tools": ["tool"]},
++        "definition_deps": ["producer-b", "producer-a", "producer-b"],
++        "srcs": ["src/**"], "visibility": ["public"],
++        "attrs": {"settings": {"items": [true, -7, "λ\n\""]}},
++        "capabilities": [{"name": "build", "output_groups": ["default"]}],
++        "providers": ["library"],
++        "tools": [{"name": "compiler", "executables": ["compile"]}],
++        "diagnostics": [{"code": "test", "message": "retained", "repairs": []}],
++        "deferred": {
++            "owner": {"package": "pkg", "name": "seed", "id": "pkg/seed"},
++            "request": {
++                "key": "expand", "after": ["metadata"], "implementation": "expand",
++                "promises": {"first": "product", "second": "product"},
++                "args": {"payload": "valueλ\n".repeat(4_000)}
++            }
++        }
++    }))
++    .unwrap()
++}
++
++#[test]
++fn round_trip_preserves_graph_order_and_fields_without_repeating_shared_payloads() {
++    let first = target("first");
++    let mut second = first.clone();
++    second.label.name = "second".into();
++    second.label.id = "pkg/second".into();
++    second
++        .attrs
++        .insert("distinct".into(), struo_frontend::AttrValue::Bool(true));
++    let mut third = second.clone();
++    third.label.name = "third".into();
++    third.label.id = "pkg/third".into();
++    third.definition_deps.rotate_left(1);
++    third.deferred = None;
++    let graph = vec![second, third, first];
++    let bytes = serde_json::to_vec(&CachedGraph::encode(&graph)).unwrap();
++    assert!(bytes.len() < serde_json::to_vec(&graph).unwrap().len() * 3 / 4);
++    let restored = serde_json::from_slice::<CachedGraph>(&bytes)
++        .unwrap()
++        .decode()
++        .unwrap();
++    assert_eq!(restored, graph);
++    assert!(Arc::ptr_eq(
++        restored[0].deferred.as_ref().unwrap(),
++        restored[2].deferred.as_ref().unwrap()
++    ));
++
++    let mut independent = graph.clone();
++    independent[0].deferred = Some(Arc::new(
++        (**independent[0].deferred.as_ref().unwrap()).clone(),
++    ));
++    assert_eq!(
++        serde_json::to_vec(&CachedGraph::encode(&independent)).unwrap(),
++        bytes
++    );
++    independent[0].definition_deps.swap(0, 1);
++    assert_ne!(
++        serde_json::to_vec(&CachedGraph::encode(&independent)).unwrap(),
++        bytes
++    );
++}
++
++#[test]
++fn malformed_references_and_excessive_materialization_are_cache_misses() {
++    let target = target("first");
++    let mut encoded = CachedGraph::encode([&target]);
++    encoded.targets[0].expansion = Some(usize::MAX);
++    assert!(encoded.decode().is_none());
++    let mut encoded = CachedGraph::encode([&target]);
++    encoded.targets[0].definition = Some(usize::MAX);
++    assert!(encoded.decode().is_none());
++    let mut encoded = CachedGraph::encode([&target]);
++    encoded.targets[0]
++        .target
++        .definition_deps
++        .push("ambiguous".into());
++    assert!(encoded.decode().is_none());
++
++    let mut encoded = CachedGraph::encode(std::iter::repeat_n(&target, 65));
++    encoded.definitions[0] = vec!["x".repeat(1024 * 1024)];
++    assert!(encoded.decode().is_none());
++}

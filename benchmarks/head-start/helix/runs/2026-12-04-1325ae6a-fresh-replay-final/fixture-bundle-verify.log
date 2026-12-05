@@ -1,0 +1,9 @@
+/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/fixture.bundle is okay
+The bundle contains these 5 refs:
+d19f4436ed7feaf1604cbf657269df3ec444ff1f refs/heads/bench-base
+f67401e649e634430e166ed8c312a660bcc9f04c refs/heads/bench-edit-core
+c1aaa43f2da7387c5ea64c2051c29d74389a0e39 refs/heads/bench-edit-term
+e62315c6374eef22690e5b30caacf9b4452927c9 refs/heads/bench-semantic
+0a586df8ce79e0b8d44201235ffb965f355d7977 refs/heads/bench-semantic-revert
+The bundle records a complete history.
+The bundle uses this hash algorithm: sha1

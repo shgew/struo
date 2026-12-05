@@ -1,0 +1,23 @@
+{
+  "scenario": "unchanged",
+  "round": 8,
+  "tool": "struo",
+  "order": 1,
+  "seconds": 0.00850466300471453,
+  "status": 0,
+  "started": 1796400684.278286,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo-merge-capacity",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

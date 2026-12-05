@@ -1,0 +1,10 @@
+0ca6a4d66735edb8028decda7d7a7b04a70d64c4454eb80f346c7801a83a9239  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/source.patch
+642004e49ee533706f1d4233a24a0b9436eb547511f3b91acfd4bc72d36ebddc  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/run.py
+883e3ac6fa5552f55f329fc5850224d24d24d90d300e75baa8a836209eb77074  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/verify.py
+c665be1625f3d7a77ddec5ee0dead51b348658809a8847f62c37fa804d648536  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/execute.sh
+93a4b144c215de967509cb2623bfa72bf3437ed48f824fdc75ccbc8b941437f0  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/fixture.bundle
+8961b37fef98eaa82a5b4b498fd16c32fc4a5c2236e95f07770b972cc4b3a265  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/pins.json
+0f49ceadced3107ca00a29429cca2debd3b997f7a555cd6aedef04bac633cbdd  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/meta.json
+526d71f07de471ac5a467a239cf9a8837285f7eb713810b104a348c3325738f9  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/relocation-before.json
+8c20dcba99dba42472a8b180b4cef1acf2333898cd24aa4e337b586767aa1fc4  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/registry-source-before.json
+8c25d5a06fa5d125bd07702a60bc6f366e5ad5ac9d677049026ebfaa2a6b0f7b  benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/registry-source-preservation.json

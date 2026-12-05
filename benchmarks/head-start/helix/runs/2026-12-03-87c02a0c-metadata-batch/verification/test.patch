@@ -1,0 +1,33 @@
+diff --git a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+index 75f53abb..5ead658a 100644
+--- a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
++++ b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+@@ -1,6 +1,28 @@
+ use super::*;
+ use serde_json::json;
+ 
++#[test]
++fn cargo_registry_discovers_active_siblings_in_one_metadata_round() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": name, "source": origin} for name, origin in [
++    ("git", "git+https://example.com/repo"),
++    ("other", "registry+https://other.example.com/index"),
++    ("known", source), ("right", source), ("left", source), ("left", source),
++]]
++available = {("known", source): True}
++before = repr((roots, available))
++answer = _cargo_resolve_versions(roots, [], metadata_available = available)
++result = repr((answer["status"], answer["request"], answer["requests"], before == repr((roots, available))))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", {"name": "left", "source": "registry+https://example.com/index"}, [{"name": "left", "source": "registry+https://example.com/index"}, {"name": "right", "source": "registry+https://example.com/index"}], True)"#
++    );
++}
++
+ #[test]
+ fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
+     let fixture = r#"

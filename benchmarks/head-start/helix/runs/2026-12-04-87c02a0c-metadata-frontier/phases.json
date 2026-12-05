@@ -1,0 +1,302 @@
+{
+  "observations": [
+    {
+      "scenario": "fresh",
+      "variant": "baseline",
+      "round": 1,
+      "session_seconds": 17.92579698562622,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "fresh",
+      "variant": "candidate",
+      "round": 1,
+      "session_seconds": 9.65950608253479,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "leaf",
+      "variant": "baseline",
+      "round": 1,
+      "session_seconds": 22.074811935424805,
+      "before_first_command_seconds": 16.312458992004395,
+      "declared_command_union_seconds": 5.08400297164917
+    },
+    {
+      "scenario": "leaf",
+      "variant": "candidate",
+      "round": 1,
+      "session_seconds": 14.264183044433594,
+      "before_first_command_seconds": 8.3193039894104,
+      "declared_command_union_seconds": 4.9410319328308105
+    },
+    {
+      "scenario": "core",
+      "variant": "baseline",
+      "round": 1,
+      "session_seconds": 25.104439973831177,
+      "before_first_command_seconds": 15.735801935195923,
+      "declared_command_union_seconds": 8.53286075592041
+    },
+    {
+      "scenario": "core",
+      "variant": "candidate",
+      "round": 1,
+      "session_seconds": 17.027936220169067,
+      "before_first_command_seconds": 7.78966212272644,
+      "declared_command_union_seconds": 8.460267782211304
+    },
+    {
+      "scenario": "fresh",
+      "variant": "candidate",
+      "round": 2,
+      "session_seconds": 8.985881090164185,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "fresh",
+      "variant": "baseline",
+      "round": 2,
+      "session_seconds": 17.37577986717224,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "leaf",
+      "variant": "candidate",
+      "round": 2,
+      "session_seconds": 14.043076992034912,
+      "before_first_command_seconds": 8.120880126953125,
+      "declared_command_union_seconds": 5.1393349170684814
+    },
+    {
+      "scenario": "leaf",
+      "variant": "baseline",
+      "round": 2,
+      "session_seconds": 21.964441061019897,
+      "before_first_command_seconds": 16.296349048614502,
+      "declared_command_union_seconds": 5.0188140869140625
+    },
+    {
+      "scenario": "core",
+      "variant": "candidate",
+      "round": 2,
+      "session_seconds": 16.951886892318726,
+      "before_first_command_seconds": 7.682331085205078,
+      "declared_command_union_seconds": 8.502233743667603
+    },
+    {
+      "scenario": "core",
+      "variant": "baseline",
+      "round": 2,
+      "session_seconds": 26.01083517074585,
+      "before_first_command_seconds": 16.29956817626953,
+      "declared_command_union_seconds": 8.847972631454468
+    },
+    {
+      "scenario": "fresh",
+      "variant": "baseline",
+      "round": 3,
+      "session_seconds": 17.275882959365845,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "fresh",
+      "variant": "candidate",
+      "round": 3,
+      "session_seconds": 9.391347169876099,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "leaf",
+      "variant": "baseline",
+      "round": 3,
+      "session_seconds": 22.377206087112427,
+      "before_first_command_seconds": 16.199630975723267,
+      "declared_command_union_seconds": 5.475510835647583
+    },
+    {
+      "scenario": "leaf",
+      "variant": "candidate",
+      "round": 3,
+      "session_seconds": 13.865036010742188,
+      "before_first_command_seconds": 8.315871953964233,
+      "declared_command_union_seconds": 4.930851221084595
+    },
+    {
+      "scenario": "core",
+      "variant": "baseline",
+      "round": 3,
+      "session_seconds": 25.249298095703125,
+      "before_first_command_seconds": 15.896770000457764,
+      "declared_command_union_seconds": 8.506052017211914
+    },
+    {
+      "scenario": "core",
+      "variant": "candidate",
+      "round": 3,
+      "session_seconds": 16.96869397163391,
+      "before_first_command_seconds": 7.8169028759002686,
+      "declared_command_union_seconds": 8.428337812423706
+    },
+    {
+      "scenario": "fresh",
+      "variant": "candidate",
+      "round": 4,
+      "session_seconds": 9.020127773284912,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "fresh",
+      "variant": "baseline",
+      "round": 4,
+      "session_seconds": 17.41196894645691,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "leaf",
+      "variant": "candidate",
+      "round": 4,
+      "session_seconds": 13.78396487236023,
+      "before_first_command_seconds": 8.124591827392578,
+      "declared_command_union_seconds": 5.038099050521851
+    },
+    {
+      "scenario": "leaf",
+      "variant": "baseline",
+      "round": 4,
+      "session_seconds": 22.651827096939087,
+      "before_first_command_seconds": 16.503165006637573,
+      "declared_command_union_seconds": 5.436849117279053
+    },
+    {
+      "scenario": "core",
+      "variant": "candidate",
+      "round": 4,
+      "session_seconds": 20.12794303894043,
+      "before_first_command_seconds": 9.10093903541565,
+      "declared_command_union_seconds": 10.149818897247314
+    },
+    {
+      "scenario": "core",
+      "variant": "baseline",
+      "round": 4,
+      "session_seconds": 31.263763904571533,
+      "before_first_command_seconds": 18.569554090499878,
+      "declared_command_union_seconds": 11.632326364517212
+    },
+    {
+      "scenario": "fresh",
+      "variant": "baseline",
+      "round": 5,
+      "session_seconds": 20.980015993118286,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "fresh",
+      "variant": "candidate",
+      "round": 5,
+      "session_seconds": 10.35276198387146,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "leaf",
+      "variant": "baseline",
+      "round": 5,
+      "session_seconds": 26.361398935317993,
+      "before_first_command_seconds": 19.4422128200531,
+      "declared_command_union_seconds": 6.150178909301758
+    },
+    {
+      "scenario": "leaf",
+      "variant": "candidate",
+      "round": 5,
+      "session_seconds": 15.096560001373291,
+      "before_first_command_seconds": 8.813373804092407,
+      "declared_command_union_seconds": 5.616788148880005
+    },
+    {
+      "scenario": "core",
+      "variant": "baseline",
+      "round": 5,
+      "session_seconds": 28.598757028579712,
+      "before_first_command_seconds": 17.77457904815674,
+      "declared_command_union_seconds": 9.91390872001648
+    },
+    {
+      "scenario": "core",
+      "variant": "candidate",
+      "round": 5,
+      "session_seconds": 19.49668288230896,
+      "before_first_command_seconds": 9.274045944213867,
+      "declared_command_union_seconds": 9.401325702667236
+    },
+    {
+      "scenario": "semantic",
+      "variant": "baseline",
+      "round": 1,
+      "session_seconds": 18.67583990097046,
+      "before_first_command_seconds": 17.3182430267334,
+      "declared_command_union_seconds": 0.5008249282836914
+    },
+    {
+      "scenario": "semantic",
+      "variant": "candidate",
+      "round": 1,
+      "session_seconds": 10.002990007400513,
+      "before_first_command_seconds": 8.718337059020996,
+      "declared_command_union_seconds": 0.45759081840515137
+    },
+    {
+      "scenario": "revert",
+      "variant": "baseline",
+      "round": 1,
+      "session_seconds": 18.71280813217163,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    },
+    {
+      "scenario": "revert",
+      "variant": "candidate",
+      "round": 1,
+      "session_seconds": 9.613986015319824,
+      "before_first_command_seconds": null,
+      "declared_command_union_seconds": 0
+    }
+  ],
+  "pre_command": {
+    "leaf-baseline": {
+      "n": 5,
+      "median": 16.312458992004395,
+      "minimum": 16.199630975723267,
+      "maximum": 19.4422128200531
+    },
+    "leaf-candidate": {
+      "n": 5,
+      "median": 8.315871953964233,
+      "minimum": 8.120880126953125,
+      "maximum": 8.813373804092407
+    },
+    "core-baseline": {
+      "n": 5,
+      "median": 16.29956817626953,
+      "minimum": 15.735801935195923,
+      "maximum": 18.569554090499878
+    },
+    "core-candidate": {
+      "n": 5,
+      "median": 7.8169028759002686,
+      "minimum": 7.682331085205078,
+      "maximum": 9.274045944213867
+    }
+  }
+}

@@ -1,0 +1,2 @@
+       Dirty helix-term v25.7.1 (/home/user/helix-benchmark-state/work/helix-term): the precalculated components changed
+   Compiling helix-term v25.7.1 (/home/user/helix-benchmark-state/work/helix-term)

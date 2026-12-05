@@ -1,0 +1,6 @@
+| Scenario | Main build / total | Candidate build / total | mbx build / total |
+| --- | ---: | ---: | ---: |
+| no-change | 30.976 / 31.180 s | 5.456 / 5.754 s | 0.808 / 2.868 s |
+| commit-term | 43.245 / 43.434 s | 16.772 / 17.030 s | 3.936 / 6.251 s |
+| commit-core | 41.548 / 41.771 s | 16.874 / 17.122 s | 4.472 / 6.367 s |
+Verified 61 primary builds, six memo-ablation builds, 16 compatibility controls; help matches within each commit; n=5, no p95 claim.

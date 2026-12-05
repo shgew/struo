@@ -1,0 +1,23 @@
+{
+  "scenario": "leaf",
+  "round": 12,
+  "tool": "struo",
+  "order": 1,
+  "seconds": 2.1292456419978407,
+  "status": 0,
+  "started": 1796398510.940546,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo-post-replay",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

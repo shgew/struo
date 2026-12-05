@@ -1,0 +1,14 @@
+{
+  "resolution.json": {
+    "bytes": 690191,
+    "schema": "struo.resolution.v2",
+    "targets": 109,
+    "canonical_graph_sha256": "0599d577078ce61c644ab9b6502919ff411374d5d7b84b65027ad53ea08f38ea"
+  },
+  "deferred-graph.json": {
+    "bytes": 6491586,
+    "schema": "struo.deferred-graph.v4",
+    "targets": 826,
+    "canonical_graph_sha256": "2bbf1b182272c879478bfafe4ce39b0f07bc591875cf34367fdf836250770da5"
+  }
+}

@@ -1,0 +1,2568 @@
+{
+  "unprofiled": {
+    "session": {
+      "n": 20,
+      "median": 2.171731114387512,
+      "minimum": 2.052095890045166,
+      "maximum": 2.3506789207458496
+    },
+    "before_first": {
+      "n": 20,
+      "median": 0.508063554763794,
+      "minimum": 0.480374813079834,
+      "maximum": 0.5554730892181396
+    },
+    "command_union": {
+      "n": 20,
+      "median": 1.4435391426086426,
+      "minimum": 1.362344741821289,
+      "maximum": 1.6148960590362549
+    },
+    "outside_commands": {
+      "n": 20,
+      "median": 0.7311965227127075,
+      "minimum": 0.660057544708252,
+      "maximum": 0.7890987396240234
+    },
+    "gaps_tail": {
+      "n": 20,
+      "median": 0.2106560468673706,
+      "minimum": 0.17968273162841797,
+      "maximum": 0.25130391120910645
+    },
+    "through_derived": {
+      "n": 20,
+      "median": 0.08948159217834473,
+      "minimum": 0.08348894119262695,
+      "maximum": 0.09716796875
+    },
+    "derived_to_settled": {
+      "n": 20,
+      "median": 0.13435304164886475,
+      "minimum": 0.12992405891418457,
+      "maximum": 0.14070987701416016
+    },
+    "through_settled": {
+      "n": 20,
+      "median": 0.22474753856658936,
+      "minimum": 0.21345305442810059,
+      "maximum": 0.23658299446105957
+    },
+    "settled_to_first": {
+      "n": 20,
+      "median": 0.28883397579193115,
+      "minimum": 0.2641780376434326,
+      "maximum": 0.3238799571990967
+    }
+  },
+  "profiled": [
+    {
+      "round": 1,
+      "steady": true,
+      "trace": {
+        "start": 1796389252.361487,
+        "end": 1796389254.868354,
+        "derived": 1796389252.47104,
+        "settled": 1796389252.621659,
+        "steady": true,
+        "expansions": 0,
+        "commands": [
+          {
+            "identifier": "cargo_helix_term:build-script",
+            "start": 1796389252.946361,
+            "end": 1796389252.948283
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:build-script",
+            "start": 1796389252.96507,
+            "end": 1796389252.967203
+          },
+          {
+            "identifier": "cargo_helix_term:rustc",
+            "start": 1796389253.061084,
+            "end": 1796389254.213203
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:rustc",
+            "start": 1796389254.247633,
+            "end": 1796389254.770586
+          }
+        ],
+        "union": [
+          [
+            1796389252.946361,
+            1796389252.948283
+          ],
+          [
+            1796389252.96507,
+            1796389252.967203
+          ],
+          [
+            1796389253.061084,
+            1796389254.213203
+          ],
+          [
+            1796389254.247633,
+            1796389254.770586
+          ]
+        ],
+        "metrics": {
+          "session": 2.5068671703338623,
+          "before_first": 0.584874153137207,
+          "command_union": 1.6791267395019531,
+          "outside_commands": 0.8277404308319092,
+          "gaps_tail": 0.24286627769470215,
+          "through_derived": 0.10955309867858887,
+          "derived_to_settled": 0.1506190299987793,
+          "through_settled": 0.26017212867736816,
+          "settled_to_first": 0.32470202445983887
+        }
+      },
+      "root_pid": 1437,
+      "struo_samples": 369,
+      "all_samples": 1133,
+      "clock_offset_drift_seconds": 9.5367431640625e-07,
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.09,
+          "duration": 1.2,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.87
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.87,
+                "end": 1.2
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.29,
+          "duration": 0.52,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ],
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 44,
+          "denominator": 369
+        },
+        "definition_inputs": {
+          "samples": 15,
+          "denominator": 369
+        },
+        "settled_reader": {
+          "samples": 25,
+          "denominator": 369
+        },
+        "seed_key": {
+          "samples": 1,
+          "denominator": 369
+        },
+        "resolution_cache": {
+          "samples": 2,
+          "denominator": 369
+        },
+        "graph_validation": {
+          "samples": 13,
+          "denominator": 369
+        },
+        "loading_freshness": {
+          "samples": 7,
+          "denominator": 369
+        },
+        "source_position": {
+          "samples": 1,
+          "denominator": 369
+        },
+        "source_persistence": {
+          "samples": 1,
+          "denominator": 369
+        },
+        "scheduler_initialization": {
+          "samples": 19,
+          "denominator": 369
+        },
+        "cached_target": {
+          "samples": 5,
+          "denominator": 369
+        },
+        "json": {
+          "samples": 38,
+          "denominator": 369
+        },
+        "starlark": {
+          "samples": 10,
+          "denominator": 369
+        },
+        "graph_target_clone": {
+          "samples": 1,
+          "denominator": 369
+        }
+      }
+    },
+    {
+      "round": 2,
+      "steady": false,
+      "trace": {
+        "start": 1796389255.095851,
+        "end": 1796389263.575783,
+        "derived": null,
+        "settled": null,
+        "steady": false,
+        "expansions": 21,
+        "commands": [
+          {
+            "identifier": "cargo_helix_term:build-script",
+            "start": 1796389261.737619,
+            "end": 1796389261.739329
+          },
+          {
+            "identifier": "cargo_helix_term:rustc",
+            "start": 1796389261.828965,
+            "end": 1796389262.9409
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:build-script",
+            "start": 1796389263.060438,
+            "end": 1796389263.062228
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:rustc",
+            "start": 1796389263.072961,
+            "end": 1796389263.467556
+          }
+        ],
+        "union": [
+          [
+            1796389261.737619,
+            1796389261.739329
+          ],
+          [
+            1796389261.828965,
+            1796389262.9409
+          ],
+          [
+            1796389263.060438,
+            1796389263.062228
+          ],
+          [
+            1796389263.072961,
+            1796389263.467556
+          ]
+        ],
+        "metrics": {
+          "session": 8.479932069778442,
+          "before_first": 6.641767978668213,
+          "command_union": 1.5100302696228027,
+          "outside_commands": 6.96990180015564,
+          "gaps_tail": 0.32813382148742676
+        }
+      },
+      "root_pid": 8086,
+      "struo_samples": 3306,
+      "all_samples": 3961,
+      "clock_offset_drift_seconds": 4.76837158203125e-07,
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.06,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.07,
+          "duration": 0.99,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.73
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.73,
+                "end": 0.99
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.06,
+          "duration": 0.41,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ],
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 99,
+          "denominator": 3306
+        },
+        "definition_inputs": {
+          "samples": 24,
+          "denominator": 3306
+        },
+        "settled_reader": {
+          "samples": 8,
+          "denominator": 3306
+        },
+        "seed_key": {
+          "samples": 2,
+          "denominator": 3306
+        },
+        "resolution_cache": {
+          "samples": 1,
+          "denominator": 3306
+        },
+        "graph_validation": {
+          "samples": 183,
+          "denominator": 3306
+        },
+        "loading_freshness": {
+          "samples": 13,
+          "denominator": 3306
+        },
+        "source_position": {
+          "samples": 1,
+          "denominator": 3306
+        },
+        "source_persistence": {
+          "samples": 1,
+          "denominator": 3306
+        },
+        "scheduler_initialization": {
+          "samples": 187,
+          "denominator": 3306
+        },
+        "cached_target": {
+          "samples": 35,
+          "denominator": 3306
+        },
+        "json": {
+          "samples": 598,
+          "denominator": 3306
+        },
+        "starlark": {
+          "samples": 1195,
+          "denominator": 3306
+        },
+        "graph_target_clone": {
+          "samples": 38,
+          "denominator": 3306
+        }
+      }
+    },
+    {
+      "round": 3,
+      "steady": true,
+      "trace": {
+        "start": 1796389267.738023,
+        "end": 1796389269.871767,
+        "derived": 1796389267.823646,
+        "settled": 1796389267.954539,
+        "steady": true,
+        "expansions": 0,
+        "commands": [
+          {
+            "identifier": "cargo_helix_term:build-script",
+            "start": 1796389268.222462,
+            "end": 1796389268.22425
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:build-script",
+            "start": 1796389268.316794,
+            "end": 1796389268.318319
+          },
+          {
+            "identifier": "cargo_helix_term:rustc",
+            "start": 1796389268.320049,
+            "end": 1796389269.333915
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:rustc",
+            "start": 1796389269.364949,
+            "end": 1796389269.774874
+          }
+        ],
+        "union": [
+          [
+            1796389268.222462,
+            1796389268.22425
+          ],
+          [
+            1796389268.316794,
+            1796389268.318319
+          ],
+          [
+            1796389268.320049,
+            1796389269.333915
+          ],
+          [
+            1796389269.364949,
+            1796389269.774874
+          ]
+        ],
+        "metrics": {
+          "session": 2.13374400138855,
+          "before_first": 0.4844388961791992,
+          "command_union": 1.4271042346954346,
+          "outside_commands": 0.7066397666931152,
+          "gaps_tail": 0.22220087051391602,
+          "through_derived": 0.08562302589416504,
+          "derived_to_settled": 0.13089299201965332,
+          "through_settled": 0.21651601791381836,
+          "settled_to_first": 0.26792287826538086
+        }
+      },
+      "root_pid": 21005,
+      "struo_samples": 313,
+      "all_samples": 991,
+      "clock_offset_drift_seconds": 9.5367431640625e-07,
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.06,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 0.98,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.72
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.72,
+                "end": 0.98
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.06,
+          "duration": 0.41,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ],
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 45,
+          "denominator": 313
+        },
+        "definition_inputs": {
+          "samples": 15,
+          "denominator": 313
+        },
+        "settled_reader": {
+          "samples": 20,
+          "denominator": 313
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 313
+        },
+        "resolution_cache": {
+          "samples": 1,
+          "denominator": 313
+        },
+        "graph_validation": {
+          "samples": 12,
+          "denominator": 313
+        },
+        "loading_freshness": {
+          "samples": 6,
+          "denominator": 313
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 313
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 313
+        },
+        "scheduler_initialization": {
+          "samples": 13,
+          "denominator": 313
+        },
+        "cached_target": {
+          "samples": 11,
+          "denominator": 313
+        },
+        "json": {
+          "samples": 43,
+          "denominator": 313
+        },
+        "starlark": {
+          "samples": 10,
+          "denominator": 313
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 313
+        }
+      }
+    },
+    {
+      "round": 4,
+      "steady": true,
+      "trace": {
+        "start": 1796389270.110263,
+        "end": 1796389272.705807,
+        "derived": 1796389270.241701,
+        "settled": 1796389270.378078,
+        "steady": true,
+        "expansions": 0,
+        "commands": [
+          {
+            "identifier": "cargo_helix_term:build-script",
+            "start": 1796389270.682988,
+            "end": 1796389270.684813
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:build-script",
+            "start": 1796389270.696384,
+            "end": 1796389270.732969
+          },
+          {
+            "identifier": "cargo_helix_term:rustc",
+            "start": 1796389270.812476,
+            "end": 1796389272.019267
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:rustc",
+            "start": 1796389272.054529,
+            "end": 1796389272.584507
+          }
+        ],
+        "union": [
+          [
+            1796389270.682988,
+            1796389270.684813
+          ],
+          [
+            1796389270.696384,
+            1796389270.732969
+          ],
+          [
+            1796389270.812476,
+            1796389272.019267
+          ],
+          [
+            1796389272.054529,
+            1796389272.584507
+          ]
+        ],
+        "metrics": {
+          "session": 2.59554386138916,
+          "before_first": 0.5727248191833496,
+          "command_union": 1.775179386138916,
+          "outside_commands": 0.8203644752502441,
+          "gaps_tail": 0.24763965606689453,
+          "through_derived": 0.1314377784729004,
+          "derived_to_settled": 0.13637709617614746,
+          "through_settled": 0.26781487464904785,
+          "settled_to_first": 0.30490994453430176
+        }
+      },
+      "root_pid": 21594,
+      "struo_samples": 362,
+      "all_samples": 1168,
+      "clock_offset_drift_seconds": 1.430511474609375e-06,
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.09,
+          "duration": 1.32,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 1.01
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 1.01,
+                "end": 1.32
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.41,
+          "duration": 0.5,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ],
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 72,
+          "denominator": 362
+        },
+        "definition_inputs": {
+          "samples": 12,
+          "denominator": 362
+        },
+        "settled_reader": {
+          "samples": 40,
+          "denominator": 362
+        },
+        "seed_key": {
+          "samples": 1,
+          "denominator": 362
+        },
+        "resolution_cache": {
+          "samples": 2,
+          "denominator": 362
+        },
+        "graph_validation": {
+          "samples": 21,
+          "denominator": 362
+        },
+        "loading_freshness": {
+          "samples": 14,
+          "denominator": 362
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 362
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 362
+        },
+        "scheduler_initialization": {
+          "samples": 17,
+          "denominator": 362
+        },
+        "cached_target": {
+          "samples": 12,
+          "denominator": 362
+        },
+        "json": {
+          "samples": 41,
+          "denominator": 362
+        },
+        "starlark": {
+          "samples": 19,
+          "denominator": 362
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 362
+        }
+      }
+    },
+    {
+      "round": 5,
+      "steady": true,
+      "trace": {
+        "start": 1796389276.982219,
+        "end": 1796389279.396934,
+        "derived": 1796389277.079674,
+        "settled": 1796389277.22015,
+        "steady": true,
+        "expansions": 0,
+        "commands": [
+          {
+            "identifier": "cargo_helix_term:build-script",
+            "start": 1796389277.547035,
+            "end": 1796389277.548743
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:build-script",
+            "start": 1796389277.656933,
+            "end": 1796389277.658614
+          },
+          {
+            "identifier": "cargo_helix_term:rustc",
+            "start": 1796389277.66103,
+            "end": 1796389278.822162
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:rustc",
+            "start": 1796389278.855299,
+            "end": 1796389279.288354
+          }
+        ],
+        "union": [
+          [
+            1796389277.547035,
+            1796389277.548743
+          ],
+          [
+            1796389277.656933,
+            1796389277.658614
+          ],
+          [
+            1796389277.66103,
+            1796389278.822162
+          ],
+          [
+            1796389278.855299,
+            1796389279.288354
+          ]
+        ],
+        "metrics": {
+          "session": 2.414715051651001,
+          "before_first": 0.5648159980773926,
+          "command_union": 1.5975756645202637,
+          "outside_commands": 0.8171393871307373,
+          "gaps_tail": 0.2523233890533447,
+          "through_derived": 0.09745502471923828,
+          "derived_to_settled": 0.14047598838806152,
+          "through_settled": 0.2379310131072998,
+          "settled_to_first": 0.3268849849700928
+        }
+      },
+      "root_pid": 11848,
+      "struo_samples": 365,
+      "all_samples": 1110,
+      "clock_offset_drift_seconds": 4.76837158203125e-07,
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.09,
+          "duration": 1.09,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.82
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.82,
+                "end": 1.09
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.18,
+          "duration": 0.46,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ],
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 76,
+          "denominator": 365
+        },
+        "definition_inputs": {
+          "samples": 17,
+          "denominator": 365
+        },
+        "settled_reader": {
+          "samples": 40,
+          "denominator": 365
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 365
+        },
+        "resolution_cache": {
+          "samples": 1,
+          "denominator": 365
+        },
+        "graph_validation": {
+          "samples": 24,
+          "denominator": 365
+        },
+        "loading_freshness": {
+          "samples": 7,
+          "denominator": 365
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 365
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 365
+        },
+        "scheduler_initialization": {
+          "samples": 17,
+          "denominator": 365
+        },
+        "cached_target": {
+          "samples": 13,
+          "denominator": 365
+        },
+        "json": {
+          "samples": 46,
+          "denominator": 365
+        },
+        "starlark": {
+          "samples": 12,
+          "denominator": 365
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 365
+        }
+      }
+    },
+    {
+      "round": 6,
+      "steady": true,
+      "trace": {
+        "start": 1796389279.624403,
+        "end": 1796389282.188623,
+        "derived": 1796389279.724072,
+        "settled": 1796389279.867366,
+        "steady": true,
+        "expansions": 0,
+        "commands": [
+          {
+            "identifier": "cargo_helix_term:build-script",
+            "start": 1796389280.247076,
+            "end": 1796389280.248939
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:build-script",
+            "start": 1796389280.34551,
+            "end": 1796389280.380627
+          },
+          {
+            "identifier": "cargo_helix_term:rustc",
+            "start": 1796389280.385452,
+            "end": 1796389281.613475
+          },
+          {
+            "identifier": "cargo_helix_term_bin_hx:rustc",
+            "start": 1796389281.644987,
+            "end": 1796389282.086596
+          }
+        ],
+        "union": [
+          [
+            1796389280.247076,
+            1796389280.248939
+          ],
+          [
+            1796389280.34551,
+            1796389280.380627
+          ],
+          [
+            1796389280.385452,
+            1796389281.613475
+          ],
+          [
+            1796389281.644987,
+            1796389282.086596
+          ]
+        ],
+        "metrics": {
+          "session": 2.5642199516296387,
+          "before_first": 0.6226730346679688,
+          "command_union": 1.7066118717193604,
+          "outside_commands": 0.8576080799102783,
+          "gaps_tail": 0.23493504524230957,
+          "through_derived": 0.09966897964477539,
+          "derived_to_settled": 0.143294095993042,
+          "through_settled": 0.24296307563781738,
+          "settled_to_first": 0.37970995903015137
+        }
+      },
+      "root_pid": 16638,
+      "struo_samples": 381,
+      "all_samples": 1167,
+      "clock_offset_drift_seconds": 0.0,
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.07,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 1.11,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.84
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.84,
+                "end": 1.11
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.19,
+          "duration": 0.46,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ],
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 52,
+          "denominator": 381
+        },
+        "definition_inputs": {
+          "samples": 12,
+          "denominator": 381
+        },
+        "settled_reader": {
+          "samples": 27,
+          "denominator": 381
+        },
+        "seed_key": {
+          "samples": 1,
+          "denominator": 381
+        },
+        "resolution_cache": {
+          "samples": 2,
+          "denominator": 381
+        },
+        "graph_validation": {
+          "samples": 15,
+          "denominator": 381
+        },
+        "loading_freshness": {
+          "samples": 6,
+          "denominator": 381
+        },
+        "source_position": {
+          "samples": 1,
+          "denominator": 381
+        },
+        "source_persistence": {
+          "samples": 1,
+          "denominator": 381
+        },
+        "scheduler_initialization": {
+          "samples": 25,
+          "denominator": 381
+        },
+        "cached_target": {
+          "samples": 11,
+          "denominator": 381
+        },
+        "json": {
+          "samples": 44,
+          "denominator": 381
+        },
+        "starlark": {
+          "samples": 12,
+          "denominator": 381
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 381
+        }
+      }
+    }
+  ],
+  "pooled_steady_struo_samples": 1790,
+  "overlapping_cpu": {
+    "dependency_inputs": {
+      "samples": 289,
+      "denominator": 1790
+    },
+    "definition_inputs": {
+      "samples": 71,
+      "denominator": 1790
+    },
+    "settled_reader": {
+      "samples": 152,
+      "denominator": 1790
+    },
+    "seed_key": {
+      "samples": 3,
+      "denominator": 1790
+    },
+    "resolution_cache": {
+      "samples": 8,
+      "denominator": 1790
+    },
+    "graph_validation": {
+      "samples": 85,
+      "denominator": 1790
+    },
+    "loading_freshness": {
+      "samples": 40,
+      "denominator": 1790
+    },
+    "source_position": {
+      "samples": 2,
+      "denominator": 1790
+    },
+    "source_persistence": {
+      "samples": 2,
+      "denominator": 1790
+    },
+    "scheduler_initialization": {
+      "samples": 91,
+      "denominator": 1790
+    },
+    "cached_target": {
+      "samples": 52,
+      "denominator": 1790
+    },
+    "json": {
+      "samples": 212,
+      "denominator": 1790
+    },
+    "starlark": {
+      "samples": 63,
+      "denominator": 1790
+    },
+    "graph_target_clone": {
+      "samples": 1,
+      "denominator": 1790
+    }
+  },
+  "top_application_frames": [
+    [
+      "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+      470
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+      284
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+      276
+    ],
+    [
+      "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+      261
+    ],
+    [
+      "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+      199
+    ],
+    [
+      "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+      199
+    ],
+    [
+      "struo::commands::graph::analysis::build_one::{closure#0}",
+      195
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+      184
+    ],
+    [
+      "<core::pin::Pin<alloc::boxed::Box<<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}::{closure#0}>> as core::future::future::Future>::poll",
+      183
+    ],
+    [
+      "tokio::runtime::task::raw::poll::<<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+      182
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+      175
+    ],
+    [
+      "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+      170
+    ],
+    [
+      "struo::commands::graph::analysis::deferred_replay::reader::settled",
+      152
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+      149
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+      91
+    ],
+    [
+      "struo_frontend::workspace_validator::validate_graph",
+      85
+    ],
+    [
+      "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+      76
+    ],
+    [
+      "struo::dispatch::dispatch_build::{closure#0}",
+      59
+    ],
+    [
+      "struo_frontend::analysis::engine::compile_prelude",
+      55
+    ],
+    [
+      "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+      55
+    ],
+    [
+      "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+      54
+    ],
+    [
+      "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+      53
+    ],
+    [
+      "<core::marker::PhantomData<struo::commands::graph::analysis::cached_graph::CachedGraph> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+      49
+    ],
+    [
+      "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+      45
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+      43
+    ],
+    [
+      "struo_core::fingerprint_store::decode_stored::<<struo_core::fingerprint_store::session::FingerprintStore>::decode::{closure#0}, <struo_core::fingerprint_store::session::FingerprintStore>::decode::{closure#1}>",
+      41
+    ],
+    [
+      "<struo_frontend::loading::LoadingInputs>::validate_current",
+      40
+    ],
+    [
+      "<struo_core::fingerprint_store::session::FingerprintStore>::decode",
+      40
+    ],
+    [
+      "<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::initialize::<<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::get_or_init<<struo_frontend::analysis::provider::SharedProvider>::fingerprint::{closure#0}>::{closure#0}, !>",
+      35
+    ],
+    [
+      "<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::initialize<<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::get_or_init<<struo_frontend::analysis::provider::SharedProvider>::fingerprint::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}",
+      35
+    ],
+    [
+      "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+      34
+    ],
+    [
+      "<serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<struo_frontend::analysis::provider::HashWriter>>>",
+      33
+    ],
+    [
+      "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+      32
+    ],
+    [
+      "<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<struo_frontend::analysis::provider::HashWriter>> as serde_core::ser::Serializer>::serialize_str",
+      32
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+      30
+    ],
+    [
+      "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+      30
+    ],
+    [
+      "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+      29
+    ],
+    [
+      "<&mut serde_json::de::Deserializer<serde_json::read::SliceRead> as serde_core::de::Deserializer>::deserialize_struct::<<struo::commands::graph::analysis::target_outcomes::Record as serde_core::de::Deserialize>::deserialize::__Visitor>",
+      27
+    ],
+    [
+      "struo::dispatch::run_command::{closure#0}",
+      26
+    ],
+    [
+      "struo_frontend::workspace::load_workspace_with_native_seeds",
+      25
+    ]
+  ],
+  "phases": {
+    "through_derived": {
+      "samples": 132,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "definition_inputs": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "settled_reader": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "resolution_cache": {
+          "samples": 8,
+          "denominator": 132
+        },
+        "graph_validation": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "loading_freshness": {
+          "samples": 28,
+          "denominator": 132
+        },
+        "source_position": {
+          "samples": 2,
+          "denominator": 132
+        },
+        "source_persistence": {
+          "samples": 2,
+          "denominator": 132
+        },
+        "scheduler_initialization": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "cached_target": {
+          "samples": 0,
+          "denominator": 132
+        },
+        "json": {
+          "samples": 14,
+          "denominator": 132
+        },
+        "starlark": {
+          "samples": 51,
+          "denominator": 132
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 132
+        }
+      },
+      "top_application_frames": [
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          102
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          86
+        ],
+        [
+          "struo_frontend::analysis::engine::compile_prelude",
+          55
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+          53
+        ],
+        [
+          "<struo_frontend::loading::LoadingInputs>::validate_current",
+          28
+        ],
+        [
+          "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+          27
+        ],
+        [
+          "struo_frontend::workspace::load_workspace_with_native_seeds",
+          25
+        ],
+        [
+          "struo_frontend::workspace::load_workspace_with_configuration_recorded",
+          25
+        ],
+        [
+          "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+          25
+        ],
+        [
+          "<struo_frontend::resolution::ResolutionRecord>::touched_by",
+          17
+        ],
+        [
+          "struo_frontend::native_project::discovery::resolve_marker",
+          10
+        ],
+        [
+          "struo_frontend::native_project::synthesized_workspace_seeds_recorded",
+          9
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          9
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          9
+        ],
+        [
+          "serde_json::de::from_reader::<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>, struo::commands::graph::analysis::resolution_cache::Stored>",
+          8
+        ],
+        [
+          "<core::marker::PhantomData<struo::commands::graph::analysis::cached_graph::CachedGraph> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          8
+        ],
+        [
+          "<alloc::sync::Arc<struo_frontend::deferred_graph::DeferredExpansion> as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          7
+        ],
+        [
+          "<core::marker::PhantomData<alloc::vec::Vec<alloc::sync::Arc<struo_frontend::deferred_graph::DeferredExpansion>>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          7
+        ],
+        [
+          "<core::marker::PhantomData<struo_frontend::deferred_graph::DeferredGraph> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          7
+        ],
+        [
+          "struo_frontend::loading::resolver::validate_resolver_files",
+          6
+        ],
+        [
+          "struo_frontend::native_project::discovery::package_has_excluded_component",
+          5
+        ],
+        [
+          "struo::dispatch::dispatch_build::{closure#0}",
+          4
+        ],
+        [
+          "struo_frontend::graph::target_kind_schemas_for_workspace_recorded",
+          4
+        ],
+        [
+          "struo_frontend::analysis::globals::observation::expand_observed_paths",
+          3
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::validate_observations",
+          3
+        ],
+        [
+          "struo_frontend::workspace::manifest_entries",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::source_digest_cache::persistence::stored_position",
+          2
+        ],
+        [
+          "struo::dispatch::run_command::{closure#0}",
+          2
+        ],
+        [
+          "<core::marker::PhantomData<struo::commands::graph::analysis::source_digest_cache::persistence::DiscardedEntries> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>",
+          2
+        ],
+        [
+          "<struo_cache_core::digest::Digest as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>",
+          2
+        ]
+      ]
+    },
+    "within_1ms_boundary": {
+      "samples": 30,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "definition_inputs": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "settled_reader": {
+          "samples": 3,
+          "denominator": 30
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "resolution_cache": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "graph_validation": {
+          "samples": 2,
+          "denominator": 30
+        },
+        "loading_freshness": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "scheduler_initialization": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "cached_target": {
+          "samples": 3,
+          "denominator": 30
+        },
+        "json": {
+          "samples": 4,
+          "denominator": 30
+        },
+        "starlark": {
+          "samples": 0,
+          "denominator": 30
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 30
+        }
+      },
+      "top_application_frames": [
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          7
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+          7
+        ],
+        [
+          "struo::commands::graph::analysis::actions::execute_declared_cache_miss::{closure#0}",
+          7
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          5
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+          5
+        ],
+        [
+          "struo_core::execute::run_admitted_with_setup::{closure#0}",
+          4
+        ],
+        [
+          "struo::commands::graph::analysis::actions::provider::execute::{closure#0}",
+          4
+        ],
+        [
+          "struo::commands::graph::analysis::actions::readiness::execute::{closure#0}",
+          4
+        ],
+        [
+          "struo_core::execution_path::portable_host_value",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::push_declared_action_metadata",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::canonical_action_value",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::compose_input_fingerprint_with_available",
+          3
+        ],
+        [
+          "struo_core::local::spawn_and_capture::{closure#0}",
+          3
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo_core::execute::run_scoped::{closure#0}>> as core::future::future::Future>::poll",
+          3
+        ],
+        [
+          "<alloc::sync::Arc<struo::commands::graph::analysis::target_outcomes::TargetOutcomes>>::drop_slow",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::deferred_replay::reader::settled",
+          3
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::new_with_analyzer",
+          2
+        ],
+        [
+          "<serde_json::de::MapAccess<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<std::fs::File>>> as serde_core::de::MapAccess>::next_value_seed::<core::marker::PhantomData<struo::commands::graph::analysis::source_digest_cache::Entry>>",
+          2
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::open_with_position",
+          2
+        ],
+        [
+          "<core::marker::PhantomData<alloc::collections::btree::map::BTreeMap<alloc::string::String, struo::commands::graph::analysis::source_digest_cache::Entry>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>>",
+          2
+        ],
+        [
+          "<core::marker::PhantomData<struo::commands::graph::analysis::source_digest_cache::Fingerprint> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>>",
+          2
+        ],
+        [
+          "<struo_core::xdg::Xdg>::from_env",
+          2
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::prepare_declared_action_with_inputs",
+          2
+        ],
+        [
+          "struo_core::execution_path::host_directories",
+          2
+        ],
+        [
+          "struo_core::runner::run_uncached_admitted_leaving_outputs::{closure#0}",
+          2
+        ],
+        [
+          "struo_core::runner::run_uncached_admitted::{closure#0}",
+          2
+        ],
+        [
+          "struo::dispatch::dispatch_build::{closure#0}",
+          2
+        ],
+        [
+          "struo::dispatch::run_command::{closure#0}",
+          2
+        ],
+        [
+          "core::ptr::drop_glue::<struo::commands::graph::analysis::BuildSession>",
+          2
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          2
+        ]
+      ]
+    },
+    "derived_to_settled": {
+      "samples": 187,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "definition_inputs": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "settled_reader": {
+          "samples": 149,
+          "denominator": 187
+        },
+        "seed_key": {
+          "samples": 3,
+          "denominator": 187
+        },
+        "resolution_cache": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "graph_validation": {
+          "samples": 83,
+          "denominator": 187
+        },
+        "loading_freshness": {
+          "samples": 12,
+          "denominator": 187
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "scheduler_initialization": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "cached_target": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "json": {
+          "samples": 52,
+          "denominator": 187
+        },
+        "starlark": {
+          "samples": 0,
+          "denominator": 187
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 187
+        }
+      },
+      "top_application_frames": [
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          149
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          149
+        ],
+        [
+          "struo::commands::graph::analysis::deferred_replay::reader::settled",
+          149
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          83
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          46
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          45
+        ],
+        [
+          "<core::marker::PhantomData<struo::commands::graph::analysis::cached_graph::CachedGraph> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          40
+        ],
+        [
+          "<struo::commands::graph::analysis::cached_graph::CachedGraph>::decode",
+          12
+        ],
+        [
+          "<struo_frontend::loading::LoadingInputs>::validate_current",
+          12
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          12
+        ],
+        [
+          "<core::marker::PhantomData<alloc::vec::Vec<struo::commands::graph::analysis::cached_graph::CachedTarget>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          9
+        ],
+        [
+          "<core::marker::PhantomData<struo_frontend::graph::GraphTarget> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          9
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          9
+        ],
+        [
+          "<core::marker::PhantomData<alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          7
+        ],
+        [
+          "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+          7
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::normalize_logical_workspace_path",
+          6
+        ],
+        [
+          "<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_map::<&alloc::string::String, &struo_frontend::target::AttrValue, &alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>>",
+          5
+        ],
+        [
+          "<struo_frontend::analysis::store::AnalysisObservations as serde_core::de::Deserialize>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          3
+        ],
+        [
+          "<core::marker::PhantomData<struo::commands::graph::analysis::deferred_replay::Evidence> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          3
+        ],
+        [
+          "<core::marker::PhantomData<alloc::vec::Vec<struo_frontend::analysis::store::AnalysisObservations>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          3
+        ],
+        [
+          "<core::marker::PhantomData<alloc::vec::Vec<struo_frontend::analysis::store::Observation>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::deferred_replay::key",
+          3
+        ],
+        [
+          "struo_frontend::loading::resolver::validate_resolver_files",
+          3
+        ],
+        [
+          "<alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>>::insert",
+          2
+        ],
+        [
+          "struo_frontend::native_project::discovery::package_has_excluded_component",
+          2
+        ],
+        [
+          "<core::marker::PhantomData<struo_frontend::graph::TargetLabel> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::IoRead<alloc::io::buffered::bufreader::BufReader<core::io::util::Take<std::fs::File>>>>>",
+          1
+        ],
+        [
+          "<alloc::sync::Arc<struo_frontend::deferred_graph::DeferredExpansion> as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<&mut blake3::Hasher>>>",
+          1
+        ],
+        [
+          "<struo_frontend::target::AttrValue as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>",
+          1
+        ],
+        [
+          "struo_frontend::loading::sha256",
+          1
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::validate_observations",
+          1
+        ]
+      ]
+    },
+    "settled_to_first": {
+      "samples": 943,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 289,
+          "denominator": 943
+        },
+        "definition_inputs": {
+          "samples": 43,
+          "denominator": 943
+        },
+        "settled_reader": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "resolution_cache": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "graph_validation": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "loading_freshness": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "scheduler_initialization": {
+          "samples": 91,
+          "denominator": 943
+        },
+        "cached_target": {
+          "samples": 47,
+          "denominator": 943
+        },
+        "json": {
+          "samples": 126,
+          "denominator": 943
+        },
+        "starlark": {
+          "samples": 0,
+          "denominator": 943
+        },
+        "graph_target_clone": {
+          "samples": 1,
+          "denominator": 943
+        }
+      },
+      "top_application_frames": [
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+          284
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+          276
+        ],
+        [
+          "struo::commands::graph::analysis::build_one::{closure#0}",
+          183
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+          178
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}::{closure#0}>> as core::future::future::Future>::poll",
+          177
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+          176
+        ],
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          162
+        ],
+        [
+          "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+          157
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+          157
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          149
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+          129
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+          128
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          91
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+          75
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+          45
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+          43
+        ],
+        [
+          "struo_core::fingerprint_store::decode_stored::<<struo_core::fingerprint_store::session::FingerprintStore>::decode::{closure#0}, <struo_core::fingerprint_store::session::FingerprintStore>::decode::{closure#1}>",
+          41
+        ],
+        [
+          "<struo_core::fingerprint_store::session::FingerprintStore>::decode",
+          40
+        ],
+        [
+          "<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::initialize::<<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::get_or_init<<struo_frontend::analysis::provider::SharedProvider>::fingerprint::{closure#0}>::{closure#0}, !>",
+          35
+        ],
+        [
+          "<std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::initialize<<std::sync::once_lock::OnceLock<core::option::Option<[u8; 32: usize]>>>::get_or_init<<struo_frontend::analysis::provider::SharedProvider>::fingerprint::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0}",
+          35
+        ],
+        [
+          "<serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<struo_frontend::analysis::provider::HashWriter>>>",
+          33
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+          32
+        ],
+        [
+          "<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<struo_frontend::analysis::provider::HashWriter>> as serde_core::ser::Serializer>::serialize_str",
+          32
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+          30
+        ],
+        [
+          "struo::dispatch::dispatch_build::{closure#0}",
+          29
+        ],
+        [
+          "<&mut serde_json::de::Deserializer<serde_json::read::SliceRead> as serde_core::de::Deserializer>::deserialize_struct::<<struo::commands::graph::analysis::target_outcomes::Record as serde_core::de::Deserialize>::deserialize::__Visitor>",
+          27
+        ],
+        [
+          "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::insert",
+          23
+        ],
+        [
+          "<alloc::collections::btree::map::BTreeMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput> as core::iter::traits::collect::FromIterator<(alloc::string::String, struo::commands::graph::analysis::AvailableInput)>>::from_iter::<std::collections::hash::map::IntoIter<alloc::string::String, struo::commands::graph::analysis::AvailableInput>>",
+          20
+        ],
+        [
+          "<core::marker::PhantomData<alloc::vec::Vec<struo_core::input_digest::InputFingerprintComponent>> as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::SliceRead>>",
+          19
+        ],
+        [
+          "struo::commands::graph::analysis::target_outcomes::key",
+          18
+        ]
+      ]
+    },
+    "gaps_tail": {
+      "samples": 277,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "definition_inputs": {
+          "samples": 28,
+          "denominator": 277
+        },
+        "settled_reader": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "resolution_cache": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "graph_validation": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "loading_freshness": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "scheduler_initialization": {
+          "samples": 0,
+          "denominator": 277
+        },
+        "cached_target": {
+          "samples": 2,
+          "denominator": 277
+        },
+        "json": {
+          "samples": 15,
+          "denominator": 277
+        },
+        "starlark": {
+          "samples": 12,
+          "denominator": 277
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 277
+        }
+      },
+      "top_application_frames": [
+        [
+          "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+          66
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+          46
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+          42
+        ],
+        [
+          "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+          42
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+          42
+        ],
+        [
+          "struo::dispatch::dispatch_build::{closure#0}",
+          24
+        ],
+        [
+          "<hashbrown::raw::RawTableInner>::drop_elements::<(alloc::vec::Vec<alloc::string::String>, alloc::sync::Arc<struo::commands::graph::analysis::scheduler::state::definition_inputs::Entry>)>",
+          23
+        ],
+        [
+          "struo::dispatch::run_command::{closure#0}",
+          22
+        ],
+        [
+          "<alloc::sync::Arc<struo::commands::graph::analysis::scheduler::state::definition_inputs::Entry>>::drop_slow",
+          21
+        ],
+        [
+          "core::ptr::drop_glue::<struo::commands::graph::analysis::BuildSession>",
+          21
+        ],
+        [
+          "core::ptr::drop_glue::<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>",
+          18
+        ],
+        [
+          "<alloc::sync::Arc<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>>::drop_slow",
+          18
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+          17
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+          15
+        ],
+        [
+          "core::ptr::drop_glue::<struo_frontend::graph::GraphTarget>",
+          14
+        ],
+        [
+          "core::ptr::drop_glue::<struo_frontend::analysis::engine::AnalysisEngine>",
+          13
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::compose_input_fingerprint_with_available",
+          12
+        ],
+        [
+          "struo::commands::graph::analysis::actions::execute_declared_cache_miss::{closure#0}",
+          11
+        ],
+        [
+          "struo::commands::graph::analysis::build_one::{closure#0}",
+          11
+        ],
+        [
+          "<alloc::sync::Arc<struo_frontend::analysis::engine::CompiledPrelude>>::drop_slow",
+          10
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::push_declared_action_metadata",
+          9
+        ],
+        [
+          "struo::commands::graph::analysis::actions::local_reuse::input_digest",
+          9
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::canonical_action_value",
+          8
+        ],
+        [
+          "struo::commands::graph::analysis::actions::local_reuse::validate_inputs::{closure#0}",
+          8
+        ],
+        [
+          "struo::commands::graph::analysis::actions::runner::run_declared_actions_with::{closure#0}",
+          8
+        ],
+        [
+          "struo_core::execution_path::portable_host_value",
+          7
+        ],
+        [
+          "<struo_core::xdg::Xdg>::from_env",
+          6
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::prepare_declared_action_with_inputs",
+          6
+        ],
+        [
+          "struo_core::execution_path::host_directories",
+          6
+        ],
+        [
+          "struo::commands::evidence::append_records::{closure#0}",
+          6
+        ]
+      ]
+    },
+    "commands_running": {
+      "samples": 220,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "definition_inputs": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "settled_reader": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "resolution_cache": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "graph_validation": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "loading_freshness": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "scheduler_initialization": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "cached_target": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "json": {
+          "samples": 1,
+          "denominator": 220
+        },
+        "starlark": {
+          "samples": 0,
+          "denominator": 220
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 220
+        }
+      },
+      "top_application_frames": [
+        [
+          "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+          6
+        ],
+        [
+          "struo::commands::graph::analysis::actions::execute_declared_cache_miss::{closure#0}",
+          6
+        ],
+        [
+          "<struo_core::outputs::capture_scoped::{closure#0}::{closure#1} as core::ops::function::FnOnce<(&mut dyn core::io::write::Write,)>>::call_once",
+          5
+        ],
+        [
+          "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<struo_cas::store::stream::producer::produce<struo_core::outputs::capture_scoped::{closure#0}::{closure#1}, (core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>, struo_core::resources::pool::ResourcePermit, struo_core::resources::pool::ResourcePermit, core::option::Option<struo_core::resources::pool::ResourcePermit>, core::option::Option<alloc::sync::Arc<dyn core::marker::Send + core::marker::Sync>>)>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+          5
+        ],
+        [
+          "<alloc::io::buffered::bufwriter::BufWriter<&mut struo_cas::store::stream::producer::Sink>>::write_all_cold",
+          5
+        ],
+        [
+          "struo::commands::graph::analysis::actions::local_reuse::validate_inputs::{closure#0}",
+          4
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+          4
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::push_declared_action_metadata",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::compose_input_fingerprint_with_available",
+          3
+        ],
+        [
+          "struo::commands::graph::analysis::actions::local_reuse::input_digest",
+          3
+        ],
+        [
+          "struo_core::execution_path::portable_host_value",
+          2
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::canonical_action_value",
+          2
+        ],
+        [
+          "<struo_cas::store::stream::output::Writer>::push",
+          1
+        ],
+        [
+          "struo_core::outputs::capture_scoped::{closure#0}",
+          1
+        ],
+        [
+          "struo_core::outputs::capture_admitted::{closure#0}",
+          1
+        ],
+        [
+          "<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::fmt::format::DefaultFields, tracing_subscriber::fmt::format::Format, struo::terminal::console::ConsoleWriter>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>>, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>> as tracing_core::subscriber::Subscriber>::enabled",
+          1
+        ],
+        [
+          "<struo_core::xdg::Xdg>::from_env",
+          1
+        ],
+        [
+          "struo_core::execution_path::host_directories",
+          1
+        ],
+        [
+          "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::record_outputs",
+          1
+        ],
+        [
+          "struo::commands::graph::analysis::actions::readiness::execute::{closure#0}",
+          1
+        ],
+        [
+          "<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::fmt::format::DefaultFields, tracing_subscriber::fmt::format::Format, struo::terminal::console::ConsoleWriter>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>>, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>> as tracing_core::subscriber::Subscriber>::enter",
+          1
+        ]
+      ]
+    },
+    "pre_session": {
+      "samples": 1,
+      "overlapping_cpu": {
+        "dependency_inputs": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "definition_inputs": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "settled_reader": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "seed_key": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "resolution_cache": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "graph_validation": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "loading_freshness": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "source_position": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "source_persistence": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "scheduler_initialization": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "cached_target": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "json": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "starlark": {
+          "samples": 0,
+          "denominator": 1
+        },
+        "graph_target_clone": {
+          "samples": 0,
+          "denominator": 1
+        }
+      },
+      "top_application_frames": []
+    }
+  },
+  "limitations": "Inclusive overlapping user-CPU samples, not additive percentages or wall-time attribution. Five steady profiles and one retained reuse miss; exclude1ms boundary windows from phase attribution. Unknown/inlined frames limit coverage."
+}

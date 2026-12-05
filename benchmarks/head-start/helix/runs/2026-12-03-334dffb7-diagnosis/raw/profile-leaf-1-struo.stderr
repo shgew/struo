@@ -1,0 +1,2 @@
+[ perf record: Woken up 74 times to write data ]
+[ perf record: Captured and wrote 18.883 MB /workspace/amp/repo/.amp/in/helix-diagnosis/profiles/profile-leaf.data (1710 samples) ]

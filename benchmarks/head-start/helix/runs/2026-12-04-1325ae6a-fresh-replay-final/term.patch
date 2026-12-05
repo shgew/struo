@@ -1,0 +1,10 @@
+diff --git a/helix-term/src/commands.rs b/helix-term/src/commands.rs
+index aa539203..c16b2fba 100644
+--- a/helix-term/src/commands.rs
++++ b/helix-term/src/commands.rs
+@@ -7269,3 +7269,5 @@ fn lsp_or_syntax_workspace_symbol_picker(cx: &mut Context) {
+         syntax_workspace_symbol_picker(cx);
+     }
+ }
++
++// benchmark edit term

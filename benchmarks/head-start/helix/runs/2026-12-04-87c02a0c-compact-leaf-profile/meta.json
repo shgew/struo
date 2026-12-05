@@ -1,0 +1,14 @@
+{
+  "measured_at_utc": "2026-12-04T13:00:47.607684+00:00",
+  "binary_sha256": "ba80f76b988e673dfd10bd4084e8bbe0c360746810787299896b109ef23f7b08",
+  "source_patch_sha256": "1eeb49caa22204c44e82f2a74c33e02e5b26475a81488e425910fe4eef3c4d8c",
+  "harness_sha256": {
+    "profile.py": "962cf6b6a1fa1d55079e1024e7b3cfe0af9ed74088920d8b4c50a9d19b6c9d86",
+    "original-driver.py": "b69b7e6c6a3f73fc914ca41b8fa6a98ea269779b9bb3ad3ef308bda4cb5a5c08"
+  },
+  "profiler": "cpu-clock:u 499Hz, CLOCK_MONOTONIC, inherited children, DWARF16KiB; Cargo --timings",
+  "perf_version": "perf version 6.8.12",
+  "scope": "Six alternating novel leaf pairs, independent warm native/Struo states; diagnostics separate from previous20 unprofiled pairs; misses retained and classified",
+  "raw_profiles": "Local only; export symbolic stacks, not raw stack-memory captures",
+  "conditions": "No competing compilation/render/profile; unchanged source/binary/toolchain pins, native incremental defaults, local cache only, dependencies prefetched, OS cache unflushed; original acquisition/seed not repeated"
+}

@@ -1,0 +1,124 @@
+PASS: 20 builds, nine matching output pairs plus two unpaired controls, 20 unprofiled boundaries; six settled-reuse profiles and one retained reuse miss
+{
+  "session_seconds": {
+    "n": 20,
+    "median": 2.6606005430221558,
+    "minimum": 2.4538769721984863,
+    "maximum": 3.0932068824768066
+  },
+  "until_derived_seconds": {
+    "n": 20,
+    "median": 0.18607652187347412,
+    "minimum": 0.16588616371154785,
+    "maximum": 0.2094578742980957
+  },
+  "derived_to_settled_seconds": {
+    "n": 20,
+    "median": 0.221421480178833,
+    "minimum": 0.2078869342803955,
+    "maximum": 0.2508671283721924
+  },
+  "until_settled_seconds": {
+    "n": 20,
+    "median": 0.4110414981842041,
+    "minimum": 0.37467288970947266,
+    "maximum": 0.4479038715362549
+  },
+  "before_first_command_seconds": {
+    "n": 20,
+    "median": 0.7546989917755127,
+    "minimum": 0.6628541946411133,
+    "maximum": 0.8489270210266113
+  },
+  "command_union_seconds": {
+    "n": 20,
+    "median": 1.685164451599121,
+    "minimum": 1.5188570022583008,
+    "maximum": 1.990135908126831
+  },
+  "remaining_gaps_tail_seconds": {
+    "n": 20,
+    "median": 0.259433388710022,
+    "minimum": 0.2242107391357422,
+    "maximum": 0.3273799419403076
+  },
+  "outside_commands_seconds": {
+    "n": 20,
+    "median": 0.9961646795272827,
+    "minimum": 0.9308600425720215,
+    "maximum": 1.1516001224517822
+  }
+}
+{
+  "struo_samples": 2675,
+  "overlapping_cpu": {
+    "settled_graph_read_validate": {
+      "samples": 349,
+      "percent_struo_user_cpu": 13.046728971962619
+    },
+    "settled_seed_key": {
+      "samples": 135,
+      "percent_struo_user_cpu": 5.046728971962617
+    },
+    "resolution_cache": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    },
+    "graph_validation": {
+      "samples": 105,
+      "percent_struo_user_cpu": 3.925233644859813
+    },
+    "graph_cycles": {
+      "samples": 17,
+      "percent_struo_user_cpu": 0.6355140186915887
+    },
+    "graph_visibility": {
+      "samples": 18,
+      "percent_struo_user_cpu": 0.6728971962616822
+    },
+    "target_validation": {
+      "samples": 4,
+      "percent_struo_user_cpu": 0.14953271028037382
+    },
+    "loading_freshness": {
+      "samples": 42,
+      "percent_struo_user_cpu": 1.5700934579439254
+    },
+    "host_observations": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    },
+    "prelude_schemas": {
+      "samples": 8,
+      "percent_struo_user_cpu": 0.29906542056074764
+    },
+    "json_io_decode": {
+      "samples": 110,
+      "percent_struo_user_cpu": 4.112149532710281
+    },
+    "json_slice_decode": {
+      "samples": 244,
+      "percent_struo_user_cpu": 9.121495327102803
+    },
+    "scheduler_initialization": {
+      "samples": 116,
+      "percent_struo_user_cpu": 4.336448598130841
+    },
+    "dependency_inputs": {
+      "samples": 396,
+      "percent_struo_user_cpu": 14.80373831775701
+    },
+    "json": {
+      "samples": 664,
+      "percent_struo_user_cpu": 24.822429906542055
+    },
+    "output_checks": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    },
+    "cas_stream_encoding": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    }
+  }
+}

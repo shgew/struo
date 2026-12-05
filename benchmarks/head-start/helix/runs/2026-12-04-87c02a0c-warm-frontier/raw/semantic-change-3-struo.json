@@ -1,0 +1,23 @@
+{
+  "scenario": "semantic-change",
+  "round": 3,
+  "tool": "struo",
+  "order": 2,
+  "seconds": 1.3601836770030786,
+  "status": 0,
+  "started": 1796375418.0173738,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo-metadata-frontier",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

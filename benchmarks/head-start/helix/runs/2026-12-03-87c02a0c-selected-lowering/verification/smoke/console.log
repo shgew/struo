@@ -1,0 +1,4 @@
+fresh 0 cargo: 20.069016s status=0
+fresh 0 struo: 17.951268s status=0
+fresh 0 struo: 18.121209s status=0
+PASS: smoke output triplet matches; excluded from benchmark statistics

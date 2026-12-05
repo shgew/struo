@@ -1,0 +1,11 @@
+{
+  "archive": "/home/user/helix-remaining-perf-private/raw-perf.tar.gz",
+  "sha256": "5aa7b3c2d454f7649348be700539fbd3facad93f203b99d2f574cf5492a2c5aa",
+  "files": {
+    "raw/profile-confirm-memo/perf.data": "3d266920b6534c8477807e57402e37ab9c69512450783d925c1742e12aba815e",
+    "raw/profile-fresh/perf.data": "f5bebf13c0d966c35e17afb58d271e02a0eee33a661a341ddfa228a769a946f6",
+    "raw/profile-memo/perf.data": "ba200a2d1839c59e2e459688c32a103d639dd6885786a4622e5c8b17b9f96292",
+    "raw/profile-v2-fresh/perf.data": "534f77706bf16b093453e3192ae1d84743fc9c5fd2d01da011549bfb4c9fa696",
+    "raw/profile-v2-memo/perf.data": "7b7091151783deb4fbe82730cb3e2d5f52ea3ef6f8e922bb93b07308b9ff7dbc"
+  }
+}

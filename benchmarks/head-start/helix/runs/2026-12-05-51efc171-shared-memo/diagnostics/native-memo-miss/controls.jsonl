@@ -1,0 +1,1 @@
+{"tool": "struo", "case": "seed", "argv": ["/home/user/fresh-cache-bench/struo-memo-51efc171", "-vvv", "-C", "/home/user/memo-correctness-state/work", "build", "cargo_memo_probe_bin_memo_probe"], "exit": 0, "memo_reuse_events": 0, "actual": "alpha:checks", "expected": "alpha:checks", "ok": true}

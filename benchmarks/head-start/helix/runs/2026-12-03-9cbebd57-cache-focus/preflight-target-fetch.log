@@ -1,0 +1,15 @@
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-9cbebd57-cache-focus/run.py", line 188, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-9cbebd57-cache-focus/run.py", line 148, in main
+    (OUT / 'prefetch.log').write_bytes(execute(['cargo', 'fetch', '--locked', '--offline', '--target', 'x86_64-unknown-linux-gnu']))
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-9cbebd57-cache-focus/run.py", line 50, in execute
+    return subprocess.check_output(argv, cwd=cwd, input=data, env=ENV, stderr=subprocess.STDOUT)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['cargo', 'fetch', '--locked', '--offline', '--target', 'x86_64-unknown-linux-gnu']' returned non-zero exit status 101.

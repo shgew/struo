@@ -1,0 +1,9 @@
+error: failed to load manifest for workspace member `/home/user/memo-correctness-state/work/leaf`
+referenced by workspace at `/home/user/memo-correctness-state/work/Cargo.toml`
+
+Caused by:
+  failed to parse manifest at `/home/user/memo-correctness-state/work/leaf/Cargo.toml`
+
+Caused by:
+  no targets specified in the manifest
+  either src/lib.rs, src/main.rs, a [lib] section, or [[bin]] section must be present

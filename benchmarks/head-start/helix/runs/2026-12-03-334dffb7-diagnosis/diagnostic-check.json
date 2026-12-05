@@ -1,0 +1,73 @@
+{
+  "successful_builds": 102,
+  "matching_version_help_pairs": 46,
+  "normal_settled_edit_logs": 42,
+  "unchanged_metadata_controls": 2,
+  "clean": {
+    "diagnostic-clean": {
+      "phases": {
+        "graph_loading_validation": 0.5475149154663086,
+        "preparation_before_first_compiler": 38.849120140075684,
+        "compiler_wrapper_union": 22.83283758163452,
+        "inter_compiler_gaps": 2.087498426437378,
+        "after_last_compiler": 0.29805970191955566
+      },
+      "total_seconds": 64.61503088000018,
+      "first_compiler_seconds": 39.39663505554199,
+      "compiler_commands": 297,
+      "local_commands": 338,
+      "deferred_expansions": 281,
+      "action_results": {
+        "miss": 845
+      },
+      "acquisition": {
+        "response": {
+          "count": 267,
+          "execution_union_seconds": 14.31328797340393,
+          "summed_execution_seconds": 14.351994752883911
+        },
+        "archive": {
+          "count": 240,
+          "execution_union_seconds": 1.4199638366699219,
+          "summed_execution_seconds": 10.136000871658325
+        }
+      },
+      "acquisition_execution_union_seconds": 15.733251810073853,
+      "preparation_without_acquisition_execution_seconds": 23.11586833000183,
+      "method": "Approximate execution intervals reconstructed from completion timestamp minus integer execute_ms. Occupancy is not exclusive network time; CPU/graph work may overlap."
+    },
+    "profile-clean": {
+      "phases": {
+        "graph_loading_validation": 0.5747921466827393,
+        "preparation_before_first_compiler": 41.04443693161011,
+        "compiler_wrapper_union": 23.32961869239807,
+        "inter_compiler_gaps": 2.26566743850708,
+        "after_last_compiler": 1.2807328701019287
+      },
+      "total_seconds": 68.49524799599976,
+      "first_compiler_seconds": 41.61922907829285,
+      "compiler_commands": 297,
+      "local_commands": 338,
+      "deferred_expansions": 281,
+      "action_results": {
+        "miss": 845
+      },
+      "acquisition": {
+        "response": {
+          "count": 267,
+          "execution_union_seconds": 17.06299614906311,
+          "summed_execution_seconds": 17.105996131896973
+        },
+        "archive": {
+          "count": 240,
+          "execution_union_seconds": 1.4717140197753906,
+          "summed_execution_seconds": 10.300002098083496
+        }
+      },
+      "acquisition_execution_union_seconds": 18.5347101688385,
+      "preparation_without_acquisition_execution_seconds": 22.509726762771606,
+      "method": "Approximate execution intervals reconstructed from completion timestamp minus integer execute_ms. Occupancy is not exclusive network time; CPU/graph work may overlap."
+    }
+  },
+  "unsupported": "No new semantic-edit or full-editor controls; prior pinned benchmark retains semantic checks. Failed profiler attempts remain excluded from normal-edit conclusions."
+}

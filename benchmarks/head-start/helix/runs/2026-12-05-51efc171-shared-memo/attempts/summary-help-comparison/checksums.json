@@ -1,0 +1,17 @@
+{
+  "no-change": [
+    "ede0e8135f1404f6f312e02c96cd3264a7fcf7406a268c7157da57b8401634de"
+  ],
+  "semantic": [
+    "f67d65f56705d10994f734d18f2072772c750015ff34f6e3371255933a9a368f"
+  ],
+  "semantic-revert": [
+    "6f9396f211731d49a66ccf93026750752e777fc8097f7eba01ce7ead48a104a2"
+  ],
+  "commit-term": [
+    "e6f3e268a15ff6edcd40a39879e62e4a9528ff1c8fbcd9a993322223d540747e"
+  ],
+  "commit-core": [
+    "fe45ea0cbb43e0453e3cfa27ff58406daecd3304f70e1e4aa0626b7a75493d51"
+  ]
+}

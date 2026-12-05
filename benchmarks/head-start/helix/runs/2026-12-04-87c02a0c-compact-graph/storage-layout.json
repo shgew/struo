@@ -1,0 +1,10 @@
+{
+  "scope": "Before all three timing blocks, inactive restoration-run logs moved across volumes to preserve benchmark disk headroom; no active compiler state, output or cache moved",
+  "inactive_logs_logical_path": ".amp/in/helix-cache-restore-state/logs",
+  "inactive_logs_physical_path": "/home/user/helix-benchmark-state/retained-diagnostics/cache-restore/logs",
+  "verification": "Every original file SHA-256 rechecked through the unchanged logical path after replacing it with a symlink",
+  "active_cache_logical_path": "/home/user/helix-benchmark-state/cache/struo",
+  "active_cache_physical_path": "/workspace/amp/repo/.amp/in/helix-active-cache/struo",
+  "build_target": "/dev/shm/struo-compact-target",
+  "build_target_policy": "Temporary release build and test outputs only; remove before benchmark capture to release memory"
+}

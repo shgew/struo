@@ -1,0 +1,5 @@
+{
+  "children_user_seconds": 1.8139440000000011,
+  "children_system_seconds": 0.8446199999999999,
+  "scope": "Wrapper children, including perf and post-build executable checks; not isolated compiler CPU or peak process-tree memory"
+}

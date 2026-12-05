@@ -1,0 +1,15 @@
+{
+  "label": "profile-v2-fresh",
+  "memo": false,
+  "profiled": true,
+  "seconds": 8.517109707987402,
+  "restore_seconds": 0.17427905900694896,
+  "exit": 0,
+  "actions": 845,
+  "missed": 0,
+  "reused": 0,
+  "expanded": 21,
+  "artifact_version": "helix 25.07.1 (d19f4436)",
+  "artifact_ok": true,
+  "free_bytes": 1365073920
+}

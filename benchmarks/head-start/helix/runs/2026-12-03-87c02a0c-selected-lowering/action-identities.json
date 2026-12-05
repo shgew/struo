@@ -1,0 +1,104 @@
+[
+  {
+    "scenario": "fresh",
+    "round": 1,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  },
+  {
+    "scenario": "leaf",
+    "round": 1,
+    "actions": 845,
+    "identity_set_sha256": "2a1260a75c29ed2949bd45d748cd3f644ff3ea6a00469eed5e57365cac71c049"
+  },
+  {
+    "scenario": "core",
+    "round": 1,
+    "actions": 845,
+    "identity_set_sha256": "ab73ee7be042141c5e8ea2b8cf06d85a0712789c2d170179ced1325526c04430"
+  },
+  {
+    "scenario": "fresh",
+    "round": 2,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  },
+  {
+    "scenario": "leaf",
+    "round": 2,
+    "actions": 845,
+    "identity_set_sha256": "02ae4f1680ed6dc505a6688c93083f3288197372d9efcc3752d2e3e833b083fe"
+  },
+  {
+    "scenario": "core",
+    "round": 2,
+    "actions": 845,
+    "identity_set_sha256": "62b9c03efdc3ec38386e1c838b86694ad3583dad50450e813c282442048cae47"
+  },
+  {
+    "scenario": "fresh",
+    "round": 3,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  },
+  {
+    "scenario": "leaf",
+    "round": 3,
+    "actions": 845,
+    "identity_set_sha256": "bee5e812dea02a8d96bff816da3cf9de74cc19868ddb9a87ab2a25eda591d068"
+  },
+  {
+    "scenario": "core",
+    "round": 3,
+    "actions": 845,
+    "identity_set_sha256": "86c085136bac2dad457824a9426aab6fa3501b510f58bae01637239b30d997b5"
+  },
+  {
+    "scenario": "fresh",
+    "round": 4,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  },
+  {
+    "scenario": "leaf",
+    "round": 4,
+    "actions": 845,
+    "identity_set_sha256": "5817b24b983bd5c0a23e47c4077a0e38c304e3ab78a9108d9907011ca4d52fb3"
+  },
+  {
+    "scenario": "core",
+    "round": 4,
+    "actions": 845,
+    "identity_set_sha256": "52af54224c36a15b2f41235f32310b5da65b9061b37716777ecf115ac83c07e8"
+  },
+  {
+    "scenario": "fresh",
+    "round": 5,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  },
+  {
+    "scenario": "leaf",
+    "round": 5,
+    "actions": 845,
+    "identity_set_sha256": "43f49c479492f1a48ec9a871189d3c7855858c21711af91eaff8fcb1b7940fb0"
+  },
+  {
+    "scenario": "core",
+    "round": 5,
+    "actions": 845,
+    "identity_set_sha256": "bc86a9842cd60618ccbe08d1f7004a2fe5b4a36668d6bc6c35ccfd4ab8bfbd50"
+  },
+  {
+    "scenario": "semantic",
+    "round": 1,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  },
+  {
+    "scenario": "revert",
+    "round": 1,
+    "actions": 845,
+    "identity_set_sha256": "fcedc4d4fe0387d1a65b0d61c3d03078fce400e48729708cee9768ba47dca401"
+  }
+]

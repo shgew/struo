@@ -1,0 +1,330 @@
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c7fff990, parent_tid=0x7f33c7fff990, exit_signal=0, stack=0x7f33c7dff000, stack_size=0x1ff740, tls=0x7f33c7fff6c0} => {parent_tid=[13908]}, 88) = 13908
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c7dfe990, parent_tid=0x7f33c7dfe990, exit_signal=0, stack=0x7f33c7bfe000, stack_size=0x1ff740, tls=0x7f33c7dfe6c0} => {parent_tid=[13921]}, 88) = 13921
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bfbfd990, parent_tid=0x7f33bfbfd990, exit_signal=0, stack=0x7f33bf9fd000, stack_size=0x1ff740, tls=0x7f33bfbfd6c0} => {parent_tid=[13935]}, 88) = 13935
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c7bfd990, parent_tid=0x7f33c7bfd990, exit_signal=0, stack=0x7f33c79fd000, stack_size=0x1ff740, tls=0x7f33c7bfd6c0} => {parent_tid=[13946]}, 88) = 13946
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c79fc990, parent_tid=0x7f33c79fc990, exit_signal=0, stack=0x7f33c77fc000, stack_size=0x1ff740, tls=0x7f33c79fc6c0} => {parent_tid=[13966]}, 88) = 13966
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c77fb990, parent_tid=0x7f33c77fb990, exit_signal=0, stack=0x7f33c75fb000, stack_size=0x1ff740, tls=0x7f33c77fb6c0} => {parent_tid=[13985]}, 88) = 13985
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c75fa990, parent_tid=0x7f33c75fa990, exit_signal=0, stack=0x7f33c73fa000, stack_size=0x1ff740, tls=0x7f33c75fa6c0} => {parent_tid=[13999]}, 88) = 13999
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c73f9990, parent_tid=0x7f33c73f9990, exit_signal=0, stack=0x7f33c71f9000, stack_size=0x1ff740, tls=0x7f33c73f96c0} => {parent_tid=[14022]}, 88) = 14022
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c71f8990, parent_tid=0x7f33c71f8990, exit_signal=0, stack=0x7f33c6ff8000, stack_size=0x1ff740, tls=0x7f33c71f86c0} => {parent_tid=[14038]}, 88) = 14038
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c6ff7990, parent_tid=0x7f33c6ff7990, exit_signal=0, stack=0x7f33c6df7000, stack_size=0x1ff740, tls=0x7f33c6ff76c0} => {parent_tid=[14052]}, 88) = 14052
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c6df6990, parent_tid=0x7f33c6df6990, exit_signal=0, stack=0x7f33c6bf6000, stack_size=0x1ff740, tls=0x7f33c6df66c0} => {parent_tid=[14069]}, 88) = 14069
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c6bf5990, parent_tid=0x7f33c6bf5990, exit_signal=0, stack=0x7f33c69f5000, stack_size=0x1ff740, tls=0x7f33c6bf56c0} => {parent_tid=[14081]}, 88) = 14081
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c69f4990, parent_tid=0x7f33c69f4990, exit_signal=0, stack=0x7f33c67f4000, stack_size=0x1ff740, tls=0x7f33c69f46c0} => {parent_tid=[14094]}, 88) = 14094
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c67f3990, parent_tid=0x7f33c67f3990, exit_signal=0, stack=0x7f33c65f3000, stack_size=0x1ff740, tls=0x7f33c67f36c0} => {parent_tid=[14106]}, 88) = 14106
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c65f2990, parent_tid=0x7f33c65f2990, exit_signal=0, stack=0x7f33c63f2000, stack_size=0x1ff740, tls=0x7f33c65f26c0} => {parent_tid=[14118]}, 88) = 14118
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c63f1990, parent_tid=0x7f33c63f1990, exit_signal=0, stack=0x7f33c61f1000, stack_size=0x1ff740, tls=0x7f33c63f16c0} => {parent_tid=[14130]}, 88) = 14130
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5e08990, parent_tid=0x7f33c5e08990, exit_signal=0, stack=0x7f33c5c08000, stack_size=0x1ff740, tls=0x7f33c5e086c0} => {parent_tid=[14215]}, 88) = 14215
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5c07990, parent_tid=0x7f33c5c07990, exit_signal=0, stack=0x7f33c5a07000, stack_size=0x1ff740, tls=0x7f33c5c076c0} => {parent_tid=[14235]}, 88) = 14235
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13884 clone3({flags=CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND, exit_signal=SIGCHLD, stack=0x7f33c838c000, stack_size=0x9000}, 88) = 14253
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > unexpected_backtracing_error [0x1000]
+13884 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c83c9250) = 19882
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13884 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=19882, si_uid=1000, si_status=0, si_utime=0, si_stime=1 /* 0.01 s */} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+13884 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c83c9250) = 20112
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13884 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=20112, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+13884 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c83c9250) = 20186
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13884 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=20186, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+13884 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c83c9250) = 20278
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13884 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=20278, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+13884 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c83c9250) = 20399
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13884 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=20399, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+14118 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5905990, parent_tid=0x7f33c5905990, exit_signal=0, stack=0x7f33c5705000, stack_size=0x1ff740, tls=0x7f33c59056c0} => {parent_tid=[22988]}, 88) = 22988
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14069 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5704990, parent_tid=0x7f33c5704990, exit_signal=0, stack=0x7f33c5504000, stack_size=0x1ff740, tls=0x7f33c57046c0} => {parent_tid=[23001]}, 88) = 23001
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14130 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5503990, parent_tid=0x7f33c5503990, exit_signal=0, stack=0x7f33c5303000, stack_size=0x1ff740, tls=0x7f33c55036c0} => {parent_tid=[23017]}, 88) = 23017
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14094 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5302990, parent_tid=0x7f33c5302990, exit_signal=0, stack=0x7f33c5102000, stack_size=0x1ff740, tls=0x7f33c53026c0} => {parent_tid=[23029]}, 88) = 23029
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14081 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c5101990, parent_tid=0x7f33c5101990, exit_signal=0, stack=0x7f33c4f01000, stack_size=0x1ff740, tls=0x7f33c51016c0} => {parent_tid=[23042]}, 88) = 23042
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14052 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c4f00990, parent_tid=0x7f33c4f00990, exit_signal=0, stack=0x7f33c4d00000, stack_size=0x1ff740, tls=0x7f33c4f006c0} => {parent_tid=[23056]}, 88) = 23056
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13908 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c4cff990, parent_tid=0x7f33c4cff990, exit_signal=0, stack=0x7f33c4aff000, stack_size=0x1ff740, tls=0x7f33c4cff6c0} => {parent_tid=[23069]}, 88) = 23069
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14038 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c4afe990, parent_tid=0x7f33c4afe990, exit_signal=0, stack=0x7f33c48fe000, stack_size=0x1ff740, tls=0x7f33c4afe6c0} => {parent_tid=[23082]}, 88) = 23082
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14118 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c48fd990, parent_tid=0x7f33c48fd990, exit_signal=0, stack=0x7f33c46fd000, stack_size=0x1ff740, tls=0x7f33c48fd6c0} => {parent_tid=[23097]}, 88) = 23097
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14022 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c46fc990, parent_tid=0x7f33c46fc990, exit_signal=0, stack=0x7f33c44fc000, stack_size=0x1ff740, tls=0x7f33c46fc6c0} => {parent_tid=[23109]}, 88) = 23109
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13999 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c44fb990, parent_tid=0x7f33c44fb990, exit_signal=0, stack=0x7f33c42fb000, stack_size=0x1ff740, tls=0x7f33c44fb6c0} => {parent_tid=[23121]}, 88) = 23121
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13921 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33c42fa990, parent_tid=0x7f33c42fa990, exit_signal=0, stack=0x7f33c40fa000, stack_size=0x1ff740, tls=0x7f33c42fa6c0} => {parent_tid=[23136]}, 88) = 23136
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13985 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bffff990, parent_tid=0x7f33bffff990, exit_signal=0, stack=0x7f33bfdff000, stack_size=0x1ff740, tls=0x7f33bffff6c0} => {parent_tid=[23147]}, 88) = 23147
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13935 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bfdfe990, parent_tid=0x7f33bfdfe990, exit_signal=0, stack=0x7f33bfbfe000, stack_size=0x1ff740, tls=0x7f33bfdfe6c0} => {parent_tid=[23160]}, 88) = 23160
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+23082 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bf9fc990, parent_tid=0x7f33bf9fc990, exit_signal=0, stack=0x7f33bf7fc000, stack_size=0x1ff740, tls=0x7f33bf9fc6c0} => {parent_tid=[23497]}, 88) = 23497
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+23082 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bf7fb990, parent_tid=0x7f33bf7fb990, exit_signal=0, stack=0x7f33bf5fb000, stack_size=0x1ff740, tls=0x7f33bf7fb6c0} => {parent_tid=[23518]}, 88) = 23518
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+13999 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c75fa990) = 17879
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13999 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=17879, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+13999 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c75fa990) = 18005
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13999 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18005, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+14130 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33c63f1990) = 18118
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+14130 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18118, si_uid=1000, si_status=0, si_utime=0, si_stime=0} ---
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x6a3) [0x3494493]
+23518 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f33bf7fb990) = 18562
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(_Fork+0x27) [0xee267]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__libc_fork+0x2ee) [0xf430e]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::process::unix::common::Command>::spawn+0x3f8) [0x21462c8]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::local::process_group::blocking::wait_bounded_command+0x33d) [0x349412d]
+13908 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED, si_pid=18562, si_uid=1000, si_status=0, si_utime=0, si_stime=1 /* 0.01 s */} ---
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(statx+0xe) [0x11c1ae]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(std::sys::fs::unix::try_statx+0xbc) [0x216702c]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(std::sys::fs::symlink_metadata+0x139) [0x2162589]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(struo_core::outputs::existing_output_matches_digest_owned+0x40) [0x3451140]
+ > unexpected_backtracing_error [0x797f512ba9b6848]
+14235 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bf5fa990, parent_tid=0x7f33bf5fa990, exit_signal=0, stack=0x7f33bf3fa000, stack_size=0x1ff740, tls=0x7f33bf5fa6c0} => {parent_tid=[18743]}, 88) = 18743
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<sqlx_sqlite::options::SqliteConnectOptions as sqlx_core::connection::ConnectOptions>::connect::{closure#0}+0x591) [0x1ecc3a1]
+14094 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bf3f9990, parent_tid=0x7f33bf3f9990, exit_signal=0, stack=0x7f33bf1f9000, stack_size=0x1ff740, tls=0x7f33bf3f96c0} => {parent_tid=[19129]}, 88) = 19129
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14022 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, child_tid=0x7f33bf1f8990, parent_tid=0x7f33bf1f8990, exit_signal=0, stack=0x7f33beff8000, stack_size=0x1ff740, tls=0x7f33bf1f86c0} => {parent_tid=[19152]}, 88) = 19152
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(__clone+0x23d) [0x129e7d]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_condattr_setpshared+0x130) [0x9c610]
+ > /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_create+0x5e5) [0x9d265]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<std::sys::thread::unix::Thread>::new+0xe8) [0x2147d98]
+ > /home/user/fresh-cache-bench/struo-hidden-tickers-51efc171(<tokio::runtime::blocking::pool::Spawner>::spawn_task+0x519) [0x3865519]
+14094 +++ exited with 0 +++
+14069 +++ exited with 0 +++
+23069 +++ exited with 0 +++
+13999 +++ exited with 0 +++
+23147 +++ exited with 0 +++
+23121 +++ exited with 0 +++
+23109 +++ exited with 0 +++
+14106 +++ exited with 0 +++
+13921 +++ exited with 0 +++
+19152 +++ exited with 0 +++
+14215 +++ exited with 0 +++
+14081 +++ exited with 0 +++
+23160 +++ exited with 0 +++
+23001 +++ exited with 0 +++
+23136 +++ exited with 0 +++
+13908 +++ exited with 0 +++
+23082 +++ exited with 0 +++
+14130 +++ exited with 0 +++
+23518 +++ exited with 0 +++
+14022 +++ exited with 0 +++
+13935 +++ exited with 0 +++
+14052 +++ exited with 0 +++
+23097 +++ exited with 0 +++
+23042 +++ exited with 0 +++
+23497 +++ exited with 0 +++
+23056 +++ exited with 0 +++
+23017 +++ exited with 0 +++
+14118 +++ exited with 0 +++
+14038 +++ exited with 0 +++
+22988 +++ exited with 0 +++
+13966 +++ exited with 0 +++
+19129 +++ exited with 0 +++
+23029 +++ exited with 0 +++
+13946 +++ exited with 0 +++
+13985 +++ exited with 0 +++
+14235 +++ exited with 0 +++
+18743 +++ exited with 0 +++
+13884 +++ exited with 0 +++

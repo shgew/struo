@@ -1,0 +1,6 @@
+[infrastructures.benchmark]
+kind = "object_store"
+url = "file:///workspace/amp/repo/.amp/in/helix-cache-focus-state/store"
+
+[infrastructure.cache]
+provider = "benchmark"

@@ -1,0 +1,136 @@
+{
+  "prime": {
+    "cargo": {
+      "n": 1,
+      "median": 2.9487636539997766,
+      "minimum": 2.9487636539997766,
+      "maximum": 2.9487636539997766
+    },
+    "struo": {
+      "n": 1,
+      "median": 1.0562489639996784,
+      "minimum": 1.0562489639996784,
+      "maximum": 1.0562489639996784
+    },
+    "ratio_of_medians": 0.3582006182716461,
+    "median_paired_ratio": 0.3582006182716461
+  },
+  "unchanged": {
+    "cargo": {
+      "n": 20,
+      "median": 0.08508414449897828,
+      "minimum": 0.08175590800237842,
+      "maximum": 0.11580803100514458,
+      "exploratory_nearest_rank_p95": 0.09154903599846875
+    },
+    "struo": {
+      "n": 20,
+      "median": 0.010105610996106407,
+      "minimum": 0.00972114199976204,
+      "maximum": 0.01738951999868732,
+      "exploratory_nearest_rank_p95": 0.012687898000876885
+    },
+    "ratio_of_medians": 0.11877196457240936,
+    "median_paired_ratio": 0.12037931772017575
+  },
+  "leaf": {
+    "cargo": {
+      "n": 20,
+      "median": 2.0121643940001377,
+      "minimum": 1.7082517129965709,
+      "maximum": 2.9476744740022696,
+      "exploratory_nearest_rank_p95": 2.289291572997172
+    },
+    "struo": {
+      "n": 20,
+      "median": 2.9184703640021326,
+      "minimum": 2.5598855930002173,
+      "maximum": 5.071221357000468,
+      "exploratory_nearest_rank_p95": 3.17573548299697
+    },
+    "ratio_of_medians": 1.4504134814751786,
+    "median_paired_ratio": 1.4229962400987914
+  },
+  "leaf-revert": {
+    "cargo": {
+      "n": 1,
+      "median": 2.08512463200168,
+      "minimum": 2.08512463200168,
+      "maximum": 2.08512463200168
+    },
+    "struo": {
+      "n": 1,
+      "median": 3.186435308001819,
+      "minimum": 3.186435308001819,
+      "maximum": 3.186435308001819
+    },
+    "ratio_of_medians": 1.5281749872874035,
+    "median_paired_ratio": 1.5281749872874035
+  },
+  "core": {
+    "cargo": {
+      "n": 20,
+      "median": 2.622416995000094,
+      "minimum": 2.25235301599605,
+      "maximum": 3.311155048002547,
+      "exploratory_nearest_rank_p95": 2.918160445995454
+    },
+    "struo": {
+      "n": 20,
+      "median": 1.769285566497274,
+      "minimum": 1.5470959020021837,
+      "maximum": 1.9478885360003915,
+      "exploratory_nearest_rank_p95": 1.9179439569998067
+    },
+    "ratio_of_medians": 0.6746774330209869,
+    "median_paired_ratio": 0.6888095425599363
+  },
+  "core-revert": {
+    "cargo": {
+      "n": 1,
+      "median": 2.1854047070009983,
+      "minimum": 2.1854047070009983,
+      "maximum": 2.1854047070009983
+    },
+    "struo": {
+      "n": 1,
+      "median": 1.5547047879954334,
+      "minimum": 1.5547047879954334,
+      "maximum": 1.5547047879954334
+    },
+    "ratio_of_medians": 0.711403605480897,
+    "median_paired_ratio": 0.711403605480897
+  },
+  "semantic-change": {
+    "cargo": {
+      "n": 5,
+      "median": 1.6178104520004126,
+      "minimum": 1.5225515510028345,
+      "maximum": 2.6042539490008494
+    },
+    "struo": {
+      "n": 5,
+      "median": 1.4672008780034957,
+      "minimum": 1.3482705170026748,
+      "maximum": 2.120812503999332
+    },
+    "ratio_of_medians": 0.9069053028983161,
+    "median_paired_ratio": 0.8855335742915444
+  },
+  "semantic-revert": {
+    "cargo": {
+      "n": 5,
+      "median": 1.677823594000074,
+      "minimum": 1.5834119069986627,
+      "maximum": 2.402381037005398
+    },
+    "struo": {
+      "n": 5,
+      "median": 0.9507156789986766,
+      "minimum": 0.9217170210031327,
+      "maximum": 1.009160868001345
+    },
+    "ratio_of_medians": 0.5666362556817368,
+    "median_paired_ratio": 0.552679553232889
+  }
+}

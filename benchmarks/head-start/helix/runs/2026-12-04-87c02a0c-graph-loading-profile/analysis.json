@@ -1,0 +1,3570 @@
+{
+  "unprofiled": [
+    {
+      "session_started": 1796382699.655954,
+      "session_seconds": 2.6518959999084473,
+      "until_derived_seconds": 0.16588616371154785,
+      "derived_to_settled_seconds": 0.20932698249816895,
+      "until_settled_seconds": 0.3752131462097168,
+      "before_first_command_seconds": 0.6628541946411133,
+      "command_union_seconds": 1.706315040588379,
+      "remaining_gaps_tail_seconds": 0.2827267646789551,
+      "outside_commands_seconds": 0.9455809593200684,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.6628541946411133,
+          "end": 0.6649820804595947
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7454791069030762,
+          "end": 0.7473361492156982
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.7488059997558594,
+          "end": 1.8790760040283203
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9121780395507812,
+          "end": 2.4842381477355957
+        }
+      ]
+    },
+    {
+      "session_started": 1796382702.351407,
+      "session_seconds": 3.0932068824768066,
+      "until_derived_seconds": 0.20673489570617676,
+      "derived_to_settled_seconds": 0.24116897583007812,
+      "until_settled_seconds": 0.4479038715362549,
+      "before_first_command_seconds": 0.8489270210266113,
+      "command_union_seconds": 1.990135908126831,
+      "remaining_gaps_tail_seconds": 0.25414395332336426,
+      "outside_commands_seconds": 1.1030709743499756,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.8489270210266113,
+          "end": 0.8517730236053467
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.9226150512695312,
+          "end": 0.9258959293365479
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.9283418655395508,
+          "end": 2.411376953125
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.4456799030303955,
+          "end": 2.9466538429260254
+        }
+      ]
+    },
+    {
+      "session_started": 1796382709.178572,
+      "session_seconds": 2.6403870582580566,
+      "until_derived_seconds": 0.18523001670837402,
+      "derived_to_settled_seconds": 0.21599912643432617,
+      "until_settled_seconds": 0.4012291431427002,
+      "before_first_command_seconds": 0.7122571468353271,
+      "command_union_seconds": 1.6640138626098633,
+      "remaining_gaps_tail_seconds": 0.2641160488128662,
+      "outside_commands_seconds": 0.9763731956481934,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7122571468353271,
+          "end": 0.714385986328125
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7947831153869629,
+          "end": 0.797119140625
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.7984659671783447,
+          "end": 1.9446699619293213
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9787161350250244,
+          "end": 2.492061138153076
+        }
+      ]
+    },
+    {
+      "session_started": 1796382711.859387,
+      "session_seconds": 2.9260971546173096,
+      "until_derived_seconds": 0.19510197639465332,
+      "derived_to_settled_seconds": 0.2508671283721924,
+      "until_settled_seconds": 0.4459691047668457,
+      "before_first_command_seconds": 0.8242201805114746,
+      "command_union_seconds": 1.7744970321655273,
+      "remaining_gaps_tail_seconds": 0.3273799419403076,
+      "outside_commands_seconds": 1.1516001224517822,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.8242201805114746,
+          "end": 0.8263490200042725
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.9184319972991943,
+          "end": 0.9205021858215332
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.9225480556488037,
+          "end": 2.1453139781951904
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.1889901161193848,
+          "end": 2.7365221977233887
+        }
+      ]
+    },
+    {
+      "session_started": 1796382718.556273,
+      "session_seconds": 2.6386361122131348,
+      "until_derived_seconds": 0.184736967086792,
+      "derived_to_settled_seconds": 0.2170701026916504,
+      "until_settled_seconds": 0.4018070697784424,
+      "before_first_command_seconds": 0.7739710807800293,
+      "command_union_seconds": 1.6043779850006104,
+      "remaining_gaps_tail_seconds": 0.2602870464324951,
+      "outside_commands_seconds": 1.0342581272125244,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7739710807800293,
+          "end": 0.7758569717407227
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8479149341583252,
+          "end": 0.8497641086578369
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8516149520874023,
+          "end": 1.9917619228363037
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.024783134460449,
+          "end": 2.485279083251953
+        }
+      ]
+    },
+    {
+      "session_started": 1796382721.231319,
+      "session_seconds": 2.6302390098571777,
+      "until_derived_seconds": 0.18015098571777344,
+      "derived_to_settled_seconds": 0.21508407592773438,
+      "until_settled_seconds": 0.3952350616455078,
+      "before_first_command_seconds": 0.7192361354827881,
+      "command_union_seconds": 1.6604509353637695,
+      "remaining_gaps_tail_seconds": 0.2505519390106201,
+      "outside_commands_seconds": 0.9697880744934082,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7192361354827881,
+          "end": 0.721095085144043
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8111701011657715,
+          "end": 0.8135969638824463
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8144040107727051,
+          "end": 2.0085861682891846
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.040842056274414,
+          "end": 2.5028250217437744
+        }
+      ]
+    },
+    {
+      "session_started": 1796382727.471047,
+      "session_seconds": 2.557760000228882,
+      "until_derived_seconds": 0.18432211875915527,
+      "derived_to_settled_seconds": 0.21978187561035156,
+      "until_settled_seconds": 0.40410399436950684,
+      "before_first_command_seconds": 0.7277851104736328,
+      "command_union_seconds": 1.59321928024292,
+      "remaining_gaps_tail_seconds": 0.2367556095123291,
+      "outside_commands_seconds": 0.9645407199859619,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7277851104736328,
+          "end": 0.7299771308898926
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8097431659698486,
+          "end": 0.8114840984344482
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8140590190887451,
+          "end": 1.9514381885528564
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9824919700622559,
+          "end": 2.434399127960205
+        }
+      ]
+    },
+    {
+      "session_started": 1796382730.064008,
+      "session_seconds": 2.5421550273895264,
+      "until_derived_seconds": 0.1733229160308838,
+      "derived_to_settled_seconds": 0.213731050491333,
+      "until_settled_seconds": 0.3870539665222168,
+      "before_first_command_seconds": 0.6983969211578369,
+      "command_union_seconds": 1.6112949848175049,
+      "remaining_gaps_tail_seconds": 0.23246312141418457,
+      "outside_commands_seconds": 0.9308600425720215,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.6983969211578369,
+          "end": 0.7001988887786865
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7687389850616455,
+          "end": 0.7708499431610107
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.7728030681610107,
+          "end": 1.9238979816436768
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9590559005737305,
+          "end": 2.4153430461883545
+        }
+      ]
+    },
+    {
+      "session_started": 1796382736.212866,
+      "session_seconds": 2.6352248191833496,
+      "until_derived_seconds": 0.2094578742980957,
+      "derived_to_settled_seconds": 0.22600102424621582,
+      "until_settled_seconds": 0.4354588985443115,
+      "before_first_command_seconds": 0.75724196434021,
+      "command_union_seconds": 1.6463799476623535,
+      "remaining_gaps_tail_seconds": 0.23160290718078613,
+      "outside_commands_seconds": 0.9888448715209961,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.75724196434021,
+          "end": 0.7592298984527588
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8278319835662842,
+          "end": 0.8297209739685059
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.831866979598999,
+          "end": 2.0009078979492188
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.035421848297119,
+          "end": 2.5088839530944824
+        }
+      ]
+    },
+    {
+      "session_started": 1796382738.888394,
+      "session_seconds": 2.7150378227233887,
+      "until_derived_seconds": 0.19356393814086914,
+      "derived_to_settled_seconds": 0.2205970287322998,
+      "until_settled_seconds": 0.41416096687316895,
+      "before_first_command_seconds": 0.7430307865142822,
+      "command_union_seconds": 1.7118291854858398,
+      "remaining_gaps_tail_seconds": 0.2601778507232666,
+      "outside_commands_seconds": 1.0032086372375488,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7430307865142822,
+          "end": 0.7451519966125488
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8251857757568359,
+          "end": 0.8275299072265625
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8293039798736572,
+          "end": 2.098294973373413
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.1314899921417236,
+          "end": 2.5698628425598145
+        }
+      ]
+    },
+    {
+      "session_started": 1796382745.05309,
+      "session_seconds": 2.4538769721984863,
+      "until_derived_seconds": 0.16678595542907715,
+      "derived_to_settled_seconds": 0.2078869342803955,
+      "until_settled_seconds": 0.37467288970947266,
+      "before_first_command_seconds": 0.6773269176483154,
+      "command_union_seconds": 1.5188570022583008,
+      "remaining_gaps_tail_seconds": 0.2576930522918701,
+      "outside_commands_seconds": 0.9350199699401855,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.6773269176483154,
+          "end": 0.6790258884429932
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7593820095062256,
+          "end": 0.7873198986053467
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.7908217906951904,
+          "end": 1.8384568691253662
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.8689908981323242,
+          "end": 2.3105759620666504
+        }
+      ]
+    },
+    {
+      "session_started": 1796382747.54303,
+      "session_seconds": 2.5119659900665283,
+      "until_derived_seconds": 0.1904740333557129,
+      "derived_to_settled_seconds": 0.22240185737609863,
+      "until_settled_seconds": 0.4128758907318115,
+      "before_first_command_seconds": 0.7076470851898193,
+      "command_union_seconds": 1.556443691253662,
+      "remaining_gaps_tail_seconds": 0.24787521362304688,
+      "outside_commands_seconds": 0.9555222988128662,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7076470851898193,
+          "end": 0.709481954574585
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7238759994506836,
+          "end": 0.7493689060211182
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8054940700531006,
+          "end": 1.8673079013824463
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9000329971313477,
+          "end": 2.367335081100464
+        }
+      ]
+    },
+    {
+      "session_started": 1796382753.856355,
+      "session_seconds": 2.80777907371521,
+      "until_derived_seconds": 0.18628907203674316,
+      "derived_to_settled_seconds": 0.22291803359985352,
+      "until_settled_seconds": 0.4092071056365967,
+      "before_first_command_seconds": 0.7521560192108154,
+      "command_union_seconds": 1.787100076675415,
+      "remaining_gaps_tail_seconds": 0.2685229778289795,
+      "outside_commands_seconds": 1.020678997039795,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7521560192108154,
+          "end": 0.7545011043548584
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8457839488983154,
+          "end": 0.8480789661407471
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8489160537719727,
+          "end": 2.159285068511963
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.1941771507263184,
+          "end": 2.6662681102752686
+        }
+      ]
+    },
+    {
+      "session_started": 1796382756.705407,
+      "session_seconds": 2.842790126800537,
+      "until_derived_seconds": 0.19310307502746582,
+      "derived_to_settled_seconds": 0.2222459316253662,
+      "until_settled_seconds": 0.41534900665283203,
+      "before_first_command_seconds": 0.7946171760559082,
+      "command_union_seconds": 1.7894840240478516,
+      "remaining_gaps_tail_seconds": 0.25868892669677734,
+      "outside_commands_seconds": 1.0533061027526855,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7946171760559082,
+          "end": 0.7966101169586182
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.878756046295166,
+          "end": 0.8808159828186035
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.884742021560669,
+          "end": 2.1850380897521973
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.2198030948638916,
+          "end": 2.7049381732940674
+        }
+      ]
+    },
+    {
+      "session_started": 1796382763.484152,
+      "session_seconds": 2.8299598693847656,
+      "until_derived_seconds": 0.18656301498413086,
+      "derived_to_settled_seconds": 0.22731399536132812,
+      "until_settled_seconds": 0.413877010345459,
+      "before_first_command_seconds": 0.7791538238525391,
+      "command_union_seconds": 1.7832939624786377,
+      "remaining_gaps_tail_seconds": 0.26751208305358887,
+      "outside_commands_seconds": 1.046665906906128,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7791538238525391,
+          "end": 0.7812619209289551
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.885875940322876,
+          "end": 0.8879978656768799
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8893749713897705,
+          "end": 2.1803629398345947
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.2144479751586914,
+          "end": 2.702523946762085
+        }
+      ]
+    },
+    {
+      "session_started": 1796382766.354021,
+      "session_seconds": 2.8000998497009277,
+      "until_derived_seconds": 0.18163585662841797,
+      "derived_to_settled_seconds": 0.22022008895874023,
+      "until_settled_seconds": 0.4018559455871582,
+      "before_first_command_seconds": 0.7649099826812744,
+      "command_union_seconds": 1.8109791278839111,
+      "remaining_gaps_tail_seconds": 0.2242107391357422,
+      "outside_commands_seconds": 0.9891207218170166,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7649099826812744,
+          "end": 0.7670779228210449
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8024499416351318,
+          "end": 0.8431010246276855
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8632400035858154,
+          "end": 2.142103910446167
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.179412841796875,
+          "end": 2.6687090396881104
+        }
+      ]
+    },
+    {
+      "session_started": 1796382773.095344,
+      "session_seconds": 2.855325937271118,
+      "until_derived_seconds": 0.20445799827575684,
+      "derived_to_settled_seconds": 0.2361898422241211,
+      "until_settled_seconds": 0.44064784049987793,
+      "before_first_command_seconds": 0.7912290096282959,
+      "command_union_seconds": 1.7863237857818604,
+      "remaining_gaps_tail_seconds": 0.2777731418609619,
+      "outside_commands_seconds": 1.0690021514892578,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7912290096282959,
+          "end": 0.7933249473571777
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8820888996124268,
+          "end": 0.8838248252868652
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8856630325317383,
+          "end": 2.0397138595581055
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.0729548931121826,
+          "end": 2.7013959884643555
+        }
+      ]
+    },
+    {
+      "session_started": 1796382775.990597,
+      "session_seconds": 2.9847469329833984,
+      "until_derived_seconds": 0.18586397171020508,
+      "derived_to_settled_seconds": 0.23591399192810059,
+      "until_settled_seconds": 0.42177796363830566,
+      "before_first_command_seconds": 0.7957980632781982,
+      "command_union_seconds": 1.9547309875488281,
+      "remaining_gaps_tail_seconds": 0.23421788215637207,
+      "outside_commands_seconds": 1.0300159454345703,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7957980632781982,
+          "end": 0.7978620529174805
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8787009716033936,
+          "end": 0.8806710243225098
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8825089931488037,
+          "end": 2.396878957748413
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.4327399730682373,
+          "end": 2.8690669536590576
+        }
+      ]
+    },
+    {
+      "session_started": 1796382782.224083,
+      "session_seconds": 2.6693050861358643,
+      "until_derived_seconds": 0.189924955368042,
+      "derived_to_settled_seconds": 0.22905898094177246,
+      "until_settled_seconds": 0.41898393630981445,
+      "before_first_command_seconds": 0.7790491580963135,
+      "command_union_seconds": 1.628009557723999,
+      "remaining_gaps_tail_seconds": 0.26224637031555176,
+      "outside_commands_seconds": 1.0412955284118652,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7790491580963135,
+          "end": 0.7807149887084961
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.822641134262085,
+          "end": 0.8243260383605957
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8854031562805176,
+          "end": 2.0469119548797607
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.0801589488983154,
+          "end": 2.543308973312378
+        }
+      ]
+    },
+    {
+      "session_started": 1796382784.925851,
+      "session_seconds": 2.5266637802124023,
+      "until_derived_seconds": 0.1674327850341797,
+      "derived_to_settled_seconds": 0.20847606658935547,
+      "until_settled_seconds": 0.37590885162353516,
+      "before_first_command_seconds": 0.6962478160858154,
+      "command_union_seconds": 1.5642249584197998,
+      "remaining_gaps_tail_seconds": 0.2661910057067871,
+      "outside_commands_seconds": 0.9624388217926025,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.6962478160858154,
+          "end": 0.6977667808532715
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7861499786376953,
+          "end": 0.7878499031066895
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.7902219295501709,
+          "end": 1.9048089981079102
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9393188953399658,
+          "end": 2.385737895965576
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "session_seconds": {
+      "n": 20,
+      "median": 2.6606005430221558,
+      "minimum": 2.4538769721984863,
+      "maximum": 3.0932068824768066
+    },
+    "until_derived_seconds": {
+      "n": 20,
+      "median": 0.18607652187347412,
+      "minimum": 0.16588616371154785,
+      "maximum": 0.2094578742980957
+    },
+    "derived_to_settled_seconds": {
+      "n": 20,
+      "median": 0.221421480178833,
+      "minimum": 0.2078869342803955,
+      "maximum": 0.2508671283721924
+    },
+    "until_settled_seconds": {
+      "n": 20,
+      "median": 0.4110414981842041,
+      "minimum": 0.37467288970947266,
+      "maximum": 0.4479038715362549
+    },
+    "before_first_command_seconds": {
+      "n": 20,
+      "median": 0.7546989917755127,
+      "minimum": 0.6628541946411133,
+      "maximum": 0.8489270210266113
+    },
+    "command_union_seconds": {
+      "n": 20,
+      "median": 1.685164451599121,
+      "minimum": 1.5188570022583008,
+      "maximum": 1.990135908126831
+    },
+    "remaining_gaps_tail_seconds": {
+      "n": 20,
+      "median": 0.259433388710022,
+      "minimum": 0.2242107391357422,
+      "maximum": 0.3273799419403076
+    },
+    "outside_commands_seconds": {
+      "n": 20,
+      "median": 0.9961646795272827,
+      "minimum": 0.9308600425720215,
+      "maximum": 1.1516001224517822
+    }
+  },
+  "profiled": [
+    {
+      "session_started": 1796383864.320151,
+      "session_seconds": 2.9099879264831543,
+      "until_derived_seconds": 0.18334388732910156,
+      "derived_to_settled_seconds": 0.21640992164611816,
+      "until_settled_seconds": 0.3997538089752197,
+      "before_first_command_seconds": 0.7623488903045654,
+      "command_union_seconds": 1.8854260444641113,
+      "remaining_gaps_tail_seconds": 0.26221299171447754,
+      "outside_commands_seconds": 1.024561882019043,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7623488903045654,
+          "end": 0.764678955078125
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8336780071258545,
+          "end": 0.8360059261322021
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8366308212280273,
+          "end": 2.1500658988952637
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.1874678134918213,
+          "end": 2.754800796508789
+        }
+      ],
+      "round": 1,
+      "cpu": {
+        "all_samples": 1322,
+        "struo_samples": 467,
+        "root_pid": 9473,
+        "comms": {
+          "struo-complete-": 311,
+          "tokio-rt-worker": 156,
+          "rustc": 572,
+          "getconf": 1,
+          "sh": 1,
+          "opt b4bodhehasv": 2,
+          "rust-lld": 279
+        },
+        "overlapping_cpu_attribution": {
+          "settled_graph_read_validate": {
+            "samples": 50,
+            "percent_struo_user_cpu": 10.70663811563169
+          },
+          "settled_seed_key": {
+            "samples": 21,
+            "percent_struo_user_cpu": 4.496788008565311
+          },
+          "resolution_cache": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "graph_validation": {
+            "samples": 14,
+            "percent_struo_user_cpu": 2.9978586723768736
+          },
+          "graph_cycles": {
+            "samples": 2,
+            "percent_struo_user_cpu": 0.4282655246252677
+          },
+          "graph_visibility": {
+            "samples": 4,
+            "percent_struo_user_cpu": 0.8565310492505354
+          },
+          "target_validation": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.21413276231263384
+          },
+          "loading_freshness": {
+            "samples": 2,
+            "percent_struo_user_cpu": 0.4282655246252677
+          },
+          "host_observations": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "prelude_schemas": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.21413276231263384
+          },
+          "json_io_decode": {
+            "samples": 20,
+            "percent_struo_user_cpu": 4.282655246252677
+          },
+          "json_slice_decode": {
+            "samples": 38,
+            "percent_struo_user_cpu": 8.137044967880085
+          },
+          "scheduler_initialization": {
+            "samples": 19,
+            "percent_struo_user_cpu": 4.0685224839400425
+          },
+          "dependency_inputs": {
+            "samples": 46,
+            "percent_struo_user_cpu": 9.850107066381156
+          },
+          "json": {
+            "samples": 109,
+            "percent_struo_user_cpu": 23.340471092077088
+          },
+          "output_checks": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "cas_stream_encoding": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          }
+        },
+        "top_application_frames": [
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            82
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            50
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+            45
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+            43
+          ],
+          [
+            "struo::commands::graph::analysis::build_one::{closure#0}",
+            33
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+            32
+          ],
+          [
+            "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+            32
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+            30
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+            28
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+            28
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+            27
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::key",
+            21
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+            19
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            14
+          ],
+          [
+            "struo::dispatch::dispatch_build::{closure#0}",
+            13
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+            9
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+            9
+          ],
+          [
+            "struo::dispatch::run_command::{closure#0}",
+            8
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+            7
+          ],
+          [
+            "struo_frontend::analysis::engine::compile_prelude",
+            7
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+            7
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            6
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            6
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+            6
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_native_seeds",
+            5
+          ],
+          [
+            "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+            5
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_configuration_recorded",
+            5
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            4
+          ],
+          [
+            "struo::commands::graph::analysis::target_outcomes::key",
+            4
+          ],
+          [
+            "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+            3
+          ]
+        ],
+        "within_graph_validation_frames": [
+          [
+            "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+            14
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            14
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            14
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            14
+          ],
+          [
+            "[unknown]",
+            14
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            5
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            5
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            4
+          ],
+          [
+            "<std::path::Path>::_strip_prefix",
+            2
+          ],
+          [
+            "<std::path::Components>::as_path",
+            2
+          ],
+          [
+            "struo_frontend::workspace_validator::visit_target",
+            2
+          ],
+          [
+            "struo_frontend::target_validator::validate_target",
+            1
+          ],
+          [
+            "struo_frontend::target_validator::check_type",
+            1
+          ],
+          [
+            "<str>::trim_matches::<<char>::is_whitespace>",
+            1
+          ],
+          [
+            "struo_frontend::target_validator::validate_attr_value",
+            1
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::normalize_logical_workspace_path",
+            1
+          ],
+          [
+            "std::sys::fs::unix::canonicalize",
+            1
+          ],
+          [
+            "std::sys::fs::canonicalize",
+            1
+          ],
+          [
+            "<walkdir::IntoIter as core::iter::traits::iterator::Iterator>::next",
+            1
+          ],
+          [
+            "readdir64",
+            1
+          ],
+          [
+            "<std::sys::fs::unix::ReadDir as core::iter::traits::iterator::Iterator>::next",
+            1
+          ],
+          [
+            "<std::path::Components>::parse_next_component_back",
+            1
+          ]
+        ]
+      },
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.09,
+          "duration": 1.25,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.96
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.96,
+                "end": 1.25
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.35,
+          "duration": 0.5,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ]
+    },
+    {
+      "session_started": 1796384015.307535,
+      "session_seconds": 2.696197986602783,
+      "until_derived_seconds": 0.17718815803527832,
+      "derived_to_settled_seconds": 0.21776986122131348,
+      "until_settled_seconds": 0.3949580192565918,
+      "before_first_command_seconds": 0.740070104598999,
+      "command_union_seconds": 1.699160099029541,
+      "remaining_gaps_tail_seconds": 0.25696778297424316,
+      "outside_commands_seconds": 0.9970378875732422,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.740070104598999,
+          "end": 0.7421259880065918
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8411140441894531,
+          "end": 0.8431191444396973
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8461489677429199,
+          "end": 2.0822670459747314
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.1147520542144775,
+          "end": 2.57373309135437
+        }
+      ],
+      "round": 3,
+      "cpu": {
+        "all_samples": 1218,
+        "struo_samples": 445,
+        "root_pid": 1339,
+        "comms": {
+          "struo-complete-": 302,
+          "tokio-rt-worker": 143,
+          "rustc": 507,
+          "sh": 2,
+          "cc": 1,
+          "rust-lld": 263
+        },
+        "overlapping_cpu_attribution": {
+          "settled_graph_read_validate": {
+            "samples": 71,
+            "percent_struo_user_cpu": 15.955056179775282
+          },
+          "settled_seed_key": {
+            "samples": 28,
+            "percent_struo_user_cpu": 6.292134831460674
+          },
+          "resolution_cache": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "graph_validation": {
+            "samples": 21,
+            "percent_struo_user_cpu": 4.719101123595506
+          },
+          "graph_cycles": {
+            "samples": 4,
+            "percent_struo_user_cpu": 0.898876404494382
+          },
+          "graph_visibility": {
+            "samples": 3,
+            "percent_struo_user_cpu": 0.6741573033707865
+          },
+          "target_validation": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "loading_freshness": {
+            "samples": 11,
+            "percent_struo_user_cpu": 2.4719101123595504
+          },
+          "host_observations": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "prelude_schemas": {
+            "samples": 3,
+            "percent_struo_user_cpu": 0.6741573033707865
+          },
+          "json_io_decode": {
+            "samples": 20,
+            "percent_struo_user_cpu": 4.49438202247191
+          },
+          "json_slice_decode": {
+            "samples": 41,
+            "percent_struo_user_cpu": 9.213483146067416
+          },
+          "scheduler_initialization": {
+            "samples": 19,
+            "percent_struo_user_cpu": 4.269662921348314
+          },
+          "dependency_inputs": {
+            "samples": 81,
+            "percent_struo_user_cpu": 18.202247191011235
+          },
+          "json": {
+            "samples": 119,
+            "percent_struo_user_cpu": 26.741573033707866
+          },
+          "output_checks": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "cas_stream_encoding": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          }
+        },
+        "top_application_frames": [
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            125
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+            83
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+            81
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            71
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+            61
+          ],
+          [
+            "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+            61
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+            53
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+            53
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+            46
+          ],
+          [
+            "struo::commands::graph::analysis::build_one::{closure#0}",
+            45
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+            36
+          ],
+          [
+            "struo::dispatch::dispatch_build::{closure#0}",
+            31
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::key",
+            28
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            21
+          ],
+          [
+            "struo::dispatch::run_command::{closure#0}",
+            21
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+            19
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+            17
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+            13
+          ],
+          [
+            "struo_frontend::analysis::engine::compile_prelude",
+            13
+          ],
+          [
+            "<struo_frontend::loading::LoadingInputs>::validate_current",
+            11
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+            11
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            10
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            10
+          ],
+          [
+            "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+            8
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+            8
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_native_seeds",
+            7
+          ],
+          [
+            "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+            7
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_configuration_recorded",
+            7
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+            7
+          ],
+          [
+            "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+            7
+          ]
+        ],
+        "within_graph_validation_frames": [
+          [
+            "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+            21
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            21
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            21
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            21
+          ],
+          [
+            "[unknown]",
+            21
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            8
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            8
+          ],
+          [
+            "struo_frontend::workspace_validator::visit_target",
+            4
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            3
+          ],
+          [
+            "<std::path::Path>::_strip_prefix",
+            2
+          ],
+          [
+            "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+            2
+          ],
+          [
+            "std::sys::fs::symlink_metadata",
+            2
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::normalize_logical_workspace_path",
+            2
+          ],
+          [
+            "<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_map::<&alloc::string::String, &struo_frontend::target::AttrValue, &alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>>",
+            1
+          ],
+          [
+            "<glob::Pattern>::matches_from",
+            1
+          ],
+          [
+            "statx",
+            1
+          ],
+          [
+            "std::sys::fs::unix::try_statx",
+            1
+          ],
+          [
+            "std::sys::fs::unix::canonicalize",
+            1
+          ],
+          [
+            "readlink",
+            1
+          ],
+          [
+            "std::sys::fs::canonicalize",
+            1
+          ],
+          [
+            "realpath",
+            1
+          ],
+          [
+            "<alloc::raw_vec::RawVecInner>::finish_grow",
+            1
+          ],
+          [
+            "malloc",
+            1
+          ],
+          [
+            "<alloc::raw_vec::RawVec<&str>>::grow_one",
+            1
+          ],
+          [
+            "<std::path::Components>::as_path",
+            1
+          ],
+          [
+            "<std::path::Components>::parse_next_component_back",
+            1
+          ]
+        ]
+      },
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.07,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.09,
+          "duration": 1.18,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.9
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.9,
+                "end": 1.18
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.26,
+          "duration": 0.47,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ]
+    },
+    {
+      "session_started": 1796384018.270046,
+      "session_seconds": 2.5627529621124268,
+      "until_derived_seconds": 0.16378998756408691,
+      "derived_to_settled_seconds": 0.2109849452972412,
+      "until_settled_seconds": 0.3747749328613281,
+      "before_first_command_seconds": 0.7092690467834473,
+      "command_union_seconds": 1.6283957958221436,
+      "remaining_gaps_tail_seconds": 0.22508811950683594,
+      "outside_commands_seconds": 0.9343571662902832,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7092690467834473,
+          "end": 0.7117919921875
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.7833390235900879,
+          "end": 0.8192698955535889
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8237850666046143,
+          "end": 1.948944091796875
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.977283000946045,
+          "end": 2.442065954208374
+        }
+      ],
+      "round": 4,
+      "cpu": {
+        "all_samples": 1186,
+        "struo_samples": 435,
+        "root_pid": 1926,
+        "comms": {
+          "struo-complete-": 289,
+          "tokio-rt-worker": 146,
+          "rustc": 484,
+          "sh": 1,
+          "cc": 1,
+          "rust-lld": 265
+        },
+        "overlapping_cpu_attribution": {
+          "settled_graph_read_validate": {
+            "samples": 47,
+            "percent_struo_user_cpu": 10.804597701149426
+          },
+          "settled_seed_key": {
+            "samples": 19,
+            "percent_struo_user_cpu": 4.367816091954023
+          },
+          "resolution_cache": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "graph_validation": {
+            "samples": 13,
+            "percent_struo_user_cpu": 2.9885057471264367
+          },
+          "graph_cycles": {
+            "samples": 2,
+            "percent_struo_user_cpu": 0.45977011494252873
+          },
+          "graph_visibility": {
+            "samples": 2,
+            "percent_struo_user_cpu": 0.45977011494252873
+          },
+          "target_validation": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.22988505747126436
+          },
+          "loading_freshness": {
+            "samples": 7,
+            "percent_struo_user_cpu": 1.6091954022988506
+          },
+          "host_observations": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "prelude_schemas": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.22988505747126436
+          },
+          "json_io_decode": {
+            "samples": 16,
+            "percent_struo_user_cpu": 3.67816091954023
+          },
+          "json_slice_decode": {
+            "samples": 43,
+            "percent_struo_user_cpu": 9.885057471264368
+          },
+          "scheduler_initialization": {
+            "samples": 21,
+            "percent_struo_user_cpu": 4.827586206896552
+          },
+          "dependency_inputs": {
+            "samples": 53,
+            "percent_struo_user_cpu": 12.183908045977011
+          },
+          "json": {
+            "samples": 103,
+            "percent_struo_user_cpu": 23.67816091954023
+          },
+          "output_checks": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "cas_stream_encoding": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          }
+        },
+        "top_application_frames": [
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            85
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+            49
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            47
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+            45
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+            40
+          ],
+          [
+            "struo::commands::graph::analysis::build_one::{closure#0}",
+            39
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+            32
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+            31
+          ],
+          [
+            "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+            31
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+            28
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+            26
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+            21
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::key",
+            19
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            13
+          ],
+          [
+            "struo::dispatch::dispatch_build::{closure#0}",
+            11
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+            10
+          ],
+          [
+            "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+            9
+          ],
+          [
+            "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+            9
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+            8
+          ],
+          [
+            "<struo_frontend::loading::LoadingInputs>::validate_current",
+            7
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+            7
+          ],
+          [
+            "struo_frontend::analysis::engine::compile_prelude",
+            7
+          ],
+          [
+            "struo::commands::graph::analysis::target_outcomes::key",
+            7
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+            7
+          ],
+          [
+            "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+            7
+          ],
+          [
+            "struo::dispatch::run_command::{closure#0}",
+            6
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            6
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            6
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_native_seeds",
+            5
+          ],
+          [
+            "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+            5
+          ]
+        ],
+        "within_graph_validation_frames": [
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            13
+          ],
+          [
+            "[unknown]",
+            13
+          ],
+          [
+            "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+            12
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            12
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            12
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            4
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            4
+          ],
+          [
+            "malloc",
+            2
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            2
+          ],
+          [
+            "std::sys::fs::unix::canonicalize",
+            2
+          ],
+          [
+            "std::sys::fs::canonicalize",
+            2
+          ],
+          [
+            "struo_frontend::workspace_validator::visit_target",
+            2
+          ],
+          [
+            "struo_frontend::target_validator::validate_target",
+            1
+          ],
+          [
+            "alloc::fmt::format::format_inner",
+            1
+          ],
+          [
+            "<serde_json::value::ser::SerializeMap as serde_core::ser::SerializeMap>::serialize_key::<&alloc::string::String>",
+            1
+          ],
+          [
+            "<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_map::<&alloc::string::String, &struo_frontend::target::AttrValue, &alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>>",
+            1
+          ],
+          [
+            "<std::path::Path>::_strip_prefix",
+            1
+          ],
+          [
+            "<std::path::Component as core::cmp::PartialEq>::eq",
+            1
+          ],
+          [
+            "realpath",
+            1
+          ],
+          [
+            "realloc",
+            1
+          ],
+          [
+            "readlink",
+            1
+          ]
+        ]
+      },
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.07,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 1.13,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.86
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.86,
+                "end": 1.13
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.22,
+          "duration": 0.49,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ]
+    },
+    {
+      "session_started": 1796384024.940649,
+      "session_seconds": 2.661608934402466,
+      "until_derived_seconds": 0.1814279556274414,
+      "derived_to_settled_seconds": 0.22131109237670898,
+      "until_settled_seconds": 0.4027390480041504,
+      "before_first_command_seconds": 0.7536759376525879,
+      "command_union_seconds": 1.6151082515716553,
+      "remaining_gaps_tail_seconds": 0.29282474517822266,
+      "outside_commands_seconds": 1.0465006828308105,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7536759376525879,
+          "end": 0.7561330795288086
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8651728630065918,
+          "end": 0.8673369884490967
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8682079315185547,
+          "end": 2.0151009559631348
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 2.0483930110931396,
+          "end": 2.5119869709014893
+        }
+      ],
+      "round": 5,
+      "cpu": {
+        "all_samples": 1197,
+        "struo_samples": 445,
+        "root_pid": 3549,
+        "comms": {
+          "struo-complete-": 299,
+          "tokio-rt-worker": 146,
+          "rustc": 474,
+          "sh": 2,
+          "cpy 3ewyh568dvm": 1,
+          "cc": 1,
+          "rust-lld": 274
+        },
+        "overlapping_cpu_attribution": {
+          "settled_graph_read_validate": {
+            "samples": 63,
+            "percent_struo_user_cpu": 14.157303370786517
+          },
+          "settled_seed_key": {
+            "samples": 22,
+            "percent_struo_user_cpu": 4.943820224719101
+          },
+          "resolution_cache": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "graph_validation": {
+            "samples": 22,
+            "percent_struo_user_cpu": 4.943820224719101
+          },
+          "graph_cycles": {
+            "samples": 4,
+            "percent_struo_user_cpu": 0.898876404494382
+          },
+          "graph_visibility": {
+            "samples": 4,
+            "percent_struo_user_cpu": 0.898876404494382
+          },
+          "target_validation": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "loading_freshness": {
+            "samples": 5,
+            "percent_struo_user_cpu": 1.1235955056179776
+          },
+          "host_observations": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "prelude_schemas": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.2247191011235955
+          },
+          "json_io_decode": {
+            "samples": 18,
+            "percent_struo_user_cpu": 4.044943820224719
+          },
+          "json_slice_decode": {
+            "samples": 40,
+            "percent_struo_user_cpu": 8.98876404494382
+          },
+          "scheduler_initialization": {
+            "samples": 22,
+            "percent_struo_user_cpu": 4.943820224719101
+          },
+          "dependency_inputs": {
+            "samples": 79,
+            "percent_struo_user_cpu": 17.752808988764045
+          },
+          "json": {
+            "samples": 112,
+            "percent_struo_user_cpu": 25.168539325842698
+          },
+          "output_checks": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "cas_stream_encoding": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          }
+        },
+        "top_application_frames": [
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            110
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+            80
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+            79
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+            65
+          ],
+          [
+            "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+            65
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            63
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+            56
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+            56
+          ],
+          [
+            "struo::commands::graph::analysis::build_one::{closure#0}",
+            53
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+            53
+          ],
+          [
+            "struo::dispatch::dispatch_build::{closure#0}",
+            40
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+            37
+          ],
+          [
+            "struo::dispatch::run_command::{closure#0}",
+            30
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::key",
+            22
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            22
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+            22
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+            16
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+            13
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+            11
+          ],
+          [
+            "struo_frontend::analysis::engine::compile_prelude",
+            11
+          ],
+          [
+            "struo::commands::graph::analysis::target_outcomes::key",
+            10
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_native_seeds",
+            9
+          ],
+          [
+            "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+            9
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_configuration_recorded",
+            9
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+            9
+          ],
+          [
+            "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+            8
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            7
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            7
+          ],
+          [
+            "struo_frontend::native_project::discovery::resolve_marker",
+            6
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+            6
+          ]
+        ],
+        "within_graph_validation_frames": [
+          [
+            "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+            22
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            22
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            22
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            22
+          ],
+          [
+            "[unknown]",
+            22
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            7
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            7
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            4
+          ],
+          [
+            "struo_frontend::workspace_validator::visit_target",
+            4
+          ],
+          [
+            "malloc",
+            3
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::normalize_logical_workspace_path",
+            3
+          ],
+          [
+            "<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_map::<&alloc::string::String, &struo_frontend::target::AttrValue, &alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>>",
+            2
+          ],
+          [
+            "<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::serialize_map",
+            1
+          ],
+          [
+            "<struo_frontend::target::AttrValue as serde_core::ser::Serialize>::serialize::<serde_json::value::ser::Serializer>",
+            1
+          ],
+          [
+            "std::sys::fs::unix::canonicalize",
+            1
+          ],
+          [
+            "std::sys::fs::canonicalize",
+            1
+          ],
+          [
+            "realpath",
+            1
+          ],
+          [
+            "<std::path::Path>::_strip_prefix",
+            1
+          ],
+          [
+            "<std::path::Components>::as_path",
+            1
+          ],
+          [
+            "<std::path::Components>::parse_next_component_back",
+            1
+          ],
+          [
+            "alloc::str::join_generic_copy::<str, u8, &str>",
+            1
+          ],
+          [
+            "<glob::Pattern>::matches_from",
+            1
+          ],
+          [
+            "<walkdir::IntoIter as core::iter::traits::iterator::Iterator>::next",
+            1
+          ],
+          [
+            "<walkdir::DirList as core::iter::traits::iterator::Iterator>::next::{closure#0}",
+            1
+          ],
+          [
+            "<std::path::Path>::_join",
+            1
+          ]
+        ]
+      },
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.07,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 1.15,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.87
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.87,
+                "end": 1.15
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.23,
+          "duration": 0.49,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ]
+    },
+    {
+      "session_started": 1796384027.8405,
+      "session_seconds": 2.5680527687072754,
+      "until_derived_seconds": 0.1863548755645752,
+      "derived_to_settled_seconds": 0.22061991691589355,
+      "until_settled_seconds": 0.40697479248046875,
+      "before_first_command_seconds": 0.7339959144592285,
+      "command_union_seconds": 1.5853421688079834,
+      "remaining_gaps_tail_seconds": 0.24871468544006348,
+      "outside_commands_seconds": 0.982710599899292,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7339959144592285,
+          "end": 0.7363228797912598
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8282678127288818,
+          "end": 0.8304288387298584
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8321948051452637,
+          "end": 1.9614698886871338
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9905297756195068,
+          "end": 2.4421088695526123
+        }
+      ],
+      "round": 6,
+      "cpu": {
+        "all_samples": 1146,
+        "struo_samples": 438,
+        "root_pid": 4106,
+        "comms": {
+          "struo-complete-": 290,
+          "tokio-rt-worker": 148,
+          "rustc": 454,
+          "getconf": 1,
+          "sh": 2,
+          "cc": 1,
+          "rust-lld": 250
+        },
+        "overlapping_cpu_attribution": {
+          "settled_graph_read_validate": {
+            "samples": 63,
+            "percent_struo_user_cpu": 14.383561643835616
+          },
+          "settled_seed_key": {
+            "samples": 22,
+            "percent_struo_user_cpu": 5.0228310502283104
+          },
+          "resolution_cache": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "graph_validation": {
+            "samples": 19,
+            "percent_struo_user_cpu": 4.337899543378995
+          },
+          "graph_cycles": {
+            "samples": 4,
+            "percent_struo_user_cpu": 0.91324200913242
+          },
+          "graph_visibility": {
+            "samples": 4,
+            "percent_struo_user_cpu": 0.91324200913242
+          },
+          "target_validation": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.228310502283105
+          },
+          "loading_freshness": {
+            "samples": 6,
+            "percent_struo_user_cpu": 1.36986301369863
+          },
+          "host_observations": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "prelude_schemas": {
+            "samples": 2,
+            "percent_struo_user_cpu": 0.45662100456621
+          },
+          "json_io_decode": {
+            "samples": 19,
+            "percent_struo_user_cpu": 4.337899543378995
+          },
+          "json_slice_decode": {
+            "samples": 49,
+            "percent_struo_user_cpu": 11.187214611872147
+          },
+          "scheduler_initialization": {
+            "samples": 22,
+            "percent_struo_user_cpu": 5.0228310502283104
+          },
+          "dependency_inputs": {
+            "samples": 77,
+            "percent_struo_user_cpu": 17.579908675799086
+          },
+          "json": {
+            "samples": 118,
+            "percent_struo_user_cpu": 26.940639269406393
+          },
+          "output_checks": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "cas_stream_encoding": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          }
+        },
+        "top_application_frames": [
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            108
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+            77
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+            77
+          ],
+          [
+            "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+            70
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+            69
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            63
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+            60
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+            60
+          ],
+          [
+            "struo::commands::graph::analysis::build_one::{closure#0}",
+            56
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+            55
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+            41
+          ],
+          [
+            "struo::dispatch::dispatch_build::{closure#0}",
+            28
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::key",
+            22
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+            22
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+            20
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            19
+          ],
+          [
+            "struo::dispatch::run_command::{closure#0}",
+            18
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+            15
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+            10
+          ],
+          [
+            "struo_frontend::analysis::engine::compile_prelude",
+            10
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+            9
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_native_seeds",
+            7
+          ],
+          [
+            "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+            7
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_configuration_recorded",
+            7
+          ],
+          [
+            "<struo_frontend::loading::LoadingInputs>::validate_current",
+            6
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            6
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            6
+          ],
+          [
+            "struo::commands::graph::analysis::target_outcomes::key",
+            6
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+            6
+          ],
+          [
+            "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+            5
+          ]
+        ],
+        "within_graph_validation_frames": [
+          [
+            "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+            19
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            19
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            19
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            19
+          ],
+          [
+            "[unknown]",
+            19
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            5
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            5
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            4
+          ],
+          [
+            "struo_frontend::workspace_validator::visit_target",
+            4
+          ],
+          [
+            "std::sys::fs::unix::canonicalize",
+            3
+          ],
+          [
+            "std::sys::fs::canonicalize",
+            3
+          ],
+          [
+            "realpath",
+            3
+          ],
+          [
+            "readlink",
+            2
+          ],
+          [
+            "struo_frontend::target_validator::validate_target",
+            1
+          ],
+          [
+            "<std::path::Path>::_strip_prefix",
+            1
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::normalize_logical_workspace_path",
+            1
+          ],
+          [
+            "<alloc::raw_vec::RawVec<&str>>::grow_one",
+            1
+          ]
+        ]
+      },
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.07,
+          "duration": 0.0,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 1.21,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.92
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.92,
+                "end": 1.21
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.29,
+          "duration": 0.5,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ]
+    },
+    {
+      "session_started": 1796384034.706462,
+      "session_seconds": 2.539213180541992,
+      "until_derived_seconds": 0.18357515335083008,
+      "derived_to_settled_seconds": 0.21584796905517578,
+      "until_settled_seconds": 0.39942312240600586,
+      "before_first_command_seconds": 0.7329630851745605,
+      "command_union_seconds": 1.5726900100708008,
+      "remaining_gaps_tail_seconds": 0.23356008529663086,
+      "outside_commands_seconds": 0.9665231704711914,
+      "commands": [
+        {
+          "identifier": "cargo_helix_term:build-script",
+          "start": 0.7329630851745605,
+          "end": 0.7350411415100098
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:build-script",
+          "start": 0.8106000423431396,
+          "end": 0.8125181198120117
+        },
+        {
+          "identifier": "cargo_helix_term:rustc",
+          "start": 0.8142931461334229,
+          "end": 1.9314920902252197
+        },
+        {
+          "identifier": "cargo_helix_term_bin_hx:rustc",
+          "start": 1.9625370502471924,
+          "end": 2.414031982421875
+        }
+      ],
+      "round": 7,
+      "cpu": {
+        "all_samples": 1164,
+        "struo_samples": 445,
+        "root_pid": 5710,
+        "comms": {
+          "struo-complete-": 292,
+          "tokio-rt-worker": 153,
+          "rustc": 469,
+          "sh": 1,
+          "rust-lld": 249
+        },
+        "overlapping_cpu_attribution": {
+          "settled_graph_read_validate": {
+            "samples": 55,
+            "percent_struo_user_cpu": 12.359550561797754
+          },
+          "settled_seed_key": {
+            "samples": 23,
+            "percent_struo_user_cpu": 5.168539325842697
+          },
+          "resolution_cache": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "graph_validation": {
+            "samples": 16,
+            "percent_struo_user_cpu": 3.595505617977528
+          },
+          "graph_cycles": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.2247191011235955
+          },
+          "graph_visibility": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.2247191011235955
+          },
+          "target_validation": {
+            "samples": 1,
+            "percent_struo_user_cpu": 0.2247191011235955
+          },
+          "loading_freshness": {
+            "samples": 11,
+            "percent_struo_user_cpu": 2.4719101123595504
+          },
+          "host_observations": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "prelude_schemas": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "json_io_decode": {
+            "samples": 17,
+            "percent_struo_user_cpu": 3.8202247191011236
+          },
+          "json_slice_decode": {
+            "samples": 33,
+            "percent_struo_user_cpu": 7.415730337078652
+          },
+          "scheduler_initialization": {
+            "samples": 13,
+            "percent_struo_user_cpu": 2.9213483146067416
+          },
+          "dependency_inputs": {
+            "samples": 60,
+            "percent_struo_user_cpu": 13.48314606741573
+          },
+          "json": {
+            "samples": 103,
+            "percent_struo_user_cpu": 23.146067415730336
+          },
+          "output_checks": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          },
+          "cas_stream_encoding": {
+            "samples": 0,
+            "percent_struo_user_cpu": 0.0
+          }
+        },
+        "top_application_frames": [
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            92
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+            58
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready",
+            57
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            55
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+            35
+          ],
+          [
+            "struo::commands::graph::analysis::build_one::{closure#0}",
+            29
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::spawn_ready::{closure#1}",
+            27
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_with_analysis::{closure#0}",
+            24
+          ],
+          [
+            "struo::commands::graph::capability::build_target_deferring::{closure#0}",
+            24
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::key",
+            23
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run::{closure#0}",
+            22
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::build_reachable_retaining::{closure#0}",
+            18
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            16
+          ],
+          [
+            "struo::dispatch::dispatch_build::{closure#0}",
+            15
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+            13
+          ],
+          [
+            "struo_frontend::native_project::discovery::detect_native_projects_with_schemas",
+            12
+          ],
+          [
+            "<struo_frontend::loading::LoadingInputs>::validate_current",
+            11
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            11
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_native_seeds",
+            10
+          ],
+          [
+            "<struo::commands::graph::configuration::ResolvedConfiguration>::workspace_targets_recorded",
+            10
+          ],
+          [
+            "struo_frontend::workspace::load_workspace_with_configuration_recorded",
+            10
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            10
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::definition_inputs::DefinitionInputs>::store",
+            10
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::for_target_kinds_recorded",
+            8
+          ],
+          [
+            "struo_frontend::analysis::engine::compile_prelude",
+            8
+          ],
+          [
+            "struo::dispatch::run_command::{closure#0}",
+            7
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::reachable_analysis_targets",
+            7
+          ],
+          [
+            "<struo::commands::graph::analysis::scheduler::state::BuildState>::release_dependents",
+            5
+          ],
+          [
+            "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+            5
+          ],
+          [
+            "struo::commands::graph::analysis::target_outcomes::key",
+            5
+          ]
+        ],
+        "within_graph_validation_frames": [
+          [
+            "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+            16
+          ],
+          [
+            "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+            16
+          ],
+          [
+            "struo::commands::graph::analysis::deferred_replay::reader::settled",
+            16
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_graph",
+            16
+          ],
+          [
+            "[unknown]",
+            16
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+            11
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+            10
+          ],
+          [
+            "<std::path::Path>::_strip_prefix",
+            4
+          ],
+          [
+            "std::sys::fs::unix::canonicalize",
+            3
+          ],
+          [
+            "std::sys::fs::canonicalize",
+            3
+          ],
+          [
+            "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+            2
+          ],
+          [
+            "<glob::Pattern>::matches_from",
+            2
+          ],
+          [
+            "readlink",
+            2
+          ],
+          [
+            "<core::fmt::Formatter>::pad",
+            1
+          ],
+          [
+            "struo_frontend::target_validator::validate_target",
+            1
+          ],
+          [
+            "core::fmt::write",
+            1
+          ],
+          [
+            "alloc::fmt::format::format_inner",
+            1
+          ],
+          [
+            "struo_frontend::workspace_validator::validate_visibility_edges",
+            1
+          ],
+          [
+            "realpath",
+            1
+          ],
+          [
+            "<std::path::Components>::as_path",
+            1
+          ],
+          [
+            "<std::path::Components>::parse_next_component_back",
+            1
+          ],
+          [
+            "std::sys::fs::symlink_metadata",
+            1
+          ],
+          [
+            "statx",
+            1
+          ],
+          [
+            "struo_frontend::analysis::globals::expansion::suppress_symlink_descendants",
+            1
+          ],
+          [
+            "<core::iter::adapters::filter_map::FilterMap<core::iter::adapters::enumerate::Enumerate<core::slice::iter::Windows<alloc::string::String>>, struo_frontend::analysis::globals::expansion::suppress_symlink_descendants::{closure#0}> as core::iter::traits::iterator::Iterator>::next",
+            1
+          ],
+          [
+            "struo_frontend::workspace_validator::visit_target",
+            1
+          ]
+        ]
+      },
+      "native_units": [
+        {
+          "i": 144,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "run-custom-build",
+          "target": " build-script (run)",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.08,
+          "duration": 0.1,
+          "unblocked_units": [
+            142
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        },
+        {
+          "i": 142,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": "",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 0.2,
+          "duration": 1.14,
+          "unblocked_units": [
+            143
+          ],
+          "unblocked_rmeta_units": [],
+          "sections": [
+            [
+              "frontend",
+              {
+                "start": 0.0,
+                "end": 0.87
+              }
+            ],
+            [
+              "codegen",
+              {
+                "start": 0.87,
+                "end": 1.14
+              }
+            ]
+          ]
+        },
+        {
+          "i": 143,
+          "name": "helix-term",
+          "version": "25.7.1",
+          "mode": "todo",
+          "target": " hx \"bin\"",
+          "features": [
+            "default",
+            "git"
+          ],
+          "start": 1.33,
+          "duration": 0.47,
+          "unblocked_units": [],
+          "unblocked_rmeta_units": [],
+          "sections": null
+        }
+      ]
+    }
+  ],
+  "excluded_reuse_miss": {
+    "round": 2,
+    "expansions": 21,
+    "cpu": {
+      "all_samples": 4486,
+      "struo_samples": 3737,
+      "root_pid": 10031,
+      "comms": {
+        "struo-complete-": 1414,
+        "tokio-rt-worker": 2322,
+        "rustc": 492,
+        "sqlx-sqlite-wor": 1,
+        "sh": 1,
+        "cc": 1,
+        "rust-lld": 255
+      },
+      "overlapping_cpu_attribution": {
+        "settled_graph_read_validate": {
+          "samples": 37,
+          "percent_struo_user_cpu": 0.9900990099009901
+        },
+        "settled_seed_key": {
+          "samples": 30,
+          "percent_struo_user_cpu": 0.8027829810008028
+        },
+        "resolution_cache": {
+          "samples": 7,
+          "percent_struo_user_cpu": 0.1873160289001873
+        },
+        "graph_validation": {
+          "samples": 161,
+          "percent_struo_user_cpu": 4.3082686647043085
+        },
+        "graph_cycles": {
+          "samples": 24,
+          "percent_struo_user_cpu": 0.6422263848006422
+        },
+        "graph_visibility": {
+          "samples": 22,
+          "percent_struo_user_cpu": 0.5887075194005887
+        },
+        "target_validation": {
+          "samples": 2,
+          "percent_struo_user_cpu": 0.05351886540005352
+        },
+        "loading_freshness": {
+          "samples": 12,
+          "percent_struo_user_cpu": 0.3211131924003211
+        },
+        "host_observations": {
+          "samples": 0,
+          "percent_struo_user_cpu": 0.0
+        },
+        "prelude_schemas": {
+          "samples": 0,
+          "percent_struo_user_cpu": 0.0
+        },
+        "json_io_decode": {
+          "samples": 23,
+          "percent_struo_user_cpu": 0.6154669521006154
+        },
+        "json_slice_decode": {
+          "samples": 47,
+          "percent_struo_user_cpu": 1.2576933369012577
+        },
+        "scheduler_initialization": {
+          "samples": 242,
+          "percent_struo_user_cpu": 6.475782713406476
+        },
+        "dependency_inputs": {
+          "samples": 105,
+          "percent_struo_user_cpu": 2.8097404335028098
+        },
+        "json": {
+          "samples": 757,
+          "percent_struo_user_cpu": 20.256890553920258
+        },
+        "output_checks": {
+          "samples": 1,
+          "percent_struo_user_cpu": 0.02675943270002676
+        },
+        "cas_stream_encoding": {
+          "samples": 0,
+          "percent_struo_user_cpu": 0.0
+        }
+      },
+      "top_application_frames": [
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_cache::evaluate",
+          1149
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::expand_graph",
+          1052
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run_deferred::{closure#0}",
+          616
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+          516
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+          242
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          161
+        ],
+        [
+          "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+          115
+        ],
+        [
+          "struo_frontend::analysis::globals::deferred_graph::DEFERRED_GRAPH_GLOBALS_STATICS::build::__starlark_invoke_outer",
+          115
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+          101
+        ],
+        [
+          "struo_frontend::analysis::globals::codecs::CODEC_GLOBALS_STATICS::build::__starlark_invoke_outer",
+          98
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}",
+          93
+        ],
+        [
+          "struo::commands::graph::analysis::build_one::{closure#0}",
+          92
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          87
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          86
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+          78
+        ],
+        [
+          "struo::commands::graph::analysis::analyze_with_memo",
+          72
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+          69
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+          61
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+          61
+        ],
+        [
+          "<struo_frontend::analysis::engine::AnalysisEngine>::analyze_target_capability_with_shared_dependency_roles",
+          59
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_attempt::{closure#0}",
+          57
+        ],
+        [
+          "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_at::{closure#0}",
+          57
+        ],
+        [
+          "<struo_frontend::graph::GraphTarget as core::clone::Clone>::clone",
+          39
+        ],
+        [
+          "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+          38
+        ],
+        [
+          "struo::commands::graph::analysis::deferred_replay::reader::settled",
+          37
+        ],
+        [
+          "struo::commands::graph::analysis::scheduler::deferred_inputs::gather",
+          35
+        ],
+        [
+          "<struo_frontend::analysis::globals::codecs::json::Decoder as serde_core::de::DeserializeSeed>::deserialize::<&mut serde_json::de::Deserializer<serde_json::read::StrRead>>",
+          34
+        ],
+        [
+          "struo_frontend::analysis::values::value_to_json_at",
+          32
+        ],
+        [
+          "struo::commands::graph::analysis::actions::lowering::prepare_declared_action_with_inputs",
+          32
+        ],
+        [
+          "<struo_frontend::deferred_graph::DeferredGraph as serde_core::de::Deserialize>::deserialize::<serde_json::value::Value>",
+          30
+        ]
+      ],
+      "within_graph_validation_frames": [
+        [
+          "struo_frontend::workspace_validator::validate_graph",
+          161
+        ],
+        [
+          "[unknown]",
+          161
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+          159
+        ],
+        [
+          "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run_deferred::{closure#0}",
+          159
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+          73
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+          72
+        ],
+        [
+          "struo_frontend::workspace_validator::visit_target",
+          24
+        ],
+        [
+          "struo_frontend::workspace_validator::validate_visibility_edges",
+          22
+        ],
+        [
+          "<std::path::Path>::_strip_prefix",
+          22
+        ],
+        [
+          "std::sys::fs::unix::canonicalize",
+          21
+        ],
+        [
+          "std::sys::fs::canonicalize",
+          21
+        ],
+        [
+          "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+          13
+        ],
+        [
+          "realpath",
+          11
+        ],
+        [
+          "<glob::Pattern>::matches_from",
+          9
+        ],
+        [
+          "std::sys::fs::symlink_metadata",
+          9
+        ],
+        [
+          "readlink",
+          7
+        ],
+        [
+          "struo_frontend::analysis::globals::expansion::normalize_logical_workspace_path",
+          5
+        ],
+        [
+          "<serde_json::value::ser::Serializer as serde_core::ser::Serializer>::collect_map::<&alloc::string::String, &struo_frontend::target::AttrValue, &alloc::collections::btree::map::BTreeMap<alloc::string::String, struo_frontend::target::AttrValue>>",
+          5
+        ],
+        [
+          "malloc",
+          4
+        ],
+        [
+          "<std::path::Component as core::cmp::PartialEq>::eq",
+          4
+        ],
+        [
+          "<walkdir::IntoIter as core::iter::traits::iterator::Iterator>::next",
+          4
+        ],
+        [
+          "<std::path::Components>::as_path",
+          3
+        ],
+        [
+          "statx",
+          3
+        ],
+        [
+          "<indexmap::map::IndexMap<alloc::string::String, serde_json::value::Value>>::insert_full",
+          3
+        ],
+        [
+          "cfree",
+          3
+        ],
+        [
+          "<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set_val::SetValZST>>::insert",
+          3
+        ],
+        [
+          "struo_frontend::target_validator::validate_target",
+          2
+        ],
+        [
+          "<std::path::Components>::parse_next_component_back",
+          2
+        ],
+        [
+          "<std::sys::fs::unix::ReadDir as core::iter::traits::iterator::Iterator>::next",
+          2
+        ],
+        [
+          "std::sys::fs::unix::try_statx",
+          2
+        ],
+        [
+          "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>",
+          2
+        ],
+        [
+          "<core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write",
+          2
+        ],
+        [
+          "alloc::str::join_generic_copy::<str, u8, &str>",
+          2
+        ],
+        [
+          "<alloc::collections::btree::map::BTreeMap<&str, alloc::collections::btree::set_val::SetValZST>>::insert",
+          1
+        ],
+        [
+          "readdir64",
+          1
+        ],
+        [
+          "core::slice::sort::stable::drift::sort::<alloc::string::String, <alloc::string::String as core::cmp::PartialOrd>::lt>",
+          1
+        ],
+        [
+          "core::slice::sort::stable::driftsort_main::<alloc::string::String, <alloc::string::String as core::cmp::PartialOrd>::lt, alloc::vec::Vec<alloc::string::String>>",
+          1
+        ],
+        [
+          "core::slice::sort::stable::quicksort::quicksort::<alloc::string::String, <alloc::string::String as core::cmp::PartialOrd>::lt>",
+          1
+        ],
+        [
+          "core::ptr::drop_glue::<serde_json::value::Value>",
+          1
+        ],
+        [
+          "core::ptr::drop_glue::<struo_frontend::manifest_editor::TargetSpec>",
+          1
+        ]
+      ]
+    },
+    "classification": "Excluded from settled-reuse population; successful build, interrupted pair retained"
+  },
+  "pooled_struo_samples": 2675,
+  "overlapping_pooled_cpu_attribution": {
+    "settled_graph_read_validate": {
+      "samples": 349,
+      "percent_struo_user_cpu": 13.046728971962619
+    },
+    "settled_seed_key": {
+      "samples": 135,
+      "percent_struo_user_cpu": 5.046728971962617
+    },
+    "resolution_cache": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    },
+    "graph_validation": {
+      "samples": 105,
+      "percent_struo_user_cpu": 3.925233644859813
+    },
+    "graph_cycles": {
+      "samples": 17,
+      "percent_struo_user_cpu": 0.6355140186915887
+    },
+    "graph_visibility": {
+      "samples": 18,
+      "percent_struo_user_cpu": 0.6728971962616822
+    },
+    "target_validation": {
+      "samples": 4,
+      "percent_struo_user_cpu": 0.14953271028037382
+    },
+    "loading_freshness": {
+      "samples": 42,
+      "percent_struo_user_cpu": 1.5700934579439254
+    },
+    "host_observations": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    },
+    "prelude_schemas": {
+      "samples": 8,
+      "percent_struo_user_cpu": 0.29906542056074764
+    },
+    "json_io_decode": {
+      "samples": 110,
+      "percent_struo_user_cpu": 4.112149532710281
+    },
+    "json_slice_decode": {
+      "samples": 244,
+      "percent_struo_user_cpu": 9.121495327102803
+    },
+    "scheduler_initialization": {
+      "samples": 116,
+      "percent_struo_user_cpu": 4.336448598130841
+    },
+    "dependency_inputs": {
+      "samples": 396,
+      "percent_struo_user_cpu": 14.80373831775701
+    },
+    "json": {
+      "samples": 664,
+      "percent_struo_user_cpu": 24.822429906542055
+    },
+    "output_checks": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    },
+    "cas_stream_encoding": {
+      "samples": 0,
+      "percent_struo_user_cpu": 0.0
+    }
+  }
+}

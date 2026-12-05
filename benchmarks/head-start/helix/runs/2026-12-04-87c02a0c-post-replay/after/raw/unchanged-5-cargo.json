@@ -1,0 +1,28 @@
+{
+  "scenario": "unchanged",
+  "round": 5,
+  "tool": "cargo",
+  "order": 1,
+  "seconds": 0.092784713000583,
+  "status": 0,
+  "started": 1796393163.4218252,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "cargo",
+    "build",
+    "--locked",
+    "--quiet",
+    "-p",
+    "helix-term",
+    "--bin",
+    "hx",
+    "-j",
+    "8",
+    "--target-dir",
+    "/home/user/helix-benchmark-state/native-isolated",
+    "--offline"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

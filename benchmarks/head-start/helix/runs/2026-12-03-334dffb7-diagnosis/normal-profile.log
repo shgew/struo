@@ -1,0 +1,10 @@
+normal-profile-prime 1 cargo: 2.729207s status=0
+normal-profile-prime 1 struo: 15.316153s status=0
+normal-native-verbose-leaf 1 cargo: 1.493470s status=0
+normal-profile-leaf 1 struo: 4.645434s status=0
+normal-profile-leaf-restore 1 cargo: 1.486549s status=0
+normal-profile-leaf-restore 1 struo: 3.592680s status=0
+normal-native-verbose-core 1 cargo: 2.268164s status=0
+normal-profile-core 1 struo: 3.667806s status=0
+normal-profile-core-restore 1 cargo: 2.340612s status=0
+normal-profile-core-restore 1 struo: 3.648944s status=0

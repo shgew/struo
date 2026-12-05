@@ -1,0 +1,4 @@
+struo: build cargo_memo_probe_bin_memo_probe (rust_binary) cache miss, exit=0
+outputs: binary
+paths:
+  .struo/out/cargo_memo_probe_bin_memo_probe/memo-probe

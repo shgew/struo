@@ -1,0 +1,149 @@
+[1m[92m   Compiling[0m tokio v1.53.2
+[1m[92m   Compiling[0m tokio-util v0.7.19
+[1m[92m   Compiling[0m h2 v0.4.14
+[1m[92m   Compiling[0m tower v0.5.3
+[1m[92m   Compiling[0m tokio-rustls v0.26.4
+[1m[92m   Compiling[0m hyper v1.9.0
+[1m[92m   Compiling[0m hyper-util v0.1.20
+[1m[92m   Compiling[0m aws-smithy-async v1.3.1
+[1m[92m   Compiling[0m aws-smithy-runtime-api v1.22.0
+[1m[92m   Compiling[0m tokio-stream v0.1.19
+[1m[92m   Compiling[0m hyper-rustls v0.27.9
+[1m[92m   Compiling[0m aws-smithy-schema v1.2.0
+[1m[92m   Compiling[0m sqlx-core v0.8.6
+[1m[92m   Compiling[0m sqlx-sqlite v0.8.6
+[1m[92m   Compiling[0m aws-smithy-http v0.64.3
+[1m[92m   Compiling[0m aws-credential-types v1.3.1
+[1m[92m   Compiling[0m sqlx v0.8.6
+[1m[92m   Compiling[0m tower-http v0.6.11
+[1m[92m   Compiling[0m sea-query-binder v0.7.0
+[1m[92m   Compiling[0m aws-smithy-http-client v1.5.3
+[1m[92m   Compiling[0m aws-smithy-observability v0.3.1
+[1m[92m   Compiling[0m aws-types v1.7.0
+[1m[92m   Compiling[0m aws-smithy-runtime v1.16.4
+[1m[92m   Compiling[0m aws-sigv4 v1.6.6
+[1m[92m   Compiling[0m imago v0.2.3
+[1m[92m   Compiling[0m msb_krun_devices v0.1.13
+[1m[92m   Compiling[0m aws-runtime v1.10.4
+[1m[92m   Compiling[0m sea-orm v1.1.20
+[1m[92m   Compiling[0m reqwest v0.13.5
+[1m[92m   Compiling[0m aws-smithy-json v0.65.1
+[1m[92m   Compiling[0m msb_krun_vmm v0.1.13
+[1m[92m   Compiling[0m aws-smithy-xml v0.64.1
+[1m[92m   Compiling[0m hyper-timeout v0.5.2
+[1m[92m   Compiling[0m axum v0.8.9
+[1m[92m   Compiling[0m aws-smithy-query v0.64.0
+[1m[92m   Compiling[0m msb_krun v0.1.13
+[1m[92m   Compiling[0m sea-schema v0.16.2
+[1m[92m   Compiling[0m tonic v0.14.6
+[1m[92m   Compiling[0m async-compression v0.4.42
+[1m[92m   Compiling[0m sea-orm-migration v1.1.20
+[1m[92m   Compiling[0m tonic-prost v0.14.6
+[1m[92m   Compiling[0m microsandbox-filesystem v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m aws-sdk-sts v1.128.0
+[1m[92m   Compiling[0m aws-sdk-sso v1.122.0
+[1m[92m   Compiling[0m aws-sdk-ssooidc v1.124.0
+[1m[92m   Compiling[0m oci-client v0.16.1
+[1m[92m   Compiling[0m microsandbox-db v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m reqwest v0.12.28
+[1m[92m   Compiling[0m astral-tokio-tar v0.6.2
+[1m[92m   Compiling[0m microsandbox-protocol v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m microsandbox-runtime v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m microsandbox-image v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m schlussel v0.17.1 (https://github.com/tuist/schlussel.git?rev=80a7bc1fc0b68bdc2cd2379b16240ddbfbe0267b#80a7bc1f)
+[1m[92m   Compiling[0m aws-config v1.13.3
+[1m[92m   Compiling[0m bazel-remote-apis v0.29.0
+[1m[92m   Compiling[0m microsandbox-migration v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m object_store v0.14.2
+[1m[92m   Compiling[0m microsandbox v0.5.1 (https://github.com/superradcompany/microsandbox.git?rev=975b62bfd331df7111b2de9abc1416fc87d7790b#975b62bf)
+[1m[92m   Compiling[0m struo-cas v0.0.0 (/workspace/amp/repo/crates/struo-cas)
+[1m[92m   Compiling[0m tokio-tungstenite v0.28.0
+[1m[92m   Compiling[0m struo-core v0.0.0 (/workspace/amp/repo/crates/struo-core)
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+[1m[92m   Compiling[0m struo-events-client v0.0.0 (/workspace/amp/repo/crates/struo-events-client)
+[1m[92m   Compiling[0m struo-cli v0.0.0 (/workspace/amp/repo/crates/struo-cli)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 6m 16s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m tests/deferred_graph.rs (/dev/shm/struo-post-replay-target/release/build/struo-cli/e7acc0d7e4097c58/out/deferred_graph-e7acc0d7e4097c58)
+
+running 57 tests
+test build_inventory_output_failure_reports_failed_progress ... ok
+test an_unrelated_invalid_target_does_not_block_deferred_builds ... ok
+test a_promised_capability_reuses_the_exact_discovery_outcomes ... ok
+test a_promised_run_uses_its_concrete_definition_without_building_it_first ... ok
+test build_demand_normalizes_local_promise_names_and_nested_references ... ok
+test build_inventory_requires_json_and_an_explicit_target_before_execution ... ok
+test a_promised_consumer_compiles_while_an_unrelated_resolution_is_blocked ... ok
+test an_expansion_must_fulfill_every_typed_promise ... ok
+test build_demand_children_do_not_become_definition_prerequisites ... ok
+test deferred_inputs_reject_a_budget_smaller_than_the_required_reservation ... ok
+test ambiguous_unpromised_selectors_do_not_execute_unrelated_owners ... ok
+test build_inventory_rejects_invalid_unrelated_targets_without_partial_output ... ok
+test contract_validation_keeps_argument_files_and_setup_private ... ok
+test build_inventory_rejects_unresolved_unrelated_definitions ... ok
+test deferred_inputs_distinguish_files_from_same_named_tree_entries ... ok
+test build_inventory_projects_only_requested_sources_and_attributes ... ok
+test build_demand_runs_selected_children_before_the_consumer_definition_is_ready ... ok
+test deferred_targets_are_validated_before_they_execute ... ok
+test deferred_reads_reject_symlink_output_roots ... ok
+test build_inventory_remains_available_after_a_cached_build ... ok
+test completed_requests_survive_definition_resolution_before_execution ... ok
+test build_inventory_reports_concrete_uncached_definitions_without_enabling_replay ... ok
+test definition_producers_obey_exact_target_visibility ... ok
+test build_demand_commitments_survive_continuations_and_memo_reuse ... ok
+test git_cache_only_reuses_online_graph_acquisition_without_its_origin ... ok
+test fulfilled_promises_cannot_drop_committed_build_dependencies ... ok
+test inherited_environment_cannot_bypass_cli_input_sandbox_with_setup ... ok
+test build_demand_rejects_invalid_commitments_before_running_actions ... ok
+test metadata_commands_must_be_actions_not_nested_callback_processes ... ok
+test git_reference_metadata_replays_after_the_origin_and_outputs_are_removed ... ok
+test expansion_replay_revalidates_observed_files_and_new_directory_entries ... ok
+test definition_only_discovery_does_not_execute_committed_build_dependencies ... ok
+test producer_host_commands_cannot_supply_read_only_replay_evidence ... ok
+test metadata_provenance_survives_continuations_without_provider_dependencies ... ok
+test an_early_finalized_consumer_invalidates_cached_metadata_and_remains_affected ... ok
+test recursive_discovery_converges_diamond_requests_before_compilation ... ok
+test inherited_metadata_environment_cannot_replay_stale_definitions ... ok
+test graph_command_setup_stays_inside_input_sandboxes ... ok
+test argument_file_overlays_do_not_mutate_host_sources ... ok
+test scheduled_action_deadlines_apply_to_cached_and_uncached_commands ... ok
+test nested_default_catalogs_resolve_required_dependencies_only ... ok
+test explicit_tests_preserve_initial_resolution_evidence_for_read_only_replay ... ok
+test rediscovery_reuses_identical_definitions_without_retroactive_provenance ... ok
+test rediscovery_reuses_a_completed_key_but_rejects_a_conflicting_request ... ok
+test selected_promises_share_build_demand_across_independent_continuations ... ok
+test queries_never_present_unresolved_promises_as_a_complete_graph ... ok
+test schema_only_promises_are_resolved_before_fallback_or_filtering ... ok
+test settled_replay_binds_initial_resolver_observations ... ok
+test settled_replay_binds_original_resolver_text_and_input_membership ... ok
+test scheduled_handoff_rejects_insufficient_usable_memory_without_hanging ... FAILED
+test a_shared_expansion_releases_ready_consumers_before_its_remaining_producers ... ok
+test settled_replay_requires_original_loading_evidence ... ok
+test scheduled_tests_keep_uncached_discovery_and_ignore_unrelated_promises ... ok
+test targetless_tests_settle_catalogs_before_selecting_discovered_tests ... ok
+test deferred_reads_allow_only_contained_dangling_links_when_unselected ... ok
+test extraction_producers_replay_without_restoring_generated_state ... ok
+test settled_definitions_replay_without_running_metadata_actions ... ok
+
+failures:
+
+---- scheduled_handoff_rejects_insufficient_usable_memory_without_hanging stdout ----
+
+thread 'scheduled_handoff_rejects_insufficient_usable_memory_without_hanging' (16250) panicked at crates/struo-cli/tests/deferred_graph.rs:2143:5:
+assertion failed: !output.status.success()
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: deferred_graph::scheduled_handoff_rejects_insufficient_usable_memory_without_hanging::{closure#0}
+   4: <deferred_graph::scheduled_handoff_rejects_insufficient_usable_memory_without_hanging::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    scheduled_handoff_rejects_insufficient_usable_memory_without_hanging
+
+test result: FAILED. 56 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.64s
+
+[1m[91merror[0m: test failed, to rerun pass `-p struo-cli --test deferred_graph`

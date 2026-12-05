@@ -1,0 +1,40 @@
+{
+  "recorded_at_utc": "2026-12-04T16:15:33.695988+00:00",
+  "baseline": "341192bff312ed7d2a869f3c8a7ab38b07a1c36999245422a772415fcc4563ea",
+  "candidate": "79d4b0bd5bd88eadcaeb2506e8f3916a0e3d0a94788952b45b1944c328671b44",
+  "base_revision": "87c02a0c5ad04f8149206ea615d43a37ea9a4826",
+  "origin_main_last_fetched": "84a103c1ff759da0286acd2c833385c28bd6c52f",
+  "build_command": "CARGO_TARGET_DIR=/dev/shm/struo-merge-capacity-final-target mise exec -- cargo build --locked --release -p struo-cli --bin struo -j 2",
+  "source_patch_sha256": "1b67020a06c9522e045b297737aa66d6d5b57b3ce0512ff55f673fc9e26d4d63",
+  "baseline_patch_sha256": "0a550486caca8aec75bd5168bb090745851d2fa69be2d20dbb71c9c3993f92f2",
+  "source_hashes": {
+    "crates/struo-cli/src/commands/graph/analysis.rs": "69bcc4e8d569a56db8960d38e160091af212f99872e5b1effdca613bb54c96ba",
+    "crates/struo-cli/src/commands/graph/analysis/cached_graph.rs": "d87e3d412545f3cbcd9aeee7138a4499e37e0b86638cd42752d0d2fbf52f3221",
+    "crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs": "5ec86e04f69981f9c4a44fd272c5927de87d8b8af1ae1635d320529ce99645c0",
+    "crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs": "76bc600162c468a8edd41ba0da91fa73d944cb7eb4ae2a6ec6be8336fd6eb752",
+    "crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs": "9a4a09c667a3075d0a045ecf35f724c4c569dfff6a5c248a0406a92b10bce3c7",
+    "crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs": "099e2af9c5277f6d6b95eb1f6ddf55cd7f71fc5bb2db570cc4e2834b9534b133",
+    "crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs": "e4bc241e5b804fd4d8d867cc6349a71e861d7ac8aece2873bd1c053625a3d64d",
+    "crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs": "4b00cc5f7a5c6f6e8a0643aa205d6af39bc8aa16521afa49d835e563081658e2",
+    "crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs": "c3592cf735bf8435d8f759c2e3023e49149899dec57613109884ced13e3fd753",
+    "crates/struo-cli/src/commands/graph/analysis/scheduler/state/inputs.rs": "4fd95512aee11ea54066195665dc8bb7fed6e2ef5503b507f237a265b2dabb0d",
+    "crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs": "9feda2aa1d3f5b051d595767de8e97243191ac9760751d730fbed6eee5e3c1b1",
+    "crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs": "867be0ecf8c1db11f6a7a1a2d69b73ec31fb6a29ef26d0163b2764135394c669",
+    "crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs": "8a535e21c83f8af898de5ee4e6d03e4a618582e483e1ed8065a50fd5a48f7c48",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs": "5b577a8a8b1ee8efc4840092ca4820a105804aa910e65029641a677a763e7ce6",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs": "03c292eb255483252a0672b24f5b33ad8925fbb462ddc1cf374e83253660ad9e",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs": "23061cd480544704d43d94b5af2c4de3f4ed779f05207ba2f5232cd7d44865e9",
+    "crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs": "b7e7eb01f54243cee998d656f0845d4468835c35c7b67e459ea4dfae25608be3",
+    "crates/struo-cli/src/commands/graph/analysis/tests.rs": "d4a8b8c108695782001b0333def0258647619abfc78eefff4984c49e45d78a42",
+    "crates/struo-cli/tests/deferred_graph.rs": "70a85daa041813e512d2ce32f32e44d41f87c4bbd0a0f75e9353d7b707cfbbd5",
+    "crates/struo-frontend/prelude/cargo_graph.star": "07ac6338d7b73ed3bc2ac8c1ca4adf780b0ada1b440efbc69f7ce7d96ccca53d",
+    "crates/struo-frontend/prelude/cargo_solver.star": "9f2592241ad9d3ed92e6a9c9e4cafc660f1a38c65fbb909938138ccf04dcdc34",
+    "crates/struo-frontend/prelude/rust.star": "cafa821836bfd0d504171f6a5fe7cc207d14079c75169cb86fdc7d3180efea2a",
+    "crates/struo-frontend/tests/prelude/cargo_solver/registry.rs": "ab112743a4824a1dfdfdbab1b4ee2af6335259de604e4746ee60f7cefdcab17b"
+  },
+  "published_main_observed_after_build": {
+    "revision": "e5ec4eba07ca7c3f0066d701a926582f44afa5b3",
+    "observed_at_utc": "2026-12-04T16:00:47.843413+00:00",
+    "included_in_candidate": false
+  }
+}

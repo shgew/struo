@@ -1,0 +1,194 @@
+2026-12-05T08:42:08.056148Z DEBUG struo::logging: pruned session logs removed=0 max_logs=100 max_bytes=524288000
+2026-12-05T08:42:08.056193Z  INFO struo: session started session_id=01a2455e-2737-70db-bd90-1564c0b382e6 command="build" log_path="/home/user/memo-correctness-state/logs/struo-removed-source/struo/logs/01a2455e-2737-70db-bd90-1564c0b382e6.log"
+2026-12-05T08:42:08.056518Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.056530Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.056552Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.056556Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.056579Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.056585Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.056590Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.056598Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.056605Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.056608Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.056626Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.060223Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::graph::prelude_schemas::cache: reused cached prelude schemas
+2026-12-05T08:42:08.061799Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.061814Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.061826Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.061835Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.061841Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.061855Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.061908Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.061912Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.061918Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.061923Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.061927Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.061931Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.062093Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.062100Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.062108Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.062154Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.062158Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.062176Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.062473Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.062506Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo::dispatch: resolved local resource limits memory_limit_bytes=11195706026 action_memory_budget_bytes=11195706026 cache_memory_budget_bytes=0 default_action_memory_bytes=262144000 cpu_slots=16
+2026-12-05T08:42:08.062534Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.062538Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.062543Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.062548Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.062555Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.062567Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo::commands::graph::configuration: resolved invocation configuration baseline_configuration=bbaff29950d0b72c637f2c0e1fbe239233e49305e624c21c77c1ead569a61541 effective_configuration=bbaff29950d0b72c637f2c0e1fbe239233e49305e624c21c77c1ead569a61541 path_suffix=
+
+  struo  build cargo_memo_probe_bin_memo_probe
+  ────────────────────────────────────────
+2026-12-05T08:42:08.062910Z DEBUG struo::live_run_reporter: Struo live reporter: no events provider configured
+2026-12-05T08:42:08.063694Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.063705Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063712Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.063718Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=2369 request_slots={} waiting=0
+2026-12-05T08:42:08.063721Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=2369 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063729Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.063736Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.063741Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063745Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.063789Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.063794Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063802Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.063808Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063815Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.063823Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.063828Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063833Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.063840Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.063845Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.063849Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064253Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064260Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064271Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064280Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064283Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064289Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064323Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064329Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064333Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064338Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064341Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064346Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064608Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064617Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064696Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064702Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064705Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064711Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064740Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.064746Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064972Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.064979Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=53612 request_slots={} waiting=0
+2026-12-05T08:42:08.064983Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=53612 request_slots={} waited_ms=0
+2026-12-05T08:42:08.064987Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.065256Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.065262Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.065273Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.065280Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.065284Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.065289Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.099778Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.099806Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.099817Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.100111Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo::commands::graph::analysis::resolution_cache: source history is unavailable; deriving the graph again
+2026-12-05T08:42:08.100154Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.100160Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.100447Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.100472Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.100478Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.100651Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.100661Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.100665Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.100671Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.100677Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.100682Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.100687Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.100828Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.100834Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.101018Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.101029Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.101034Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.101038Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.101044Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.101049Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.101054Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.123251Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.123274Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.123282Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.123292Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.123298Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.123320Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.123323Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.123327Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.123401Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.123406Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.123410Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.123421Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request queued request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waiting=0
+2026-12-05T08:42:08.123428Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request acquired request_cpu_slots=0 request_memory_bytes=134217792 request_slots={} waited_ms=0
+2026-12-05T08:42:08.123440Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.123575Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::globals::observation: analysis path expansion kind="glob" patterns=0 matches=0 elapsed_us=2
+2026-12-05T08:42:08.123589Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::globals::observation: analysis path expansion kind="glob" patterns=1 matches=1 elapsed_us=6
+2026-12-05T08:42:08.136624Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::store: analysis host command elapsed_us=12915 success=true
+2026-12-05T08:42:08.143344Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::store: analysis host command elapsed_us=6630 success=true
+2026-12-05T08:42:08.145549Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::store: analysis host command elapsed_us=2114 success=true
+2026-12-05T08:42:08.155315Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::store: analysis host command elapsed_us=8670 success=true
+2026-12-05T08:42:08.163729Z TRACE struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_frontend::analysis::store: analysis host command elapsed_us=7784 success=true
+2026-12-05T08:42:08.170953Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=134217792 request_slots={}
+2026-12-05T08:42:08.177545Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=53612 request_slots={}
+  ✗ cargo_memo_probe_bin_memo_probe                          failed     114ms
+2026-12-05T08:42:08.177672Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo::live_run_reporter: live run reporter drained final_seq=0
+
+  Failed  1 failed  in 115ms
+
+2026-12-05T08:42:08.177761Z DEBUG struo_session{session_id=01a2455e-2737-70db-bd90-1564c0b382e6}: struo_core::resources::pool: resource request released request_cpu_slots=0 request_memory_bytes=2369 request_slots={}
+2026-12-05T08:42:08.177806Z ERROR struo: session failed session_id=01a2455e-2737-70db-bd90-1564c0b382e6 error=loading graph
+struo: loading graph
+
+Caused by:
+    0: target kind resolver failed for `cargo`: Traceback (most recent call last):
+         File <builtin>, in <module>
+         * struo//modules/all.star:8578, in _cargo_workspace_resolver
+             return _cargo_workspace_emit(ctx, resolved)
+         * struo//modules/all.star:8667, in _cargo_workspace_emit
+             specs = _cargo_workspace_target_specs(
+         * struo//modules/all.star:8390, in _cargo_workspace_target_specs
+             return [_cargo_workspace_target_spec(package, target, node, kind, source_root...
+         * struo//modules/all.star:8342, in _cargo_workspace_target_spec
+             deps, aliases = _cargo_metadata_deps(node, target_names, False, True, _cargo_...
+         * struo//modules/all.star:7878, in _cargo_metadata_deps
+             return _cargo_metadata_dep_refs(node, id_to_target_name, True, include_build,...
+         * struo//modules/all.star:7869, in _cargo_metadata_dep_refs
+             fail("Cargo metadata dependency `" + (dep.get("name") or dep_id or "unknown")...
+       error: fail: Cargo metadata dependency `leaf` has no generated target
+           --> struo//modules/all.star:7869:17
+            |
+       7869 |                 fail("Cargo metadata dependency `" + (dep.get("name") or dep_id or "unknown") + "` has no generated target")
+            |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            |
+       
+    1: target kind resolver failed for `cargo`: Traceback (most recent call last):
+         File <builtin>, in <module>
+         * struo//modules/all.star:8578, in _cargo_workspace_resolver
+             return _cargo_workspace_emit(ctx, resolved)
+         * struo//modules/all.star:8667, in _cargo_workspace_emit
+             specs = _cargo_workspace_target_specs(
+         * struo//modules/all.star:8390, in _cargo_workspace_target_specs
+             return [_cargo_workspace_target_spec(package, target, node, kind, source_root...
+         * struo//modules/all.star:8342, in _cargo_workspace_target_spec
+             deps, aliases = _cargo_metadata_deps(node, target_names, False, True, _cargo_...
+         * struo//modules/all.star:7878, in _cargo_metadata_deps
+             return _cargo_metadata_dep_refs(node, id_to_target_name, True, include_build,...
+         * struo//modules/all.star:7869, in _cargo_metadata_dep_refs
+             fail("Cargo metadata dependency `" + (dep.get("name") or dep_id or "unknown")...
+       error: fail: Cargo metadata dependency `leaf` has no generated target
+           --> struo//modules/all.star:7869:17
+            |
+       7869 |                 fail("Cargo metadata dependency `" + (dep.get("name") or dep_id or "unknown") + "` has no generated target")
+            |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            |
+       

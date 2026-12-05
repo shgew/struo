@@ -1,0 +1,26 @@
+{
+  "scenario": "leaf-revert",
+  "round": 1,
+  "tool": "cargo",
+  "order": 1,
+  "seconds": 1.62950060199978,
+  "status": 0,
+  "started": 1796295849.7351544,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "cargo",
+    "build",
+    "--locked",
+    "--quiet",
+    "-p",
+    "helix-term",
+    "--bin",
+    "hx",
+    "-j",
+    "8",
+    "--offline"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

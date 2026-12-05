@@ -1,0 +1,134 @@
+{
+  "no-change": {
+    "before": {
+      "n": 5,
+      "median_build": 5.002,
+      "median_total": 5.178999999999999,
+      "range_total": [
+        4.994,
+        6.182
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 5.133,
+      "median_total": 5.31,
+      "range_total": [
+        5.144,
+        5.5329999999999995
+      ]
+    },
+    "mbx": {
+      "n": 5,
+      "median_build": 0.419,
+      "median_total": 1.611,
+      "range_total": [
+        1.431,
+        2.6310000000000002
+      ]
+    },
+    "after_vs_before": {
+      "median_paired_ratio": 1.0090231463318948,
+      "wins": 2,
+      "ratio_of_medians": 1.0252944583896506
+    },
+    "after_vs_mbx": {
+      "median_paired_ratio": 3.297377830750894,
+      "wins": 0,
+      "ratio_of_medians": 3.2960893854748603
+    }
+  },
+  "commit-term": {
+    "before": {
+      "n": 5,
+      "median_build": 14.704,
+      "median_total": 14.884,
+      "range_total": [
+        13.924999999999999,
+        17.309
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 13.727,
+      "median_total": 13.907,
+      "range_total": [
+        13.771,
+        17.689999999999998
+      ]
+    },
+    "mbx": {
+      "n": 5,
+      "median_build": 3.771,
+      "median_total": 4.961,
+      "range_total": [
+        4.212,
+        5.5649999999999995
+      ]
+    },
+    "after_vs_before": {
+      "median_paired_ratio": 0.9960502692998207,
+      "wins": 3,
+      "ratio_of_medians": 0.9343590432679387
+    },
+    "after_vs_mbx": {
+      "median_paired_ratio": 3.080168776371308,
+      "wins": 0,
+      "ratio_of_medians": 2.8032654706712354
+    }
+  },
+  "commit-core": {
+    "before": {
+      "n": 5,
+      "median_build": 13.775,
+      "median_total": 13.955,
+      "range_total": [
+        13.807,
+        17.032
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 13.771,
+      "median_total": 13.948,
+      "range_total": [
+        13.878,
+        15.022
+      ]
+    },
+    "mbx": {
+      "n": 5,
+      "median_build": 3.309,
+      "median_total": 4.325,
+      "range_total": [
+        4.218,
+        4.529
+      ]
+    },
+    "after_vs_before": {
+      "median_paired_ratio": 0.9985624955077985,
+      "wins": 4,
+      "ratio_of_medians": 0.9994983876746686
+    },
+    "after_vs_mbx": {
+      "median_paired_ratio": 3.224971098265896,
+      "wins": 0,
+      "ratio_of_medians": 3.224971098265896
+    }
+  }
+}
+{
+  "before": {
+    "tokio_threads": 37,
+    "ticker_threads": 726,
+    "processes": 10,
+    "other_threads": 1
+  },
+  "after": {
+    "tokio_threads": 36,
+    "processes": 10,
+    "other_threads": 1
+  }
+}
+PASS: 53 builds, 15 alternating triplets, semantic changes/reverts, matching commits/help/completion lines, action counts, four separate profiles and zero hidden ticker threads
+PASS: six additional quiet-ablation builds and one separate quiet thread profile; CPU summaries regenerated

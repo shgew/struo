@@ -1,0 +1,72 @@
+{
+  "prior_metadata": {
+    "base_revision": "87c02a0c5ad04f8149206ea615d43a37ea9a4826",
+    "fetched_main": "0e6449f8b2c4d6c4d4d6726421fbfe8d457ba8c0",
+    "published_source_delta": " .../prelude/swift_package_graph.star               |  1 +\n .../prelude/swift_package_metadata.star            |  2 +-\n .../swift_package_resolution_manifests.star        | 16 ++++++-\n .../prelude/swift_package_workspace.star           |  3 +-\n crates/struo-frontend/prelude/xcode.star           | 45 +++++++++++++----\n crates/struo-frontend/prelude/xcode_packages.star  |  1 +\n crates/struo-frontend/tests/prelude.rs             | 12 ++++-\n .../tests/prelude/swift_package_paths.rs           | 56 ++++++++++++++++++++++\n 8 files changed, 124 insertions(+), 12 deletions(-)\n",
+    "binary_sha256": {
+      "baseline": "9b02dd7b7f6d3c0e4f62feae606e05d6e90bdd44365f480abf047c003f30ac74",
+      "candidate": "7382fad09226547cb169528e0db01fdfde8f65a5e0bac317c984fba0889b0fe3"
+    },
+    "candidate_status": "Unpublished local release build, base plus source.patch",
+    "baseline_status": "Previous unpublished metadata-batched release build, base plus baseline.patch",
+    "baseline_patch_sha256": "53f42e489ac569bd324c6f77f4c1323e4efab9c3817db09fa14871f21fd60116",
+    "source_hashes": {
+      "crates/struo-frontend/prelude/cargo_solver.star": "7d2f8fd463ce53f7361b9497fbd1e52f2cd287c525add71f5f0772a319683770",
+      "crates/struo-frontend/prelude/cargo_graph.star": "b58cda7850a4d353ac06b0f855de3b4edbc660f86fdc119eea47fa9c4e0cbe30",
+      "crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs": "867be0ecf8c1db11f6a7a1a2d69b73ec31fb6a29ef26d0163b2764135394c669"
+    },
+    "original_driver_sha256": "9103469660780874a6acba8ec0f1d19b96247dc1e62d9fe3c027c1e761c0c1f6",
+    "state_path": "/workspace/amp/repo/.amp/in/helix-cache-restore-state",
+    "seed": "Unmodified original default-mode seed from9cbebd57-cache-restore; creation58.908448247s excluded",
+    "method": "Five triplets per scenario, reversed tool order on alternating rounds; fresh checkout and original seed reset per observation; common native control, no competing builds or rendering",
+    "compiler_state": "Native incremental default, Struo default shared-cache stateless mode; no local outputs/state",
+    "native_argv": [
+      "taskset",
+      "-c",
+      "0-7",
+      "cargo",
+      "build",
+      "--locked",
+      "--quiet",
+      "-p",
+      "helix-term",
+      "--bin",
+      "hx",
+      "-j",
+      "8",
+      "--offline",
+      "--target-dir",
+      "/workspace/amp/repo/.amp/in/helix-cache-restore-state/native-target"
+    ],
+    "original_metadata": {
+      "published_revision": "9cbebd571412f7b9af0484468f806508716caa5c",
+      "binary_sha256": "7af6d732fb85470ee3c2b79f8c31d3895e25107a45be6fa21a3184f06ae73105",
+      "binary_origin": "Retained release build on283af68e plus recovery patch; published87c02a0c, runtime/manifests unchanged through9cbebd57",
+      "helix_revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+      "fixture_revision": "f7e4da1e6aac271aa857cf79ede9f3c9faa154a9",
+      "lock_sha256": "53f4bb5a5f653dbaf8ed6fb5223e83e51b659e8fc6120bcba861e29a0aadf29b",
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n",
+      "host": "Linux sbx-ae654f08 6.1.155+ #1 SMP PREEMPT_DYNAMIC Thu Dec 18 15:17:16 UTC 2025 x86_64 x86_64 x86_64 GNU/Linux\n",
+      "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           48 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  16\nOn-line CPU(s) list:                     0-15\nVendor ID:                               AuthenticAMD\nModel name:                              AMD EPYC\nCPU family:                              26\nModel:                                   68\nThread(s) per core:                      1\nCore(s) per socket:                      16\nSocket(s):                               1\nStepping:                                0\nBogoMIPS:                                8583.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good nopl nonstop_tsc cpuid extd_apicid tsc_known_freq pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm cmp_legacy svm cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext perfctr_core ssbd perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx_vnni avx512_bf16 clzero xsaveerptr wbnoinvd arat npt lbrv nrip_save tsc_scale vmcb_clean flushbyasid pausefilter pfthreshold v_vmsave_vmload vgif avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid movdiri movdir64b fsrm avx512_vp2intersect flush_l1d\nVirtualization:                          AMD-V\nHypervisor vendor:                       KVM\nVirtualization type:                     full\nL1d cache:                               768 KiB (16 instances)\nL1i cache:                               512 KiB (16 instances)\nL2 cache:                                16 MiB (16 instances)\nL3 cache:                                32 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-15\nVulnerability Gather data sampling:      Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP disabled; PBRSB-eIBRS Not affected; BHI Not affected\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\n",
+      "environment_overrides": {
+        "CARGO_HOME": "/home/user/helix-benchmark-state/cargo",
+        "XDG_CONFIG_HOME": "/workspace/amp/repo/.amp/in/helix-cache-restore-state/config",
+        "XDG_CACHE_HOME": "/workspace/amp/repo/.amp/in/helix-cache-restore-state/local",
+        "XDG_STATE_HOME": "/workspace/amp/repo/.amp/in/helix-cache-restore-state/logs",
+        "RUSTUP_TOOLCHAIN": "1.100.1",
+        "HELIX_DISABLE_AUTO_GRAMMAR_BUILD": "1"
+      },
+      "compiler_state": "Cargo native incremental default preserved. Struo default stateless shared-cache mode, local_execution_state disabled. No preexisting compiler state for either tool.",
+      "method": "Five interleaved pairs per fresh scenario; alternating tool order; each tool receives newly cloned checkout and no local build/cache/compiler state. Same file-store seed reset before each observation.",
+      "cache": "Same-orb local filesystem object store, not cloud or network. Pristine seed snapshotted with hardlinks; seed objects read-only, verified by full SHA256 manifests before and after. OS cache not flushed.",
+      "excluded": "Checkout/setup, toolchain/source build, existing Cargo dependency acquisition, additional dependency prefetch, seeding, seed reset, output checks. Struo timed source/output restoration included."
+    }
+  },
+  "binary_sha256": "7382fad09226547cb169528e0db01fdfde8f65a5e0bac317c984fba0889b0fe3",
+  "driver_sha256": "9103469660780874a6acba8ec0f1d19b96247dc1e62d9fe3c027c1e761c0c1f6",
+  "source_patch_sha256": "65fb47051e52eb92e83d173bfc9b543fb060feb61492080c75a897331c017a2e",
+  "method": "Separate diagnostic replays, one per scenario/tool, not benchmark statistics",
+  "profiler": "cpu-clock:u 99 Hz, DWARF 8192-byte stacks, inherited child processes",
+  "excluded": "Preparation and report generation; raw stack memory retained locally only"
+}

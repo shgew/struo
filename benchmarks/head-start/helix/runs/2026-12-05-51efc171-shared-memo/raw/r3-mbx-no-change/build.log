@@ -1,0 +1,18 @@
+   Compiling helix-loader v25.7.1 (/home/user/fresh-cache-bench/work/helix-loader)
+   Compiling helix-stdx v25.7.1 (/home/user/fresh-cache-bench/work/helix-stdx)
+   Compiling helix-parsec v25.7.1 (/home/user/fresh-cache-bench/work/helix-parsec)
+   Compiling helix-event v25.7.1 (/home/user/fresh-cache-bench/work/helix-event)
+   Compiling helix-dap-types v25.7.1 (/home/user/fresh-cache-bench/work/helix-dap-types)
+   Compiling helix-lsp-types v0.95.1 (/home/user/fresh-cache-bench/work/helix-lsp-types)
+   Compiling helix-core v25.7.1 (/home/user/fresh-cache-bench/work/helix-core)
+   Compiling helix-term v25.7.1 (/home/user/fresh-cache-bench/work/helix-term)
+   Compiling helix-lsp v25.7.1 (/home/user/fresh-cache-bench/work/helix-lsp)
+   Compiling helix-vcs v25.7.1 (/home/user/fresh-cache-bench/work/helix-vcs)
+   Compiling helix-dap v25.7.1 (/home/user/fresh-cache-bench/work/helix-dap)
+   Compiling helix-view v25.7.1 (/home/user/fresh-cache-bench/work/helix-view)
+   Compiling helix-tui v25.7.1 (/home/user/fresh-cache-bench/work/helix-tui)
+    Finished `dev` profile [unoptimized] target(s) in 0.62s
+mbx[cache]: object cache: 20 hits, 0 misses; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[cache]: 673.7ms session; 24.07s estimated compiler time avoided (summed across compilations)
+mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above
+mbx[warm]: read 262 MiB of the compiler into memory in 0.2s

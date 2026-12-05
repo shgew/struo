@@ -1,0 +1,80 @@
+{
+  "binary_sha256": "1f43d8e1c6aac3a257f02a47ebd3788196c7bd5778455ecb61336c26976591b6",
+  "source_patch_sha256": "af9c8ad4b8d20ab6a1a9009b5cf1a626f274ae3f2e2500f78edfeddb5cadc62f",
+  "driver_sha256": {
+    "profile.py": "5d411a2532c59d5fc1f2febe2d3ca8c307f8aee8e43c076edd83e2211b3575ea",
+    "warm-driver.py": "70b0bff327cc65156c6832d70251f5855e241e01679ab541332e5e357c6b8099",
+    "original-driver.py": "b69b7e6c6a3f73fc914ca41b8fa6a98ea269779b9bb3ad3ef308bda4cb5a5c08"
+  },
+  "warm_metadata": {
+    "measured_at_utc": "2026-12-04T09:07:01.768722+00:00",
+    "base_revision": "87c02a0c5ad04f8149206ea615d43a37ea9a4826",
+    "candidate_status": "Unpublished pinned release build, base plus source.patch; same executable as metadata-frontier restore run",
+    "binary_sha256": "1f43d8e1c6aac3a257f02a47ebd3788196c7bd5778455ecb61336c26976591b6",
+    "helix_revision": "1a3fdfda6dfdda4567af6093a6249bb2bb422fc6",
+    "source_hashes": {
+      "crates/struo-frontend/prelude/cargo_solver.star": "9f2592241ad9d3ed92e6a9c9e4cafc660f1a38c65fbb909938138ccf04dcdc34",
+      "crates/struo-frontend/prelude/cargo_graph.star": "07ac6338d7b73ed3bc2ac8c1ca4adf780b0ada1b440efbc69f7ce7d96ccca53d",
+      "crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs": "867be0ecf8c1db11f6a7a1a2d69b73ec31fb6a29ef26d0163b2764135394c669",
+      "crates/struo-frontend/prelude/rust.star": "cafa821836bfd0d504171f6a5fe7cc207d14079c75169cb86fdc7d3180efea2a",
+      "crates/struo-frontend/src/analysis/engine/deferred_graph.rs": "f35653bdadb83dfe9d85f8e3664b3084d3e1cd11ad26cc2d88e3f1314eb6af90"
+    },
+    "source_patch_sha256": "af9c8ad4b8d20ab6a1a9009b5cf1a626f274ae3f2e2500f78edfeddb5cadc62f",
+    "original_driver_sha256": "b69b7e6c6a3f73fc914ca41b8fa6a98ea269779b9bb3ad3ef308bda4cb5a5c08",
+    "harness_sha256": "70b0bff327cc65156c6832d70251f5855e241e01679ab541332e5e357c6b8099",
+    "lock_sha256": "53f4bb5a5f653dbaf8ed6fb5223e83e51b659e8fc6120bcba861e29a0aadf29b",
+    "native_argv": [
+      "taskset",
+      "-c",
+      "0-7",
+      "cargo",
+      "build",
+      "--locked",
+      "--quiet",
+      "-p",
+      "helix-term",
+      "--bin",
+      "hx",
+      "-j",
+      "8",
+      "--target-dir",
+      "/home/user/helix-benchmark-state/native-isolated",
+      "--offline"
+    ],
+    "struo_argv": [
+      "taskset",
+      "-c",
+      "0-7",
+      "/home/user/helix-benchmark-state/struo-metadata-frontier",
+      "--cpu-limit",
+      "8",
+      "--memory-limit",
+      "6GiB",
+      "build",
+      "cargo_helix_term_bin_hx",
+      "--quiet"
+    ],
+    "environment_overrides": {
+      "CARGO_HOME": "/home/user/helix-benchmark-state/cargo",
+      "XDG_CONFIG_HOME": "/home/user/helix-benchmark-state/config",
+      "XDG_CACHE_HOME": "/home/user/helix-benchmark-state/cache",
+      "XDG_STATE_HOME": "/home/user/helix-benchmark-state/logs",
+      "STRUO_CACHE_PROVIDER": "local",
+      "STRUO_CACHE_MAX_SIZE": "0",
+      "RUSTUP_TOOLCHAIN": "1.100.1",
+      "HELIX_DISABLE_AUTO_GRAMMAR_BUILD": "1"
+    },
+    "host": "Linux sbx-ae654f08 6.1.155+ #1 SMP PREEMPT_DYNAMIC Thu Dec 18 15:17:16 UTC 2025 x86_64 x86_64 x86_64 GNU/Linux\n",
+    "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           48 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  16\nOn-line CPU(s) list:                     0-15\nVendor ID:                               AuthenticAMD\nModel name:                              AMD EPYC\nCPU family:                              26\nModel:                                   68\nThread(s) per core:                      1\nCore(s) per socket:                      16\nSocket(s):                               1\nStepping:                                0\nBogoMIPS:                                8583.80\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good nopl nonstop_tsc cpuid extd_apicid tsc_known_freq pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm cmp_legacy svm cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext perfctr_core ssbd perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx_vnni avx512_bf16 clzero xsaveerptr wbnoinvd arat npt lbrv nrip_save tsc_scale vmcb_clean flushbyasid pausefilter pfthreshold v_vmsave_vmload vgif avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid movdiri movdir64b fsrm avx512_vp2intersect flush_l1d\nVirtualization:                          AMD-V\nHypervisor vendor:                       KVM\nVirtualization type:                     full\nL1d cache:                               768 KiB (16 instances)\nL1i cache:                               512 KiB (16 instances)\nL2 cache:                                16 MiB (16 instances)\nL3 cache:                                32 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-15\nVulnerability Gather data sampling:      Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP disabled; PBRSB-eIBRS Not affected; BHI Not affected\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected\n",
+    "memory": "MemTotal:       16399960 kB\nMemFree:         1581520 kB\nMemAvailable:    5356716 kB\nBuffers:          148204 kB\nCached:          5657984 kB\nSwapCached:            0 kB\nActive:          2340152 kB\nInactive:        3723796 kB\nActive(anon):      84084 kB\nInactive(anon):  2103592 kB\nActive(file):    2256068 kB\nInactive(file):  1620204 kB\nUnevictable:           4 kB\nMlocked:               0 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\nZswap:                 0 kB\nZswapped:              0 kB\nDirty:                32 kB\nWriteback:             0 kB\nAnonPages:        257616 kB\nMapped:            91848 kB\nShmem:           1929912 kB\nKReclaimable:     236592 kB\nSlab:             290200 kB\nSReclaimable:     236592 kB\nSUnreclaim:        53608 kB\nKernelStack:        4452 kB\nPageTables:         4924 kB\nSecPageTables:         0 kB\nNFS_Unstable:          0 kB\nBounce:                0 kB\nWritebackTmp:          0 kB\nCommitLimit:     8199980 kB\nCommitted_AS:    2449536 kB\nVmallocTotal:   34359738367 kB\nVmallocUsed:        9548 kB\nVmallocChunk:          0 kB\nPercpu:             3392 kB\nAnonHugePages:         0 kB\nShmemHugePages:        0 kB\nShmemPmdMapped:        0 kB\nFileHugePages:         0 kB\nFilePmdMapped:         0 kB\nHugePages_Total:       0\nHugePages_Free:        0\nHugePages_Rsvd:        0\nHugePages_Surp:        0\nHugepagesize:       2048 kB\nHugetlb:               0 kB\nDirectMap4k:      186368 kB\nDirectMap2M:     9250816 kB\nDirectMap1G:     9437184 kB\n",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5\n",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n",
+    "state_origin": "Retained independent local states from334dffb7-isolated-warm; new pinned Struo executable and excluded re-prime; no fresh seed or acquisition measurement",
+    "scope": "20 alternating pairs each of no-op, cumulative novel leaf and core edits; five novel semantic changes/reverts; one source revert per edit population",
+    "cache": "Local only, independent compiler state retained throughout each tool's sequence; prefetched dependencies; native incremental defaults; Struo local_execution_state enabled with2GiB maximum; no remote cache, snapshot resets, OS cache flush, concurrent builds, renders or profiling"
+  },
+  "profiler": "cpu-clock:u at99Hz, inherited children, DWARF8192-byte stacks; Cargo --timings",
+  "perf_version": "perf version 6.8.12",
+  "method": "Three cumulative novel leaf-edit pairs, alternate order, same warm state and environment; separate instrumented diagnostics, not new benchmark statistics",
+  "raw_profiles": "Retained locally only; symbolic stacks and reports are exported without raw stack-memory captures"
+}

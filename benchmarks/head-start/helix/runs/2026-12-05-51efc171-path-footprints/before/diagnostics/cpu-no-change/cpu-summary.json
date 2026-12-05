@@ -1,0 +1,424 @@
+{
+  "sampled_user_cpu_seconds": 4.100502,
+  "sample_count": 816,
+  "inclusive_groups": {
+    "apply_expansion": {
+      "seconds": 1.7487435,
+      "percent": 42.64705882352941
+    },
+    "BuildState_new": {
+      "seconds": 0.477386875,
+      "percent": 11.642156862745098
+    },
+    "validate_graph": {
+      "seconds": 0.507537625,
+      "percent": 12.377450980392156
+    },
+    "extend_reachable": {
+      "seconds": 0.216080375,
+      "percent": 5.269607843137255
+    },
+    "gather_inputs": {
+      "seconds": 0.095477375,
+      "percent": 2.3284313725490198
+    },
+    "evaluate_expansion": {
+      "seconds": 0.206030125,
+      "percent": 5.0245098039215685
+    },
+    "analysis_memo": {
+      "seconds": 0.1005025,
+      "percent": 2.450980392156863
+    },
+    "resource_pool": {
+      "seconds": 0.105527625,
+      "percent": 2.573529411764706
+    },
+    "logging": {
+      "seconds": 0.1005025,
+      "percent": 2.450980392156863
+    },
+    "canonicalization": {
+      "seconds": 0.080402,
+      "percent": 1.9607843137254901
+    },
+    "materialization_footprints": {
+      "seconds": 0.075376875,
+      "percent": 1.838235294117647
+    },
+    "decompression": {
+      "seconds": 0.336683375,
+      "percent": 8.21078431372549
+    },
+    "starlark": {
+      "seconds": 0.09045225,
+      "percent": 2.2058823529411766
+    },
+    "dependency_inputs": {
+      "seconds": 0.25125625,
+      "percent": 6.127450980392157
+    },
+    "cached_lookup": {
+      "seconds": 0.015075375,
+      "percent": 0.36764705882352944
+    },
+    "materialization": {
+      "seconds": 0.115577875,
+      "percent": 2.8186274509803924
+    }
+  },
+  "top_inclusive_struo": [
+    [
+      "<struo::commands::graph::analysis::scheduler::BuildScheduler>::run_deferred::{closure#0}",
+      2.0804,
+      50.735
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+      1.7487,
+      42.647
+    ],
+    [
+      "struo_frontend::workspace_validator::validate_graph",
+      0.5075,
+      12.377
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+      0.4774,
+      11.642
+    ],
+    [
+      "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo_cas::store::Cas>::stage_blob_with<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>), <struo_cas::store::Cas>::stage_blob_guarded<(alloc::sync::Arc<struo_core::outputs::StagingDir>, core::option::Option<alloc::sync::Arc<struo_core::resources::pool::ResourcePermit>>)>::{closure#0}::{closure#1}>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+      0.3467,
+      8.456
+    ],
+    [
+      "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read_buf",
+      0.3317,
+      8.088
+    ],
+    [
+      "<struo_cas::store::Cas>::stage_blob_guarded::<alloc::sync::Arc<std::sync::poison::mutex::Mutex<struo_core::executor::admission::ExecutionPermit>>>::{closure#0}::{closure#1}",
+      0.3317,
+      8.088
+    ],
+    [
+      "<struo_cas::blob::Stoppable<core::io::util::Take<zstd::stream::read::Decoder<alloc::io::buffered::bufreader::BufReader<std::fs::File>>>> as alloc::io::read::Read>::read",
+      0.3216,
+      7.843
+    ],
+    [
+      "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_expansion::{closure#3}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+      0.3065,
+      7.475
+    ],
+    [
+      "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_at::{closure#0}",
+      0.2764,
+      6.74
+    ],
+    [
+      "<struo::commands::graph::analysis::actions::recovery::Repair>::restore_attempt::{closure#0}",
+      0.2764,
+      6.74
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::dependency_inputs",
+      0.2513,
+      6.127
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}",
+      0.2462,
+      6.005
+    ],
+    [
+      "tokio::runtime::task::raw::poll::<<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::schedule_ready::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+      0.2462,
+      6.005
+    ],
+    [
+      "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<tokio::runtime::scheduler::multi_thread::worker::block_in_place<struo_core::outputs::restore_scoped::{closure#0}::{closure#9}, core::result::Result<(), struo_core::error::Error>>::{closure#0}::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+      0.2462,
+      6.005
+    ],
+    [
+      "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+      0.2161,
+      5.27
+    ],
+    [
+      "struo::commands::graph::analysis::scheduler::deferred_cache::evaluate",
+      0.206,
+      5.025
+    ],
+    [
+      "<struo::commands::graph::analysis::BuildSession>::load_workspace_with_configuration::{closure#0}",
+      0.1809,
+      4.412
+    ],
+    [
+      "struo_frontend::analysis::globals::expansion::expand_globs_with_policy",
+      0.1809,
+      4.412
+    ],
+    [
+      "<core::pin::Pin<alloc::boxed::Box<struo::commands::graph::build::{closure#0}>> as core::future::future::Future>::poll",
+      0.1709,
+      4.167
+    ],
+    [
+      "struo_frontend::analysis::globals::expansion::collect_glob_matches",
+      0.1709,
+      4.167
+    ],
+    [
+      "struo::commands::graph::analysis::build_one::{closure#0}",
+      0.1608,
+      3.922
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+      0.1508,
+      3.676
+    ],
+    [
+      "<struo_frontend::graph::GraphTarget as core::clone::Clone>::clone",
+      0.1307,
+      3.186
+    ],
+    [
+      "struo::commands::graph::analysis::actions::run_declared_action::{closure#0}",
+      0.1256,
+      3.064
+    ],
+    [
+      "core::ptr::drop_glue::<struo::commands::graph::analysis::scheduler::state::BuildState>",
+      0.1156,
+      2.819
+    ],
+    [
+      "struo::commands::graph::analysis::materialization::restore_recovering::{closure#0}",
+      0.1156,
+      2.819
+    ],
+    [
+      "struo::commands::graph::analysis::materialize_cached_outputs::{closure#0}",
+      0.1156,
+      2.819
+    ],
+    [
+      "struo::commands::graph::analysis::scheduler::materialize_completed::{closure#0}",
+      0.1156,
+      2.819
+    ],
+    [
+      "<struo::commands::graph::analysis::analysis_memo::AnalysisMemo>::read",
+      0.1005,
+      2.451
+    ],
+    [
+      "struo::commands::graph::analysis::actions::restore_outputs::{closure#0}",
+      0.1005,
+      2.451
+    ],
+    [
+      "struo_frontend::workspace_validator::validate_visibility_edges",
+      0.1005,
+      2.451
+    ],
+    [
+      "<struo_frontend::analysis::engine::AnalysisEngine>::analysis_key",
+      0.0955,
+      2.328
+    ],
+    [
+      "<struo_frontend::analysis::engine::AnalysisEngine>::load_graph_workspace_from_seeds_recorded",
+      0.0955,
+      2.328
+    ],
+    [
+      "struo::commands::graph::analysis::scheduler::deferred_inputs::gather",
+      0.0955,
+      2.328
+    ],
+    [
+      "struo_frontend::graph::load_graph_workspace_recorded_with_context",
+      0.0955,
+      2.328
+    ],
+    [
+      "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+      0.0905,
+      2.206
+    ],
+    [
+      "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::check_output",
+      0.0905,
+      2.206
+    ],
+    [
+      "<struo::commands::graph::analysis::source_digest_cache::SourceDigestCache>::output_matches",
+      0.0905,
+      2.206
+    ],
+    [
+      "<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::fmt::format::DefaultFields, tracing_subscriber::fmt::format::Format, struo::terminal::console::ConsoleWriter>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>>, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::layer_filters::Filtered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::registry::sharded::Registry, tracing_subscriber::fmt::format::json::JsonFields, tracing_subscriber::fmt::format::Format<tracing_subscriber::fmt::format::json::Json>, std::sync::poison::mutex::Mutex<std::fs::File>>, tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::registry::sharded::Registry>, tracing_subscriber::registry::sharded::Registry>> as tracing_core::subscriber::Subscriber>::event",
+      0.0905,
+      2.206
+    ],
+    [
+      "struo_frontend::workspace_validator::visit_target",
+      0.0905,
+      2.206
+    ],
+    [
+      "core::ptr::drop_glue::<struo_frontend::graph::GraphTarget>",
+      0.0754,
+      1.838
+    ],
+    [
+      "struo::commands::graph::analysis::actions::run_cacheable_declared_action::{closure#0}",
+      0.0754,
+      1.838
+    ],
+    [
+      "struo::commands::graph::analysis::materialization::paths::footprint",
+      0.0754,
+      1.838
+    ],
+    [
+      "struo::commands::graph::analysis::materialization::paths::path_footprint",
+      0.0754,
+      1.838
+    ]
+  ],
+  "top_exclusive": [
+    [
+      "[unknown]",
+      1.2915,
+      31.495
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::new",
+      0.2663,
+      6.495
+    ],
+    [
+      "ZSTD_decompressSequences_bmi2.constprop.0",
+      0.2613,
+      6.373
+    ],
+    [
+      "malloc",
+      0.2211,
+      5.392
+    ],
+    [
+      "cfree",
+      0.1658,
+      4.044
+    ],
+    [
+      "_blake3_compress_in_place_avx512",
+      0.1156,
+      2.819
+    ],
+    [
+      "_blake3_hash_many_avx512",
+      0.1156,
+      2.819
+    ],
+    [
+      "<hashbrown::map::HashMap<alloc::string::String, struo::commands::graph::analysis::AvailableInput, rustc_hash::FxBuildHasher>>::get_mut::<alloc::string::String>",
+      0.0804,
+      1.961
+    ],
+    [
+      "sha2::sha256::x86_sha::compress",
+      0.0653,
+      1.593
+    ],
+    [
+      "struo_frontend::workspace_validator::validate_graph",
+      0.0653,
+      1.593
+    ],
+    [
+      "<std::path::Components as core::iter::traits::iterator::Iterator>::next",
+      0.0603,
+      1.471
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::state::BuildState>::read_dependency",
+      0.0603,
+      1.471
+    ],
+    [
+      "struo_frontend::workspace_validator::visit_target",
+      0.0603,
+      1.471
+    ],
+    [
+      "<core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write",
+      0.0503,
+      1.225
+    ],
+    [
+      "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>",
+      0.0503,
+      1.225
+    ],
+    [
+      "struo::commands::graph::analysis::scheduler::deferred::extend_reachable",
+      0.0452,
+      1.103
+    ],
+    [
+      "<std::path::Path>::_strip_prefix",
+      0.0402,
+      0.98
+    ],
+    [
+      "realloc",
+      0.0402,
+      0.98
+    ],
+    [
+      "struo_frontend::workspace_validator::validate_visibility_edges",
+      0.0402,
+      0.98
+    ],
+    [
+      "readlink",
+      0.0352,
+      0.858
+    ],
+    [
+      "serde_json::ser::format_escaped_str::<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>",
+      0.0352,
+      0.858
+    ],
+    [
+      "<&mut serde_json::ser::Serializer<&mut alloc::io::buffered::bufwriter::BufWriter<&mut blake3::Hasher>, struo::commands::graph::analysis::scheduler::deferred::expansion_fingerprint::EqualFloats> as serde_core::ser::Serializer>::serialize_str",
+      0.0302,
+      0.735
+    ],
+    [
+      "<hashbrown::map::HashMap<alloc::string::String,",
+      0.0302,
+      0.735
+    ],
+    [
+      "core::str::converts::from_utf8",
+      0.0302,
+      0.735
+    ],
+    [
+      "<struo::commands::graph::analysis::scheduler::deferred::DeferredState>::apply_expansion",
+      0.0251,
+      0.613
+    ]
+  ]
+}

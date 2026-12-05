@@ -1,0 +1,32 @@
+[
+  {
+    "pair": 1,
+    "enabled": true,
+    "round": 10
+  },
+  {
+    "pair": 1,
+    "enabled": false,
+    "round": 11
+  },
+  {
+    "pair": 2,
+    "enabled": false,
+    "round": 21
+  },
+  {
+    "pair": 2,
+    "enabled": true,
+    "round": 20
+  },
+  {
+    "pair": 3,
+    "enabled": true,
+    "round": 30
+  },
+  {
+    "pair": 3,
+    "enabled": false,
+    "round": 31
+  }
+]

@@ -1,0 +1,2 @@
+[ perf record: Woken up 17 times to write data ]
+[ perf record: Captured and wrote 4.506 MB /workspace/amp/repo/.amp/in/helix-warm-leaf-profile-stable-env/leaf-3-struo.data (250 samples) ]

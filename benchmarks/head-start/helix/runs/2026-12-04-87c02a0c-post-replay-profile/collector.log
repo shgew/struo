@@ -1,0 +1,12 @@
+prime 1 cargo: 1.878935s status=0
+prime 1 struo: 4.057554s status=0
+leaf 1 cargo: 2.065985s status=0
+leaf 1 struo: 2.785950s status=0
+leaf 2 struo: 9.545506s status=0
+leaf 2 cargo: 1.890717s status=0
+leaf 3 cargo: 1.923813s status=0
+leaf 3 struo: 2.600281s status=0
+leaf 4 struo: 2.432943s status=0
+leaf 4 cargo: 1.836560s status=0
+revert 1 cargo: 1.686347s status=0
+revert 1 struo: 1.390862s status=0

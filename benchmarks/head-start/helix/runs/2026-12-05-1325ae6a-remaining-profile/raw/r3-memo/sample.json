@@ -1,0 +1,15 @@
+{
+  "label": "r3-memo",
+  "memo": true,
+  "profiled": false,
+  "seconds": 5.820632143004332,
+  "restore_seconds": 0.26768625499971677,
+  "exit": 0,
+  "actions": 845,
+  "missed": 0,
+  "reused": 21,
+  "expanded": 0,
+  "artifact_version": "helix 25.07.1 (d19f4436)",
+  "artifact_ok": true,
+  "free_bytes": 1365409792
+}

@@ -1,0 +1,13 @@
+{
+  "before": {
+    "tokio_threads": 37,
+    "ticker_threads": 726,
+    "processes": 10,
+    "other_threads": 1
+  },
+  "after": {
+    "tokio_threads": 36,
+    "processes": 10,
+    "other_threads": 1
+  }
+}

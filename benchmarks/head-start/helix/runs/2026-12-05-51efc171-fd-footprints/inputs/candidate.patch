@@ -1,0 +1,714 @@
+diff --git a/crates/struo-cli/Cargo.toml b/crates/struo-cli/Cargo.toml
+index c6cd2035..b3db417f 100644
+--- a/crates/struo-cli/Cargo.toml
++++ b/crates/struo-cli/Cargo.toml
+@@ -75,7 +75,7 @@ bazel-remote-apis.workspace = true
+ 
+ [target.'cfg(unix)'.dev-dependencies]
+ nix = { version = "0.30", features = ["term", "signal"] }
+-rustix = { version = "1", features = ["process"] }
++rustix = { version = "1", features = ["process", "fs"] }
+ 
+ [lints]
+ workspace = true
+diff --git a/crates/struo-cli/src/commands/graph/analysis.rs b/crates/struo-cli/src/commands/graph/analysis.rs
+index 35cc97f9..87d1589c 100644
+--- a/crates/struo-cli/src/commands/graph/analysis.rs
++++ b/crates/struo-cli/src/commands/graph/analysis.rs
+@@ -351,13 +351,12 @@ impl BuildSession {
+         }
+         .with_loading_inputs(Some(loading.clone()));
+         let resolution_cache = ResolutionCache::open(workspace);
+-        let memo = AnalysisMemo::open(workspace, analyzer.transitive_sets());
+-        let resolution_key = memo.executable_identity().and_then(|identity| {
++        let resolution_key = analysis_memo::current_executable_identity().and_then(|identity| {
+             resolution_cache::key(
+                 analyzer.module_source(),
+                 workspace,
+                 resolved.digest,
+-                identity,
++                &identity,
+                 &[
+                     workspace_targets.as_slice(),
+                     resolved.native_deferred_targets.as_slice(),
+@@ -652,7 +651,7 @@ impl BuildSession {
+             cached_tool_commands: Arc::from([]),
+             resources: struo_frontend::analysis::analysis_resource_pool(),
+             source_digest_cache,
+-            analysis_memo: AnalysisMemo::open(workspace, sets.clone()),
++            analysis_memo: AnalysisMemo::open(workspace, sets.clone(), cache.root()),
+             resolution: None,
+             bare_builds: BTreeMap::new(),
+             unchanged: Arc::new(UnchangedWorkspace::Unknown),
+diff --git a/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs b/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs
+index 410057c6..8488f84d 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs
+@@ -27,6 +27,9 @@ use struo_frontend::analysis::{
+     AnalysisObservations, AnalysisResult, DeclaredAction, TransitiveSets,
+ };
+ 
++mod executable_identity;
++pub(super) use executable_identity::current as current_executable_identity;
++
+ const SCHEMA: &str = "struo.analysis-memo.v1";
+ 
+ /// Analysis of one target, held against the name of the call that produced it.
+@@ -60,12 +63,12 @@ pub struct AnalysisMemo {
+ }
+ 
+ impl AnalysisMemo {
+-    pub fn open(workspace: &Path, sets: TransitiveSets) -> Self {
+-        let executable_identity = executable_identity();
++    pub fn open(workspace: &Path, sets: TransitiveSets, cache_root: &Path) -> Self {
++        let executable_identity = current_executable_identity();
+         Self {
+             workspace: workspace.to_path_buf(),
+             sets,
+-            root: workspace.join(".struo").join("analysis"),
++            root: cache_root.join("analysis"),
+             // With no identity for the executable there is no way to notice
+             // that the code behind the globals changed, so remember nothing.
+             enabled: enabled() && executable_identity.is_some(),
+@@ -155,33 +158,5 @@ fn enabled() -> bool {
+     )
+ }
+ 
+-/// Identity of the running binary.
+-///
+-/// Content would be the honest answer, but hashing a large executable on every
+-/// invocation costs more than the records save. Size with the inode change time
+-/// distinguishes any rebuild or reinstall: both are writes, and the kernel
+-/// stamps ctime on writes whatever a build system claims about mtime.
+-fn executable_identity() -> Option<String> {
+-    #[cfg(unix)]
+-    {
+-        use std::os::unix::fs::MetadataExt as _;
+-        let executable = std::env::current_exe().ok()?;
+-        let metadata = std::fs::metadata(&executable).ok()?;
+-        Some(format!(
+-            "{}:{}:{}.{}:{}:{:?}",
+-            executable.display(),
+-            metadata.len(),
+-            metadata.ctime(),
+-            metadata.ctime_nsec(),
+-            metadata.ino(),
+-            struo_host_tree::unsettled_stamp(&metadata)
+-        ))
+-    }
+-    #[cfg(not(unix))]
+-    {
+-        None
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests;
+diff --git a/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs
+index f822183b..1b22f66a 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs
+@@ -24,7 +24,11 @@ fn recorded(entries: Vec<struo_frontend::analysis::Observation>) -> AnalysisObse
+ #[test]
+ fn executable_identity_is_optional_and_independent_of_memoization_policy() {
+     let workspace = TempDir::new().unwrap();
+-    let mut memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let mut memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     memo.executable_identity = Some("binary-identity".to_owned());
+     memo.enabled = false;
+     assert!(!memo.is_enabled());
+@@ -35,9 +39,10 @@ fn executable_identity_is_optional_and_independent_of_memoization_policy() {
+ 
+ #[cfg(unix)]
+ #[test]
+-fn a_stored_analysis_comes_back_with_the_answers_it_recorded() {
++fn a_stored_analysis_survives_a_fresh_checkout_with_its_recorded_answers() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let cache = TempDir::new().unwrap();
++    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default(), cache.path());
+     let observations = recorded(vec![struo_frontend::analysis::Observation::Env {
+         name: "SDKROOT".to_string(),
+         value: Some("/sdk".to_string()),
+@@ -46,7 +51,20 @@ fn a_stored_analysis_comes_back_with_the_answers_it_recorded() {
+     let mut original = analysis(observations.clone());
+     original.provider = json!({"binary": "app", "metadata": "λ\n\"".repeat(3_000)});
+     memo.write("abcdef", &original);
+-    let result = memo.read("abcdef").expect("a record was written");
++    std::fs::remove_dir_all(workspace.path()).unwrap();
++    std::fs::create_dir(workspace.path()).unwrap();
++    let fresh = AnalysisMemo::open(workspace.path(), TransitiveSets::default(), cache.path());
++    let result = fresh
++        .read("abcdef")
++        .expect("the cache outlives the checkout");
++    let empty_cache = TempDir::new().unwrap();
++    assert!(AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        empty_cache.path()
++    )
++    .read("abcdef")
++    .is_none());
+ 
+     assert_eq!(
+         result.declared_outputs,
+@@ -86,7 +104,11 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": _impl}
+     }])
+     .remove(0);
+     let open = || {
+-        let mut memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++        let mut memo = AnalysisMemo::open(
++            workspace.path(),
++            TransitiveSets::default(),
++            &workspace.path().join("cache"),
++        );
+         memo.enabled = true;
+         memo
+     };
+@@ -132,7 +154,11 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": _impl}
+ #[test]
+ fn an_analysis_that_read_something_undescribable_is_not_stored() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     let mut observations = AnalysisObservations::default();
+     observations.mark_incomplete_for_test();
+ 
+@@ -148,7 +174,11 @@ fn an_analysis_that_read_something_undescribable_is_not_stored() {
+ #[test]
+ fn a_record_written_by_another_schema_is_ignored() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     memo.write("abcdef", &analysis(AnalysisObservations::default()));
+     let path = memo.path("abcdef");
+     let raw = std::fs::read_to_string(&path).unwrap();
+@@ -165,7 +195,11 @@ fn a_record_written_by_another_schema_is_ignored() {
+ #[test]
+ fn records_are_kept_apart_by_name() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     let mut other = analysis(AnalysisObservations::default());
+     other.declared_outputs = vec![".struo/out/other/other".to_string()];
+ 
+diff --git a/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs b/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
+index ecdc0c42..ef6b4868 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
+@@ -9,7 +9,7 @@ use struo_frontend::analysis::{
+ };
+ use struo_frontend::GraphTarget;
+ 
+-use super::{analysis_memo::AnalysisMemo, BuildOutcome};
++use super::{analysis_memo::current_executable_identity, BuildOutcome};
+ 
+ mod reader;
+ pub(crate) use reader::replay;
+@@ -49,7 +49,7 @@ struct Snapshot {
+ }
+ 
+ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Option<String> {
+-    let memo = AnalysisMemo::open(workspace, engine.transitive_sets());
++    let identity = current_executable_identity()?;
+     let mut graph = graph.iter().collect::<Vec<_>>();
+     graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
+     let first = engine.analysis_key(
+@@ -58,7 +58,7 @@ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Opti
+         &[],
+         &BTreeMap::new(),
+         "deferred-replay.v1",
+-        memo.executable_identity()?,
++        &identity,
+     )?;
+     let mut hasher = blake3::Hasher::new();
+     hasher.update(first.as_bytes());
+diff --git a/crates/struo-cli/src/commands/graph/analysis/materialization/paths.rs b/crates/struo-cli/src/commands/graph/analysis/materialization/paths.rs
+index 7513e9d7..0779b6c6 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/materialization/paths.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/materialization/paths.rs
+@@ -208,7 +208,7 @@ fn resolve_existing_ancestors(path: &Path) -> Option<PathBuf> {
+     let mut ancestor = path;
+     let mut suffix = Vec::new();
+     loop {
+-        match ancestor.canonicalize() {
++        match canonicalize_existing(ancestor) {
+             Ok(mut canonical) => {
+                 for component in suffix.iter().rev() {
+                     canonical.push(component);
+@@ -228,6 +228,35 @@ fn resolve_existing_ancestors(path: &Path) -> Option<PathBuf> {
+     }
+ }
+ 
++fn canonicalize_existing(path: &Path) -> std::io::Result<PathBuf> {
++    #[cfg(target_os = "linux")]
++    {
++        use std::os::fd::AsRawFd;
++        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
++
++        // O_PATH resolves aliases in the kernel without opening devices or FIFOs for I/O.
++        let canonical = (|| {
++            let file = std::fs::OpenOptions::new()
++                .read(true)
++                .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
++                .open(path)
++                .ok()?;
++            let canonical =
++                std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
++            if !canonical.is_absolute() {
++                return None;
++            }
++            let opened = file.metadata().ok()?;
++            let current = canonical.metadata().ok()?;
++            (opened.dev() == current.dev() && opened.ino() == current.ino()).then_some(canonical)
++        })();
++        if let Some(canonical) = canonical {
++            return Ok(canonical);
++        }
++    }
++    path.canonicalize()
++}
++
+ #[cfg(test)]
+ thread_local! {
+     pub(in crate::commands::graph::analysis) static RESOLUTIONS: std::cell::Cell<usize> =
+diff --git a/crates/struo-cli/src/commands/graph/analysis/materialization/paths_tests.rs b/crates/struo-cli/src/commands/graph/analysis/materialization/paths_tests.rs
+index 2fa5eee3..0c51dd19 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/materialization/paths_tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/materialization/paths_tests.rs
+@@ -93,6 +93,16 @@ fn existing_symlink_parents_are_barriers_even_for_missing_outputs() {
+     let workspace = tempfile::tempdir().unwrap();
+     std::fs::create_dir(workspace.path().join("tree")).unwrap();
+     std::os::unix::fs::symlink("tree", workspace.path().join("alias")).unwrap();
++    for (left, right, expected) in [
++        ("tree/a/b/c", "alias/a/b/c", 1),
++        ("tree/a/b/c", "alias/a/b", 1),
++        ("tree/a/b/c", "alias/a/b/d", 2),
++    ] {
++        assert_eq!(
++            batch_len(&[result(left), result(right)], workspace.path(), 4),
++            expected,
++        );
++    }
+     assert_eq!(
+         batch_len(
+             &[result("tree/child"), result("alias/child")],
+@@ -122,6 +132,17 @@ fn existing_symlink_parents_are_barriers_even_for_missing_outputs() {
+         "alias/child",
+         &BTreeSet::from(["tree".into()])
+     ));
++    std::fs::create_dir(workspace.path().join("other")).unwrap();
++    std::fs::remove_file(workspace.path().join("alias")).unwrap();
++    std::os::unix::fs::symlink("other", workspace.path().join("alias")).unwrap();
++    assert_eq!(
++        batch_len(
++            &[result("tree/child"), result("alias/child")],
++            workspace.path(),
++            4
++        ),
++        2
++    );
+ }
+ 
+ #[cfg(not(windows))]
+@@ -212,3 +233,31 @@ fn pending_footprint_proves_disjointness_only_with_known_aliases() {
+     let uncertain = PendingFootprint::new(workspace, ["dangling/shard"].into_iter());
+     assert!(!uncertain.is_disjoint(workspace, "index/part-0"));
+ }
++
++#[cfg(target_os = "linux")]
++#[test]
++fn fifo_aliases_are_barriers_without_opening_them_for_io() {
++    let workspace = tempfile::tempdir().unwrap();
++    rustix::fs::mkfifoat(
++        rustix::fs::CWD,
++        workspace.path().join("pipe"),
++        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
++    )
++    .unwrap();
++    std::os::unix::fs::symlink("pipe", workspace.path().join("alias")).unwrap();
++    let (send, receive) = std::sync::mpsc::channel();
++    std::thread::spawn(move || {
++        send.send(batch_len(
++            &[result("pipe"), result("alias")],
++            workspace.path(),
++            4,
++        ))
++        .unwrap();
++    });
++    assert_eq!(
++        receive
++            .recv_timeout(std::time::Duration::from_secs(5))
++            .unwrap(),
++        1
++    );
++}
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+index f4514c76..3f26d040 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+@@ -462,7 +462,7 @@ impl SourceDigestCache {
+                         || described.fingerprint.unsettled.is_some(),
+                 )
+             });
+-        if matches || (!verify_changed && (!unsettled || described.tree.is_some())) {
++        if matches || (!verify_changed && !unsettled) {
+             return matches;
+         }
+         let path = workspace.join(relative);
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+index c4381765..29ef3070 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+@@ -299,6 +299,32 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
+     assert!(!cache.verify_output(workspace.path(), relative, expected));
+ }
+ 
++#[tokio::test]
++async fn freshly_recorded_directory_outputs_are_verified_before_restoring() {
++    let workspace = tempfile::tempdir().unwrap();
++    let relative = ".struo/out/response";
++    let directory = workspace.path().join(relative);
++    std::fs::create_dir_all(&directory).unwrap();
++    std::fs::write(directory.join("body"), "original").unwrap();
++    let provider = struo_cas::CacheProvider::open_local(workspace.path().join("cache"));
++    let outputs = struo_core::capture_outputs_admitted(
++        &[struo_core::WorkspacePath::try_from(relative).unwrap()],
++        workspace.path(),
++        &provider,
++        struo_core::OutputSymlinkMode::Preserve,
++        None,
++    )
++    .await
++    .unwrap();
++    let expected = outputs[relative];
++    let cache = SourceDigestCache::open(workspace.path());
++    cache.record_output(workspace.path(), relative, expected);
++
++    assert!(cache.output_matches(workspace.path(), relative, expected));
++    std::fs::write(directory.join("body"), "modified").unwrap();
++    assert!(!cache.output_matches(workspace.path(), relative, expected));
++}
++
+ #[tokio::test]
+ async fn verifies_directory_outputs_with_separately_declared_children() {
+     let workspace = tempfile::tempdir().unwrap();
+diff --git a/crates/struo-frontend/prelude/cargo_graph.star b/crates/struo-frontend/prelude/cargo_graph.star
+index 28a09adf..5677b614 100644
+--- a/crates/struo-frontend/prelude/cargo_graph.star
++++ b/crates/struo-frontend/prelude/cargo_graph.star
+@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
+         requests = {key: dict(request, git = True, key = key)}
+     else:
+         requests = {}
+-        for name in ["", request["name"]]:
++        for name in [""] + [item["name"] for item in answer["requests"]]:
+             key = _json_encode([source, name])
+             if key not in seen:
+                 requests[key] = {"source": source, "name": name}
+diff --git a/crates/struo-frontend/prelude/cargo_solver.star b/crates/struo-frontend/prelude/cargo_solver.star
+index 8926530e..8052d223 100644
+--- a/crates/struo-frontend/prelude/cargo_solver.star
++++ b/crates/struo-frontend/prelude/cargo_solver.star
+@@ -81,7 +81,12 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
+     return "activated"
+ 
+ def _cargo_solver_state(initial):
+-    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
++    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}, "metadata": {}}
++
++def _cargo_solver_metadata_request(state):
++    requests = state["metadata"].values()
++    first = requests[0]
++    return {"status": "needs_metadata", "request": first, "requests": [request for request in requests if request["source"] == first["source"]]}
+ 
+ def _cargo_solver_result(state, budget):
+     if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
+@@ -203,6 +208,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+             state = _cargo_solver_state(initial)
+             continue
+         if not state["pending"]:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             result = _cargo_solver_result(state, budget)
+             if budget[0] < 0:
+                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -213,7 +220,13 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         request = state["pending"].pop()
+         last_request = request[2]
+         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
++            missing = {"name": last_request["name"], "source": last_request["source"]}
++            if not last_request["source"].startswith(("registry+", "sparse+")):
++                return _cargo_solver_metadata_request(state) if state["metadata"] else {"status": "needs_metadata", "request": missing, "requests": [missing]}
++            if not _cargo_solver_spend(budget, 1 + len(missing["name"]) + len(missing["source"])):
++                return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
++            state["metadata"].setdefault((missing["name"], missing["source"]), missing)
++            continue
+         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+         if candidates == None:
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -221,6 +234,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if key in bindings:
+             candidates = [p for p in candidates if p["identity"] == bindings[key]]
+         if not candidates:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+             continue
+         package = candidates.pop(0)
+@@ -244,5 +259,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if activation == "limit":
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+         if activation == "conflict":
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+     return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")
+diff --git a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+index 75f53abb..41160d2c 100644
+--- a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
++++ b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+@@ -1,6 +1,57 @@
+ use super::*;
+ use serde_json::json;
+ 
++#[test]
++fn cargo_registry_discovers_metadata_beyond_known_active_branches() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": "known", "source": source}, {"name": "missing", "source": source}]
++packages = [
++    {"name": "known", "version": "1.0.0", "source": source, "dependencies": [{"name": "transit", "source": source}, {"name": "disabled", "source": source, "optional": True}]},
++    {"name": "known", "version": "1.1.0", "source": source, "dependencies": [{"name": "unselected", "source": source}]},
++    {"name": "transit", "version": "1.0.0", "source": source, "dependencies": [{"name": "leaf", "source": source}]},
++]
++locked = [{"name": "known", "version": "1.0.0", "source": source}]
++available = {(name, source): True for name in ["known", "transit"]}
++before = repr((roots, packages, locked, available))
++answer = _cargo_resolve_versions(roots, packages, locked = locked, metadata_available = available, activate_features = True)
++unchanged = before == repr((roots, packages, locked, available))
++observed = [dict(request, version = "1.0.0") for request in answer["requests"]]
++next_available = dict(available)
++next_available.update({(request["name"], request["source"]): True for request in answer["requests"]})
++complete = _cargo_resolve_versions(roots, packages + observed, locked = locked, metadata_available = next_available, activate_features = True)
++result = repr((answer["status"], [request["name"] for request in answer["requests"]], complete["status"], [(package["name"], package["version"]) for package in complete.get("packages", [])], unchanged))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", ["missing", "leaf"], "resolved", [("known", "1.0.0"), ("leaf", "1.0.0"), ("missing", "1.0.0"), ("transit", "1.0.0")], True)"#
++    );
++}
++
++#[test]
++fn cargo_registry_discovers_active_siblings_in_one_metadata_round() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": name, "source": origin} for name, origin in [
++    ("git", "git+https://example.com/repo"),
++    ("other", "registry+https://other.example.com/index"),
++    ("known", source), ("right", source), ("left", source), ("left", source),
++]]
++available = {("known", source): True}
++before = repr((roots, available))
++answer = _cargo_resolve_versions(roots, [], metadata_available = available)
++result = repr((answer["status"], answer["request"], answer["requests"], before == repr((roots, available))))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", {"name": "left", "source": "registry+https://example.com/index"}, [{"name": "left", "source": "registry+https://example.com/index"}, {"name": "right", "source": "registry+https://example.com/index"}], True)"#
++    );
++}
++
+ #[test]
+ fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
+     let fixture = r#"
+diff --git a/spec/graph_action_spec.sh b/spec/graph_action_spec.sh
+index ee4099ab..b12a2725 100644
+--- a/spec/graph_action_spec.sh
++++ b/spec/graph_action_spec.sh
+@@ -223,8 +223,8 @@ EOF
+       rm "$WORKSPACE/.struo/out/tools/demo/Task/environment.txt"
+     done
+     [ "$(cat "$SPEC_ROOT/cache-states")" = "$(printf 'miss\nhit\nmiss\nhit')" ] || return 1
+-    [ -d "$WORKSPACE/.struo/analysis" ] || return 1
+-    if grep -R -E '"STRUO_INHERITED_VALUE"[[:space:]]*:[[:space:]]*"(first|second)"' "$WORKSPACE/.struo/analysis"; then
++    [ -d "$XDG_CACHE_HOME/struo/cas/analysis" ] || return 1
++    if grep -R -E '"STRUO_INHERITED_VALUE"[[:space:]]*:[[:space:]]*"(first|second)"' "$XDG_CACHE_HOME/struo/cas/analysis"; then
+       return 1
+     fi
+   }
+diff --git a/web/priv/docs/guide/graph/index.md b/web/priv/docs/guide/graph/index.md
+index abdd468a..6b6e8c26 100644
+--- a/web/priv/docs/guide/graph/index.md
++++ b/web/priv/docs/guide/graph/index.md
+@@ -329,6 +329,26 @@ start call returns a runtime session id, which the agent follows or stops with
+ [Model Context Protocol tools reference](/reference/mcp/tools) for every
+ operation.
+ 
++## Reuse analysis in fresh checkouts
++
++Struo keeps remembered target analyses and deferred graph expansions in the
++configured cache's local directory, outside the checkout. Restoring that
++directory lets a fresh checkout at the same canonical path reuse analysis as
++well as cached build outputs. An identical Struo executable remains compatible
++after reinstalling it at another location.
++
++Reuse still checks the target definition, dependency providers, configuration,
++toolchain, workspace path, and recorded host observations. Incompatible keys,
++changed observations, missing transitive-set data, or damaged records cause
++fresh analysis. Moving the checkout to another canonical path does not reuse
++these records.
++
++Analysis records can contain observed environment values. They are not
++automatically uploaded to remote cache providers; treat a local cache archive
++as private build state. Build outputs and action results retain their normal
++remote-cache behavior. Set `STRUO_ANALYSIS_MEMO=0` to disable analysis memoization
++when diagnosing a build.
++
+ ## Next steps
+ 
+ - [Ecosystems](/guide/graph/ecosystems): pick the target kinds for your
+diff --git a/crates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs
+new file mode 100644
+index 00000000..d67ba442
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs
+@@ -0,0 +1,117 @@
++use std::io::Read;
++use std::path::Path;
++use std::sync::OnceLock;
++
++pub(in crate::commands::graph::analysis) fn current() -> Option<String> {
++    static IDENTITY: OnceLock<Option<String>> = OnceLock::new();
++    IDENTITY
++        .get_or_init(|| {
++            identity(
++                &std::env::current_exe().ok()?,
++                &struo_core::Xdg::from_env()
++                    .struo_toolchains()
++                    .join("executable-identity"),
++            )
++        })
++        .clone()
++}
++
++fn identity(executable: &Path, cache: &Path) -> Option<String> {
++    let before = stamp(executable);
++    let entry = before
++        .as_ref()
++        .map(|stamp| cache.join(blake3::hash(stamp.as_bytes()).to_hex().as_str()));
++    if let Some(text) = entry.as_ref().and_then(|entry| {
++        let mut text = String::new();
++        std::fs::File::open(entry)
++            .ok()?
++            .take(65)
++            .read_to_string(&mut text)
++            .ok()?;
++        (text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(text)
++    }) {
++        return Some(text);
++    }
++
++    let mut hasher = blake3::Hasher::new();
++    hasher
++        .update_reader(std::fs::File::open(executable).ok()?)
++        .ok()?;
++    let digest = hasher.finalize().to_hex().to_string();
++    // A metadata shortcut is sound only when the file was settled throughout hashing.
++    if before.is_some() && before == stamp(executable) {
++        if let Some(entry) = entry {
++            let _ = std::fs::create_dir_all(cache).and_then(|()| {
++                let temporary = tempfile::NamedTempFile::new_in(cache)?;
++                std::fs::write(temporary.path(), &digest)?;
++                temporary
++                    .persist(entry)
++                    .map(|_| ())
++                    .map_err(|error| error.error)
++            });
++        }
++    }
++    Some(digest)
++}
++
++#[cfg(unix)]
++fn stamp(executable: &Path) -> Option<String> {
++    use std::os::unix::fs::MetadataExt;
++
++    let metadata = std::fs::metadata(executable).ok()?;
++    if struo_host_tree::unsettled_stamp(&metadata).is_some() {
++        return None;
++    }
++    Some(format!(
++        "{}:{}:{}:{}.{}:{}",
++        executable.display(),
++        metadata.dev(),
++        metadata.ino(),
++        metadata.ctime(),
++        metadata.ctime_nsec(),
++        metadata.len(),
++    ))
++}
++
++#[cfg(not(unix))]
++fn stamp(_executable: &Path) -> Option<String> {
++    None
++}
++
++#[cfg(test)]
++mod tests {
++    use super::identity;
++
++    #[test]
++    fn reinstalling_identical_bytes_preserves_identity_but_rewriting_does_not() {
++        let root = tempfile::tempdir().unwrap();
++        let cache = root.path().join("cache");
++        let original = root.path().join("original");
++        let installed = root.path().join("installed");
++        std::fs::write(&original, b"release A").unwrap();
++        std::fs::copy(&original, &installed).unwrap();
++        let expected = blake3::hash(b"release A").to_hex().to_string();
++        assert_eq!(identity(&original, &cache), Some(expected.clone()));
++        assert_eq!(identity(&installed, &cache), Some(expected.clone()));
++
++        #[cfg(unix)]
++        {
++            std::thread::sleep(struo_host_tree::SETTLE_WINDOW * 2);
++            assert_eq!(identity(&installed, &cache), Some(expected.clone()));
++            assert!(std::fs::read_dir(&cache).unwrap().next().is_some());
++        }
++        let modified = std::fs::metadata(&installed).unwrap().modified().unwrap();
++        std::fs::write(&installed, b"release B").unwrap();
++        std::fs::File::options()
++            .write(true)
++            .open(&installed)
++            .unwrap()
++            .set_modified(modified)
++            .unwrap();
++        assert_eq!(
++            identity(&installed, &cache),
++            Some(blake3::hash(b"release B").to_hex().to_string())
++        );
++        assert_eq!(identity(&original, &cache), Some(expected));
++    }
++}

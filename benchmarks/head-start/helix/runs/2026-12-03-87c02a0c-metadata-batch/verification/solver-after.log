@@ -1,0 +1,65 @@
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/workspace/amp/repo/crates/struo-frontend)
+[1m[92m    Finished[0m `release` profile [optimized] target(s) in 1m 17s
+[1m[33mwarning[0m: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+[1m[92mnote[0m: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+[1m[92m     Running[0m tests/prelude.rs (target/release/build/struo-frontend/b17748b24d6a04f9/out/prelude-b17748b24d6a04f9)
+
+running 55 tests
+test cargo_solver::cargo_solver_backtracks_instead_of_duplicating_compatible_versions ... ok
+test cargo_solver::cargo_solver_reports_search_exhaustion_separately_from_conflict ... ok
+test cargo_solver::cargo_solver_prefers_lock_pins_but_updates_incompatible_requirements ... ok
+test cargo_solver::cargo_solver_does_not_prefer_an_active_version_over_a_lock_or_newest_release ... ok
+test cargo_solver::cargo_solver_limits_oversized_links_before_selection ... ok
+test cargo_solver::cargo_solver_backtracks_across_links_and_cycles_without_retaining_dead_edges ... ok
+test cargo_solver::lock_policy::cargo_solver_canonicalizes_multi_version_locked_parent_edges ... ok
+test cargo_solver::lock_policy::cargo_solver_charges_repeated_long_prerelease_lock_matching ... ok
+test cargo_solver::cargo_solver_preserves_source_identity_and_incompatible_versions ... ok
+test cargo_solver::lock_policy::cargo_solver_unlocks_transitive_sources_without_losing_unrelated_pins ... ok
+test cargo_solver::cargo_solver_bounds_metadata_and_search_work_for_wide_and_deep_graphs ... ok
+test cargo_solver::cargo_solver_matches_native_semver_at_both_sides_of_requirement_boundaries ... ok
+test cargo_solver::cargo_solver_refuses_to_silently_ignore_unactivated_dependency_options ... ok
+test cargo_solver::lock_policy::cargo_solver_preserves_the_parents_locked_edge_before_global_fallback ... ok
+test cargo_solver::lock_policy::cargo_solver_retains_native_locks_until_a_manifest_change_unlocks_the_source ... ok
+test cargo_solver::cargo_solver_feature_convergence_matches_native_cargo_and_backtracks ... ok
+test cargo_solver::cargo_solver_matches_native_cargo_graph_constraints_and_lock_preference ... ok
+test cargo_solver::cargo_solver_matches_native_cargo_version_requirements_offline ... ok
+test cargo_solver::manifest::cargo_manifest_normalizes_explicit_discovered_and_inherited_metadata_paths ... ok
+test cargo_solver::manifest::cargo_manifest_normalization_does_not_mutate_or_alias_feature_declarations ... ok
+test cargo_solver::manifest::cargo_manifest_keeps_windows_metadata_path_prefixes ... ok
+test cargo_solver::manifest::cargo_manifest_disabled_readme_produces_an_empty_compiler_environment_value ... ok
+test cargo_solver::manifest::cargo_manifest_windows_inheritance_reaches_rustc_environment ... ok
+test cargo_solver::manifest::cargo_manifest_relativizes_normalized_inherited_metadata_paths ... ok
+test cargo_solver::manifest::cargo_manifest_inherits_workspace_dependencies_with_native_edition_semantics ... ok
+test cargo_solver::manifest::cargo_manifest_bounds_feature_declarations_and_manifest_paths ... ok
+test cargo_solver::lock_policy::cargo_solver_walks_mutable_path_manifests_without_unlocking_on_local_version_changes ... ok
+test cargo_solver::registry::cargo_registry_compact_index_bounds_cumulative_normalization ... ok
+test cargo_solver::registry::cargo_registry_cached_features_preserve_context_and_value_ownership ... ok
+test cargo_solver::registry::cargo_registry_compact_index_bounds_repeated_header_metadata ... ok
+test cargo_solver::registry::cargo_registry_compact_index_rejects_an_oversized_row_before_decoding ... ok
+test cargo_solver::lock_references::cargo_solver_rebinds_removed_path_references_like_native_cargo ... ok
+test cargo_solver::manifest::cargo_manifest_rejects_inheriting_a_disabled_or_missing_workspace_readme ... ok
+test cargo_solver::rust_version::cargo_solver_rust_version_bounds_work_and_preserves_order_independence ... ok
+test cargo_solver::registry::cargo_registry_discovers_active_siblings_in_one_metadata_round ... ok
+test cargo_solver::registry::cargo_registry_lazy_versions_replay_features_without_mutating_inputs ... ok
+test cargo_solver::registry::cargo_registry_lazy_version_reports_the_dependency_that_exhausted_work ... ok
+test cargo_solver::workspace_locks::cargo_solver_disambiguates_local_versions_and_discards_removed_path_edges ... ok
+test cargo_solver::registry::cargo_registry_admission_matches_native_timestamps_and_feature_aliases ... ok
+test cargo_solver::workspace_locks::cargo_solver_scans_unselected_members_but_skips_disabled_development_edges ... ok
+test cargo_solver::workspace_locks::cargo_solver_matches_native_workspace_and_external_path_unlock_boundaries ... ok
+test cargo_solver::registry::cargo_registry_reuses_repeated_features_in_reduced_windows_history ... ok
+test cargo_solver::registry::cargo_registry_reuses_platform_validation_in_reduced_rustix_history ... ok
+test cargo_solver::manifest::cargo_manifest_legacy_dependency_spellings_follow_native_edition_and_precedence ... ok
+test cargo_solver::registry::cargo_registry_platform_cache_preserves_validation_and_fatal_exhaustion ... ok
+test cargo_solver::rust_version::cargo_solver_rust_version_accepts_native_manifest_whitespace ... ok
+test cargo_solver::workspace_locks::cargo_solver_binds_native_sourceless_locks_before_preserving_parent_edges ... ok
+test cargo_solver::lock_policy::cargo_graph_resolves_retained_pins_from_sparse_registry_history ... ok
+test cargo_solver::rust_version::cargo_solver_rust_version_uses_observed_compiler_and_backtracks_for_features ... ok
+test cargo_solver::registry::cargo_registry_preserves_aliases_features_and_registry_source_identity ... ok
+test cargo_solver::registry::cargo_registry_native_index_selects_the_same_versions_and_feature_closure ... ok
+test cargo_solver::rust_version::cargo_solver_rust_version_fallback_matches_native_workspace_policy ... ok
+test cargo_solver::registry::cargo_registry_normalizes_native_source_spellings_without_merging_protocols ... ok
+test cargo_solver::registry::cargo_registry_rejects_untrusted_shapes_and_bounds_the_input ... ok
+test cargo_solver::manifest::cargo_manifest_validates_inactive_feature_definitions_like_native_cargo ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 1151 filtered out; finished in 7.85s
+

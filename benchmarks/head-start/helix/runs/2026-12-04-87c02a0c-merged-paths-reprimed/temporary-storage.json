@@ -1,0 +1,227 @@
+{
+  "scope": "Inactive symbolic reports temporarily in tmpfs with original paths readable via symlinks; before all timing blocks, restore afterward; active CAS/compiler/output placement unchanged; no memory comparison claimed",
+  "files": [
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-4-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-4-struo-inclusive.txt",
+      "sha256": "20ada753658c4c6052cc2694558f4cba321c2383ea98cfb14ffaa16d7655ef72",
+      "bytes": 6498897
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-2-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-2-struo-inclusive.txt",
+      "sha256": "4d98eb4d2505beadfda2c3076d884061840cdda54a7a3a34769a22a9872390cd",
+      "bytes": 17605270
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-2-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-2-struo-self.txt",
+      "sha256": "4f70c2ce8e4752b87fc8a2b348b36f05ed590051ab0726cbf78defd2a2c015ca",
+      "bytes": 4171877
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-2-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-2-cargo-inclusive.txt",
+      "sha256": "17183f83a94ecabfec4a34f28f28d015cb0b80064fd848ab5345072452119169",
+      "bytes": 4623210
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-1-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-1-struo-self.txt",
+      "sha256": "a0569ef34c5f5edf64d5fcf1a843b771ab095fa5e16aafceab565b4f9c5733ff",
+      "bytes": 1244668
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-4-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-4-cargo-inclusive.txt",
+      "sha256": "ba21af4445f9d4e64a8fdea8cb5bd6122af11dc63ab6d52ce4f9316d136af1d4",
+      "bytes": 5604637
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-5-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-5-cargo-inclusive.txt",
+      "sha256": "ac21c6c4ce7e6bbcb35562698b1b339cad5d66b7acdcefc514d83d2c3c017f24",
+      "bytes": 5141669
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-1-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-1-struo-inclusive.txt",
+      "sha256": "7d316940fdfcde4db686dff1ed114b5ca6e15bc8d3dd63159b7de974616a5a64",
+      "bytes": 6979759
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-6-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-6-struo-inclusive.txt",
+      "sha256": "13d452d9833a373327a5ecdaf9dafd694b0b7c8a711ef59b2bdad0e2dafba648",
+      "bytes": 6018465
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-6-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-6-struo-self.txt",
+      "sha256": "b29f4fa46f3c22f86bd64b78497f09a7f5510edbeade13ea27846b6acdff3862",
+      "bytes": 1129980
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-5-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-5-struo-inclusive.txt",
+      "sha256": "41253183cc44b958fab075cae9f2d6bffcbc77e75a18307ca53e1601dd006c55",
+      "bytes": 6244292
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-3-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-3-cargo-inclusive.txt",
+      "sha256": "2029bd2f476fcc1890fd77be791c87f0c5aa9d5854c2382effc0ac2224300d8c",
+      "bytes": 3978471
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-1-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-1-cargo-inclusive.txt",
+      "sha256": "0eda38918ecc9f37b55e4dbd150babfd3152d242f100907795dbdad58477296f",
+      "bytes": 5676221
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-3-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-3-struo-inclusive.txt",
+      "sha256": "6e7411b51848496aa37a6b2562b5a061ae9d4bfbe95d9dbf10da9492994f1c90",
+      "bytes": 5377880
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-4-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-4-struo-self.txt",
+      "sha256": "8f3b9f38e01aeaf672fb0e27c8c64c136bab7b7c65096bd15028377a52480d0f",
+      "bytes": 1253691
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-5-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-5-struo-self.txt",
+      "sha256": "2f63de511af3d92af9f47a49be93849fd6986dbbada0b14e00f3376e760b484b",
+      "bytes": 1230769
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-6-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-compact-leaf-profile/leaf-6-cargo-inclusive.txt",
+      "sha256": "12942564542389ca448cd9921ba1d57b70d90e34bb5af08c3f8ff65ae87797bd",
+      "bytes": 4932399
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-4-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-4-struo-inclusive.txt",
+      "sha256": "a250cdb229c99960c5334089f8ae1457b269672796ff67bc6f4e9a30342ff5ac",
+      "bytes": 5808324
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-7-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-7-struo-self.txt",
+      "sha256": "5c525fd0cba401e8b7df2efe2275edbe9fd6a3e159f33dd293c8128cf282d99b",
+      "bytes": 1171157
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-2-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-2-struo-inclusive.txt",
+      "sha256": "3fd0e154702ea93689b711405a28b74a5ee428c388e1691116de16fc0c6d68d2",
+      "bytes": 19358478
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-3-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-3-struo-self.txt",
+      "sha256": "f743f779cec823821e1009c4b95883846c10d6fd888f1333cfdb2baa33ffda72",
+      "bytes": 1302130
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-2-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-2-struo-self.txt",
+      "sha256": "580d9fe4e4f18cb3769497dd79e4f7f520cf4d23a53460b92ef5d15fab5c8e90",
+      "bytes": 4507542
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-1-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-1-struo-self.txt",
+      "sha256": "18028d9df06a24a4930b72a8149a935cae095876292f55548331a61f005a8a84",
+      "bytes": 1446613
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-4-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-4-cargo-inclusive.txt",
+      "sha256": "c8ac0a0f2d44e11965f3dd68a85e32c9390819c378f6c2c49ec49f9b3357989b",
+      "bytes": 5441452
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-7-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-7-struo-inclusive.txt",
+      "sha256": "14c9e5e4fbb8e48c3f58cf21477e6ab5c5e4e8e78feada1bbb15976cc2fe30b8",
+      "bytes": 6235023
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-5-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-5-cargo-inclusive.txt",
+      "sha256": "06a32087678e866a4d63cc44db993589eaaa3510b76da7b6fff94f021b0e0ddf",
+      "bytes": 5022430
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-1-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-1-struo-inclusive.txt",
+      "sha256": "2df7f033cdf00de71156a10087a2abbc43bf52b5d2332a4d2c8004a975247bcb",
+      "bytes": 7747944
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-7-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-7-cargo-inclusive.txt",
+      "sha256": "65f7e2c78794f7192d55692fcd64e7e69611994a316579e1bb026f86c0df4f87",
+      "bytes": 5489238
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-6-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-6-struo-inclusive.txt",
+      "sha256": "fc6fe1c131abb6ba4a8b50f71f97bf89d42e591e6b9d7d15db6155f922dcf45d",
+      "bytes": 6358557
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-6-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-6-struo-self.txt",
+      "sha256": "b19feef0367c4ca9de55ab303539f1b73e2df991b1813753f9cb1b40f013587c",
+      "bytes": 1233095
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-5-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-5-struo-inclusive.txt",
+      "sha256": "6d124678e6471aac7fbbc55f678f768c17e8a55985531be0c87f9b7ffd53afce",
+      "bytes": 6354513
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-3-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-3-cargo-inclusive.txt",
+      "sha256": "ec9f0b55265fea8c09d9b0ae37f14fa263389d7a18ed5b3272098ed2805a18e8",
+      "bytes": 5205065
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-1-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-1-cargo-inclusive.txt",
+      "sha256": "54c9370f8b9c7d57f503fc738f80880dc2a77a50d410264680f0d1a11e89a5a4",
+      "bytes": 5517508
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-3-struo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-3-struo-inclusive.txt",
+      "sha256": "ed2f5a09e0b1f006bb00f8bca0217d81b59ac17dc544d65a88875eb0db457b5e",
+      "bytes": 6445703
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-4-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-4-struo-self.txt",
+      "sha256": "91291df49a7f907930fc008639699ad3f0671ec7fcb3e7254b28723009e3eb27",
+      "bytes": 1151403
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-5-struo-self.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-5-struo-self.txt",
+      "sha256": "a97b57ae142b36cf51fa276a702788591f51e269f0727ee94b09bb26262d763f",
+      "bytes": 1315591
+    },
+    {
+      "path": "benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-6-cargo-inclusive.txt",
+      "temporary": "/dev/shm/helix-inactive-reports/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-graph-loading-profile/leaf-6-cargo-inclusive.txt",
+      "sha256": "32a9ebd841da93149f9c06df07d83e4341126c55da9d91438b165fbe540d3f41",
+      "bytes": 4785890
+    }
+  ]
+}

@@ -1,0 +1,675 @@
+{
+  "builds": 146,
+  "matching_pairs": 73,
+  "semantic_changes": 5,
+  "semantic_reverts": 5,
+  "wins": {
+    "prime": 0,
+    "unchanged": 20,
+    "leaf": 0,
+    "leaf-revert": 0,
+    "core": 20,
+    "core-revert": 1,
+    "semantic-change": 5,
+    "semantic-revert": 5
+  },
+  "traces": [
+    {
+      "scenario": "prime",
+      "round": 1,
+      "receipt": 0,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 21,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 1,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 2,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 3,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 4,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 5,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 6,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 7,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 8,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 9,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 10,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 11,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 12,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 13,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 14,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 15,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 16,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 17,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 18,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 19,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "unchanged",
+      "round": 20,
+      "receipt": 1,
+      "derived": 0,
+      "settled": 0,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "leaf",
+      "round": 1,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 2,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 3,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 4,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 5,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 6,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 7,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 8,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 9,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 10,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 11,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 12,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 13,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 14,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 15,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 16,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 17,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 18,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 19,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf",
+      "round": 20,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "leaf-revert",
+      "round": 1,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 4
+    },
+    {
+      "scenario": "core",
+      "round": 1,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 2,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 3,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 4,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 5,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 6,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 7,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 8,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 9,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 10,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 11,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 12,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 13,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 14,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 15,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 16,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 17,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 18,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 19,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core",
+      "round": 20,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "core-revert",
+      "round": 1,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 2
+    },
+    {
+      "scenario": "semantic-change",
+      "round": 1,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 3
+    },
+    {
+      "scenario": "semantic-revert",
+      "round": 1,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "semantic-change",
+      "round": 2,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 3
+    },
+    {
+      "scenario": "semantic-revert",
+      "round": 2,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "semantic-change",
+      "round": 3,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 3
+    },
+    {
+      "scenario": "semantic-revert",
+      "round": 3,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "semantic-change",
+      "round": 4,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 3
+    },
+    {
+      "scenario": "semantic-revert",
+      "round": 4,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 0
+    },
+    {
+      "scenario": "semantic-change",
+      "round": 5,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 3
+    },
+    {
+      "scenario": "semantic-revert",
+      "round": 5,
+      "receipt": 0,
+      "derived": 1,
+      "settled": 1,
+      "expansions": 0,
+      "commands": 0
+    }
+  ]
+}

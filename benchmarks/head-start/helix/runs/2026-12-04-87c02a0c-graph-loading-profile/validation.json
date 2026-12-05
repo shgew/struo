@@ -1,0 +1,9 @@
+{
+  "builds": 20,
+  "all_executed_output_pairs_match": true,
+  "interrupted_round_2_native_missing": true,
+  "initial_missing_native_control": "Measured after source restoration, not paired with interrupted edit",
+  "source_restored": true,
+  "binary_unchanged": true,
+  "source_hashes_unchanged": true
+}

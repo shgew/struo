@@ -1,0 +1,95 @@
+{
+  "no-change": {
+    "pairs": [
+      {
+        "round": 1,
+        "candidate_over_mbx": 1.8476290097629011,
+        "candidate_over_main": 0.18738949006294647
+      },
+      {
+        "round": 2,
+        "candidate_over_mbx": 1.5539529914529917,
+        "candidate_over_main": 0.1607093530744158
+      },
+      {
+        "round": 3,
+        "candidate_over_mbx": 1.8071608040201008,
+        "candidate_over_main": 0.18454137267479154
+      },
+      {
+        "round": 4,
+        "candidate_over_mbx": 2.0143006627136377,
+        "candidate_over_main": 0.18944364256659227
+      },
+      {
+        "round": 5,
+        "candidate_over_mbx": 2.8544529262086518,
+        "candidate_over_main": 0.17214498358039465
+      }
+    ],
+    "wins_over_mbx": 0,
+    "ratio_of_medians_candidate_over_mbx": 2.0062761506276154
+  },
+  "commit-term": {
+    "pairs": [
+      {
+        "round": 1,
+        "candidate_over_mbx": 2.8843385058390663,
+        "candidate_over_main": 0.4100243331135015
+      },
+      {
+        "round": 2,
+        "candidate_over_mbx": 2.1066335208687685,
+        "candidate_over_main": 0.36156834564685275
+      },
+      {
+        "round": 3,
+        "candidate_over_mbx": 2.5179137603043755,
+        "candidate_over_main": 0.36568126352626973
+      },
+      {
+        "round": 4,
+        "candidate_over_mbx": 2.896203748197982,
+        "candidate_over_main": 0.44160316529894494
+      },
+      {
+        "round": 5,
+        "candidate_over_mbx": 3.192725909261342,
+        "candidate_over_main": 0.41246851385390426
+      }
+    ],
+    "wins_over_mbx": 0,
+    "ratio_of_medians_candidate_over_mbx": 2.724364101743721
+  },
+  "commit-core": {
+    "pairs": [
+      {
+        "round": 1,
+        "candidate_over_mbx": 2.4502117197104223,
+        "candidate_over_main": 0.413613410500588
+      },
+      {
+        "round": 2,
+        "candidate_over_mbx": 2.401825139829261,
+        "candidate_over_main": 0.39065380287759455
+      },
+      {
+        "round": 3,
+        "candidate_over_mbx": 2.8939846081356997,
+        "candidate_over_main": 0.4419446909553163
+      },
+      {
+        "round": 4,
+        "candidate_over_mbx": 2.8437136688257763,
+        "candidate_over_main": 0.3870165683415836
+      },
+      {
+        "round": 5,
+        "candidate_over_mbx": 2.510658914728682,
+        "candidate_over_main": 0.3939885447817933
+      }
+    ],
+    "wins_over_mbx": 0,
+    "ratio_of_medians_candidate_over_mbx": 2.689178577037851
+  }
+}

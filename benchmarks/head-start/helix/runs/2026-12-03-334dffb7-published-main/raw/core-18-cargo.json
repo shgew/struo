@@ -1,0 +1,26 @@
+{
+  "scenario": "core",
+  "round": 18,
+  "tool": "cargo",
+  "order": 2,
+  "seconds": 2.4612118219999957,
+  "status": 0,
+  "started": 1796295973.965983,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "cargo",
+    "build",
+    "--locked",
+    "--quiet",
+    "-p",
+    "helix-term",
+    "--bin",
+    "hx",
+    "-j",
+    "8",
+    "--offline"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

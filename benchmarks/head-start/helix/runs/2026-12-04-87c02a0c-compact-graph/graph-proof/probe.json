@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo-compact-graph",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "status": 0,
+  "seconds": 4.417323220004619,
+  "binary_sha256": "ba80f76b988e673dfd10bd4084e8bbe0c360746810787299896b109ef23f7b08",
+  "scope": "Extra untimed proof capture after all benchmark populations; excluded from their statistics"
+}

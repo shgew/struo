@@ -1,0 +1,24 @@
+{
+  "source_hashes_unchanged": {
+    "crates/struo-frontend/prelude/cargo_solver.star": "7d2f8fd463ce53f7361b9497fbd1e52f2cd287c525add71f5f0772a319683770",
+    "crates/struo-frontend/prelude/cargo_graph.star": "b58cda7850a4d353ac06b0f855de3b4edbc660f86fdc119eea47fa9c4e0cbe30",
+    "crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs": "867be0ecf8c1db11f6a7a1a2d69b73ec31fb6a29ef26d0163b2764135394c669"
+  },
+  "perf_version": "perf version 6.8.12",
+  "memory_max": null,
+  "cpu_max": null,
+  "memtotal": "MemTotal:       16399960 kB",
+  "unprofiled_logs_source": "2026-12-03-87c02a0c-directory-reuse/raw",
+  "unprofiled_log_sha256": {
+    "core-1-candidate.log.gz": "76597812d2fa6bae2a68adff3f2546202815f68fa1eb3957a7ab3052eefcc1e9",
+    "core-2-candidate.log.gz": "36552eae620dc81c58df96de30d3f4624d8b02626f9f52549eb8141dff4b3000",
+    "core-3-candidate.log.gz": "d40afa24d9b45d76a907bceac30043301d66d0fb6fd9dec93c8ee3595cd5f401",
+    "core-4-candidate.log.gz": "7323a259f5712a02b5856ed0e5ee1cd6c20d37b22bc783206f9437ce44522725",
+    "core-5-candidate.log.gz": "9397a9f3232c165848dc6d5448f7a299311bcb785bcba8f8481be8a028ad52c2",
+    "leaf-1-candidate.log.gz": "174f8c83b5e5e31534e5aa4b0887b5ee9fe15b7d6b2a4e38ae3c246f7aad0eeb",
+    "leaf-2-candidate.log.gz": "e78db388513bbeae7973a2e42c2fd6916f8b923f9cfa7dc51d1135ab0014e0f7",
+    "leaf-3-candidate.log.gz": "55457d6815163be8b17d24f84e7e152d680117a86f2bc762e42dbe01ebd62e9f",
+    "leaf-4-candidate.log.gz": "7acc9b2b95937c8b328573376f50c993456a71180e59491d3b8b1a1d87b1c32c",
+    "leaf-5-candidate.log.gz": "c210931aeeca78e5b886e1f3d6a9a07f7c16ff31852699d488cd1245bebc67f3"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "binary_sha256": "5d749c3611ca4f76782e8a6365a7e46cda5bb74f82f89db7c30a7503bd28bf0d",
+  "source_revision": "334dffb7966b7e74c48cf7041e802863c282f997",
+  "inherited_environment_sha256": "7027c82576f10f253af0d49cdb4311d2eb54f8cf6b5977af9cf030764080a3ce",
+  "perf": "/usr/lib/linux-tools-6.8.0-151/perf",
+  "method": "cpu-clock:u at 99Hz, DWARF callgraph, 8192-byte stacks; raw stack memory excluded from exported evidence"
+}

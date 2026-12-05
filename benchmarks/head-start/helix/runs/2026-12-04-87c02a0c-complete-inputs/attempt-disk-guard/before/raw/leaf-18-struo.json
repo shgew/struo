@@ -1,0 +1,23 @@
+{
+  "scenario": "leaf",
+  "round": 18,
+  "tool": "struo",
+  "order": 1,
+  "seconds": 2.8412469640024938,
+  "status": 0,
+  "started": 1796382181.845527,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo-cached-input-move",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

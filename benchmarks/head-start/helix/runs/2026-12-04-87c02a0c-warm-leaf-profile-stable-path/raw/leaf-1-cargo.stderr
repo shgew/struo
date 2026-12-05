@@ -1,0 +1,2 @@
+[ perf record: Woken up 12 times to write data ]
+[ perf record: Captured and wrote 3.640 MB /workspace/amp/repo/.amp/in/helix-warm-leaf-profile-stable-path/leaf-1-cargo.data (212 samples) ]

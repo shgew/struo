@@ -1,0 +1,190 @@
+{
+  "mbx": {
+    "no-change": {
+      "n": 5,
+      "build": {
+        "median": 2.083,
+        "minimum": 1.738,
+        "maximum": 2.133
+      },
+      "restore": {
+        "median": 0.691,
+        "minimum": 0.685,
+        "maximum": 0.831
+      },
+      "restore_plus_build": {
+        "median": 2.774,
+        "minimum": 2.423,
+        "maximum": 2.959
+      }
+    },
+    "commit-term": {
+      "n": 5,
+      "build": {
+        "median": 9.189,
+        "minimum": 9.103,
+        "maximum": 9.644
+      },
+      "restore": {
+        "median": 0.694,
+        "minimum": 0.69,
+        "maximum": 0.717
+      },
+      "restore_plus_build": {
+        "median": 9.883,
+        "minimum": 9.793,
+        "maximum": 10.361
+      }
+    },
+    "commit-core": {
+      "n": 5,
+      "build": {
+        "median": 9.688,
+        "minimum": 9.267,
+        "maximum": 11.519
+      },
+      "restore": {
+        "median": 0.796,
+        "minimum": 0.683,
+        "maximum": 0.815
+      },
+      "restore_plus_build": {
+        "median": 10.503,
+        "minimum": 9.95,
+        "maximum": 12.315
+      }
+    }
+  },
+  "baseline": {
+    "no-change": {
+      "n": 5,
+      "build": {
+        "median": 28.577,
+        "minimum": 25.157,
+        "maximum": 29.898
+      },
+      "restore": {
+        "median": 0.164,
+        "minimum": 0.16,
+        "maximum": 0.169
+      },
+      "restore_plus_build": {
+        "median": 28.739,
+        "minimum": 25.321,
+        "maximum": 30.062
+      }
+    },
+    "commit-term": {
+      "n": 5,
+      "build": {
+        "median": 34.824,
+        "minimum": 34.134,
+        "maximum": 37.044
+      },
+      "restore": {
+        "median": 0.162,
+        "minimum": 0.162,
+        "maximum": 0.166
+      },
+      "restore_plus_build": {
+        "median": 34.986,
+        "minimum": 34.296,
+        "maximum": 37.208
+      }
+    },
+    "commit-core": {
+      "n": 5,
+      "build": {
+        "median": 36.221,
+        "minimum": 34.389,
+        "maximum": 41.297
+      },
+      "restore": {
+        "median": 0.162,
+        "minimum": 0.159,
+        "maximum": 0.203
+      },
+      "restore_plus_build": {
+        "median": 36.382,
+        "minimum": 34.548,
+        "maximum": 41.5
+      }
+    }
+  },
+  "struo": {
+    "no-change": {
+      "n": 5,
+      "build": {
+        "median": 7.393,
+        "minimum": 7.14,
+        "maximum": 8.732
+      },
+      "restore": {
+        "median": 0.163,
+        "minimum": 0.161,
+        "maximum": 0.198
+      },
+      "restore_plus_build": {
+        "median": 7.553999999999999,
+        "minimum": 7.303999999999999,
+        "maximum": 8.93
+      }
+    },
+    "commit-term": {
+      "n": 5,
+      "build": {
+        "median": 16.051,
+        "minimum": 15.826,
+        "maximum": 16.405
+      },
+      "restore": {
+        "median": 0.16,
+        "minimum": 0.158,
+        "maximum": 0.184
+      },
+      "restore_plus_build": {
+        "median": 16.209,
+        "minimum": 15.986,
+        "maximum": 16.565
+      }
+    },
+    "commit-core": {
+      "n": 5,
+      "build": {
+        "median": 15.864,
+        "minimum": 15.508,
+        "maximum": 16.681
+      },
+      "restore": {
+        "median": 0.162,
+        "minimum": 0.16,
+        "maximum": 0.187
+      },
+      "restore_plus_build": {
+        "median": 16.026,
+        "minimum": 15.668,
+        "maximum": 16.868000000000002
+      }
+    }
+  },
+  "cargo": {
+    "no-change": {
+      "n": 5,
+      "build": {
+        "median": 14.019,
+        "minimum": 13.914,
+        "maximum": 14.355
+      },
+      "restore": {
+        "median": 0.0,
+        "minimum": 0.0,
+        "maximum": 0.0
+      },
+      "restore_plus_build": {
+        "median": 14.019,
+        "minimum": 13.914,
+        "maximum": 14.355
+      }
+    }
+  }
+}

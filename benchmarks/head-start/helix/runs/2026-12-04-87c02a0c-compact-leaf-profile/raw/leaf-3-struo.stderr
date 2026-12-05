@@ -1,0 +1,2 @@
+[ perf record: Woken up 70 times to write data ]
+[ perf record: Captured and wrote 17.827 MB /home/user/helix-benchmark-state/compact-leaf-profiles/leaf-3-struo.data (991 samples) ]

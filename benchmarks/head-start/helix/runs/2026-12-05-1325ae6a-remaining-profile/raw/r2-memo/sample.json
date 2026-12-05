@@ -1,0 +1,15 @@
+{
+  "label": "r2-memo",
+  "memo": true,
+  "profiled": false,
+  "seconds": 5.472787115999381,
+  "restore_seconds": 0.2908017959998688,
+  "exit": 0,
+  "actions": 845,
+  "missed": 0,
+  "reused": 21,
+  "expanded": 0,
+  "artifact_version": "helix 25.07.1 (d19f4436)",
+  "artifact_ok": true,
+  "free_bytes": 1365532672
+}

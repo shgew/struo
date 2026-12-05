@@ -1,0 +1,19 @@
+{
+  "raw_location": "/dev/shm/struo-post-replay-profiles",
+  "archive": "/home/user/helix-benchmark-state/retained-diagnostics/post-replay-leaf-profiles.tar.gz",
+  "archive_sha256": "c3fae9f93c8f76de85cfcaf11682378925d9a8f11470f07a6b7d5b1b94342751",
+  "files": {
+    "leaf-4-cargo.data": "9a89175028bcc7a687194a3df78a17fb8796cb480b91b3ef34cb1b2f82cb9354",
+    "leaf-4-struo.data": "d7b81aadfb56310c97da1445708aebc95500db9df3b8480f670c2436cc10b7e2",
+    "leaf-3-struo.data": "b364e1c8822176dcb22bf2f3868ab6e18181036840176b45627f7af3d6a7f2f1",
+    "leaf-3-cargo.data": "18d288b0171d4a593b736f5515ad05d8c848de271bdf5870218819e7a47839a1",
+    "leaf-2-cargo.data": "6c0db8212251ec5d0e0d9a037b4fa8234e01f3c2beeb1e5a11a83610dcd0c979",
+    "leaf-2-struo.data": "4d3329d69fdccd43ddc74808682e7c90d561386fd0ec75dabc3258a4ea949540",
+    "leaf-1-struo.data": "42ebc958e9c8d82c27a71df4d62d9cf390722ea493dc770e3b8801351ea5415b",
+    "leaf-1-cargo.data": "2c8f95c2ebb1b5a466859604213da93cf68e491260da0303006726de2b29dd92",
+    "preflight.data": "20b021dcbff4decbfa5df75eebe1907d571c979efe0507c62eab2273cf64a0cf"
+  },
+  "verified_all_regular_files": true,
+  "private_stack_memory_archive_not_exported": true,
+  "scope": "Post-capture archive; active CAS/compiler/output placement unchanged"
+}

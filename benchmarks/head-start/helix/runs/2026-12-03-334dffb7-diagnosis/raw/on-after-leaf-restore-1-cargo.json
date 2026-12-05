@@ -1,0 +1,28 @@
+{
+  "scenario": "on-after-leaf-restore",
+  "round": 1,
+  "tool": "cargo",
+  "order": 1,
+  "seconds": 2.543411184999968,
+  "status": 0,
+  "started": 1796298091.1190581,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "cargo",
+    "build",
+    "--locked",
+    "--quiet",
+    "-p",
+    "helix-term",
+    "--bin",
+    "hx",
+    "-j",
+    "8",
+    "--target-dir",
+    "/home/user/helix-benchmark-state/native-isolated",
+    "--offline"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

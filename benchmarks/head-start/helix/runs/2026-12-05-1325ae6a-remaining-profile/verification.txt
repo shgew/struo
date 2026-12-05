@@ -1,0 +1,1 @@
+PASS: 15 successful builds; six ordinary timing samples; three accepted CPU captures; 845/845 hits and 548 materializations per consumer; excluded failures retained; derived medians, event counters, sample weights and binary-stat control match

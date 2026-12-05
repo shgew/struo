@@ -1,0 +1,12 @@
+PASS before: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS candidate-rerun: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+PASS after: 146 builds, 73 matching output pairs, five semantic changes/reverts, summaries and session logs
+Non-prime expansion observations: []
+unchanged {'before': {'cargo': 0.080058, 'struo': 0.009371}, 'candidate': {'cargo': 0.087419, 'struo': 0.010413}, 'after': {'cargo': 0.090806, 'struo': 0.01076}}
+leaf {'before': {'cargo': 1.493894, 'struo': 2.259325}, 'candidate': {'cargo': 1.537832, 'struo': 2.115597}, 'after': {'cargo': 1.542095, 'struo': 2.214046}}
+core {'before': {'cargo': 2.37627, 'struo': 1.491131}, 'candidate': {'cargo': 2.512067, 'struo': 1.520485}, 'after': {'cargo': 2.190735, 'struo': 1.377764}}
+leaf elapsed boundary medians {'before': {'session': 2.248551368713379, 'before_first': 0.5306699275970459, 'command_union': 1.490269422531128, 'outside_commands': 0.7548387050628662, 'through_derived': 0.09286296367645264, 'through_settled': 0.22823500633239746, 'derived_to_settled': 0.13567852973937988, 'settled_to_first': 0.305824875831604, 'gaps_tail': 0.22058677673339844}, 'candidate': {'session': 2.105080008506775, 'before_first': 0.46667051315307617, 'command_union': 1.4410150051116943, 'outside_commands': 0.6618399620056152, 'through_derived': 0.0909113883972168, 'through_settled': 0.22609496116638184, 'derived_to_settled': 0.13398098945617676, 'settled_to_first': 0.2453700304031372, 'gaps_tail': 0.1997532844543457}, 'after': {'session': 2.2023595571517944, 'before_first': 0.514194130897522, 'command_union': 1.4616035223007202, 'outside_commands': 0.7234162092208862, 'through_derived': 0.08663547039031982, 'through_settled': 0.22050058841705322, 'derived_to_settled': 0.13373756408691406, 'settled_to_first': 0.2962765693664551, 'gaps_tail': 0.21348631381988525}}
+PASS live: 23 source hashes, both executables, restored Helix sources
+PASS offline: 438 complete-population builds plus 76 interrupted builds; 257 matching output pairs; 15 semantic changes/reverts; summaries, traces, graph inventories and source provenance

@@ -1,0 +1,2 @@
+[ perf record: Woken up 60 times to write data ]
+[ perf record: Captured and wrote 15.490 MB /home/user/helix-benchmark-state/compact-leaf-profiles/leaf-1-cargo.data (854 samples) ]

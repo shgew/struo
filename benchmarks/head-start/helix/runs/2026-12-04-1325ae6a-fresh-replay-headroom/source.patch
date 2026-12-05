@@ -1,0 +1,184 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+index f4514c76..3f26d040 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+@@ -462,7 +462,7 @@ impl SourceDigestCache {
+                         || described.fingerprint.unsettled.is_some(),
+                 )
+             });
+-        if matches || (!verify_changed && (!unsettled || described.tree.is_some())) {
++        if matches || (!verify_changed && !unsettled) {
+             return matches;
+         }
+         let path = workspace.join(relative);
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+index c4381765..29ef3070 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+@@ -299,6 +299,32 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
+     assert!(!cache.verify_output(workspace.path(), relative, expected));
+ }
+ 
++#[tokio::test]
++async fn freshly_recorded_directory_outputs_are_verified_before_restoring() {
++    let workspace = tempfile::tempdir().unwrap();
++    let relative = ".struo/out/response";
++    let directory = workspace.path().join(relative);
++    std::fs::create_dir_all(&directory).unwrap();
++    std::fs::write(directory.join("body"), "original").unwrap();
++    let provider = struo_cas::CacheProvider::open_local(workspace.path().join("cache"));
++    let outputs = struo_core::capture_outputs_admitted(
++        &[struo_core::WorkspacePath::try_from(relative).unwrap()],
++        workspace.path(),
++        &provider,
++        struo_core::OutputSymlinkMode::Preserve,
++        None,
++    )
++    .await
++    .unwrap();
++    let expected = outputs[relative];
++    let cache = SourceDigestCache::open(workspace.path());
++    cache.record_output(workspace.path(), relative, expected);
++
++    assert!(cache.output_matches(workspace.path(), relative, expected));
++    std::fs::write(directory.join("body"), "modified").unwrap();
++    assert!(!cache.output_matches(workspace.path(), relative, expected));
++}
++
+ #[tokio::test]
+ async fn verifies_directory_outputs_with_separately_declared_children() {
+     let workspace = tempfile::tempdir().unwrap();
+diff --git a/crates/struo-frontend/prelude/cargo_graph.star b/crates/struo-frontend/prelude/cargo_graph.star
+index 28a09adf..5677b614 100644
+--- a/crates/struo-frontend/prelude/cargo_graph.star
++++ b/crates/struo-frontend/prelude/cargo_graph.star
+@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
+         requests = {key: dict(request, git = True, key = key)}
+     else:
+         requests = {}
+-        for name in ["", request["name"]]:
++        for name in [""] + [item["name"] for item in answer["requests"]]:
+             key = _json_encode([source, name])
+             if key not in seen:
+                 requests[key] = {"source": source, "name": name}
+diff --git a/crates/struo-frontend/prelude/cargo_solver.star b/crates/struo-frontend/prelude/cargo_solver.star
+index 8926530e..8052d223 100644
+--- a/crates/struo-frontend/prelude/cargo_solver.star
++++ b/crates/struo-frontend/prelude/cargo_solver.star
+@@ -81,7 +81,12 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
+     return "activated"
+ 
+ def _cargo_solver_state(initial):
+-    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
++    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}, "metadata": {}}
++
++def _cargo_solver_metadata_request(state):
++    requests = state["metadata"].values()
++    first = requests[0]
++    return {"status": "needs_metadata", "request": first, "requests": [request for request in requests if request["source"] == first["source"]]}
+ 
+ def _cargo_solver_result(state, budget):
+     if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
+@@ -203,6 +208,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+             state = _cargo_solver_state(initial)
+             continue
+         if not state["pending"]:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             result = _cargo_solver_result(state, budget)
+             if budget[0] < 0:
+                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -213,7 +220,13 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         request = state["pending"].pop()
+         last_request = request[2]
+         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
++            missing = {"name": last_request["name"], "source": last_request["source"]}
++            if not last_request["source"].startswith(("registry+", "sparse+")):
++                return _cargo_solver_metadata_request(state) if state["metadata"] else {"status": "needs_metadata", "request": missing, "requests": [missing]}
++            if not _cargo_solver_spend(budget, 1 + len(missing["name"]) + len(missing["source"])):
++                return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
++            state["metadata"].setdefault((missing["name"], missing["source"]), missing)
++            continue
+         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+         if candidates == None:
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -221,6 +234,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if key in bindings:
+             candidates = [p for p in candidates if p["identity"] == bindings[key]]
+         if not candidates:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+             continue
+         package = candidates.pop(0)
+@@ -244,5 +259,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if activation == "limit":
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+         if activation == "conflict":
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+     return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")
+diff --git a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+index 75f53abb..41160d2c 100644
+--- a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
++++ b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+@@ -1,6 +1,57 @@
+ use super::*;
+ use serde_json::json;
+ 
++#[test]
++fn cargo_registry_discovers_metadata_beyond_known_active_branches() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": "known", "source": source}, {"name": "missing", "source": source}]
++packages = [
++    {"name": "known", "version": "1.0.0", "source": source, "dependencies": [{"name": "transit", "source": source}, {"name": "disabled", "source": source, "optional": True}]},
++    {"name": "known", "version": "1.1.0", "source": source, "dependencies": [{"name": "unselected", "source": source}]},
++    {"name": "transit", "version": "1.0.0", "source": source, "dependencies": [{"name": "leaf", "source": source}]},
++]
++locked = [{"name": "known", "version": "1.0.0", "source": source}]
++available = {(name, source): True for name in ["known", "transit"]}
++before = repr((roots, packages, locked, available))
++answer = _cargo_resolve_versions(roots, packages, locked = locked, metadata_available = available, activate_features = True)
++unchanged = before == repr((roots, packages, locked, available))
++observed = [dict(request, version = "1.0.0") for request in answer["requests"]]
++next_available = dict(available)
++next_available.update({(request["name"], request["source"]): True for request in answer["requests"]})
++complete = _cargo_resolve_versions(roots, packages + observed, locked = locked, metadata_available = next_available, activate_features = True)
++result = repr((answer["status"], [request["name"] for request in answer["requests"]], complete["status"], [(package["name"], package["version"]) for package in complete.get("packages", [])], unchanged))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", ["missing", "leaf"], "resolved", [("known", "1.0.0"), ("leaf", "1.0.0"), ("missing", "1.0.0"), ("transit", "1.0.0")], True)"#
++    );
++}
++
++#[test]
++fn cargo_registry_discovers_active_siblings_in_one_metadata_round() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": name, "source": origin} for name, origin in [
++    ("git", "git+https://example.com/repo"),
++    ("other", "registry+https://other.example.com/index"),
++    ("known", source), ("right", source), ("left", source), ("left", source),
++]]
++available = {("known", source): True}
++before = repr((roots, available))
++answer = _cargo_resolve_versions(roots, [], metadata_available = available)
++result = repr((answer["status"], answer["request"], answer["requests"], before == repr((roots, available))))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", {"name": "left", "source": "registry+https://example.com/index"}, [{"name": "left", "source": "registry+https://example.com/index"}, {"name": "right", "source": "registry+https://example.com/index"}], True)"#
++    );
++}
++
+ #[test]
+ fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
+     let fixture = r#"

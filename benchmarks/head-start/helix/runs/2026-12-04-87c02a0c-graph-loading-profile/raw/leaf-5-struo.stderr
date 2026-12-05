@@ -1,0 +1,2 @@
+[ perf record: Woken up 82 times to write data ]
+[ perf record: Captured and wrote 21.191 MB /home/user/helix-benchmark-state/graph-loading-profiles/leaf-5-struo.data (1197 samples) ]

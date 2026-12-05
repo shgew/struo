@@ -1,0 +1,37 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+index 9a02314d..a5281ca3 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+@@ -299,6 +299,32 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
+     assert!(!cache.verify_output(workspace.path(), relative, expected));
+ }
+ 
++#[tokio::test]
++async fn freshly_recorded_directory_outputs_are_verified_before_restoring() {
++    let workspace = tempfile::tempdir().unwrap();
++    let relative = ".struo/out/response";
++    let directory = workspace.path().join(relative);
++    std::fs::create_dir_all(&directory).unwrap();
++    std::fs::write(directory.join("body"), "original").unwrap();
++    let provider = struo_cas::CacheProvider::open_local(workspace.path().join("cache"));
++    let outputs = struo_core::capture_outputs_admitted(
++        &[struo_core::WorkspacePath::try_from(relative).unwrap()],
++        workspace.path(),
++        &provider,
++        struo_core::OutputSymlinkMode::Preserve,
++        None,
++    )
++    .await
++    .unwrap();
++    let expected = outputs[relative];
++    let cache = SourceDigestCache::open(workspace.path());
++    cache.record_output(workspace.path(), relative, expected);
++
++    assert!(cache.output_matches(workspace.path(), relative, expected));
++    std::fs::write(directory.join("body"), "modified").unwrap();
++    assert!(!cache.output_matches(workspace.path(), relative, expected));
++}
++
+ #[tokio::test]
+ async fn verifies_directory_outputs_with_separately_declared_children() {
+     let workspace = tempfile::tempdir().unwrap();

@@ -1,0 +1,20 @@
+{
+  "full_child_environment_equal": true,
+  "clockid": "CLOCK_MONOTONIC",
+  "child_clock": {
+    "pid": 13668,
+    "start": 48417.522737418,
+    "end": 48417.722854114,
+    "realtime": 1796389247.3935783
+  },
+  "samples": 36,
+  "sample_min": 48417.515943196,
+  "sample_max": 48417.72437086,
+  "perf_matches_python_monotonic": true,
+  "restored": [
+    "PATH",
+    "DEBUGINFOD_URLS",
+    "PERF_BUILDID_DIR",
+    "PREFIX"
+  ]
+}

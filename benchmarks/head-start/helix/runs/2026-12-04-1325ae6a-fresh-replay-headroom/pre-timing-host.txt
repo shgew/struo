@@ -1,0 +1,16 @@
+Fri Dec  4 18:24:23 UTC 2026
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda         20G   12G  7.2G  62% /
+tmpfs           7.9G  4.4G  3.5G  57% /dev/shm
+  PID COMMAND         %CPU   RSS
+17995 amp             14.5 347188
+ 8096 kworker/u32:3-e  0.3     0
+  115 kcompactd0       0.2     0
+ 7125 kworker/u32:1-e  0.2     0
+32404 kworker/u32:0-w  0.2     0
+23541 kworker/u32:17-  0.1     0
+  433 sbx-agent        0.1  3592
+31172 amp              0.1 120292
+  451 jbd2/vdb-8       0.0     0
+  189 kswapd0          0.0     0
+   45 ksoftirqd/6      0.0     0

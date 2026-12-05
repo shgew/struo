@@ -1,0 +1,13 @@
+{
+  "variant": "before",
+  "mode": "cpu",
+  "case": "commit-term",
+  "seconds": 17.845738057003473,
+  "exit": 0,
+  "user_cpu": 25.575462,
+  "system_cpu": 5.831925999999996,
+  "actions": 845,
+  "missed": 16,
+  "version": "helix 25.07.1 (c1aaa43f)",
+  "artifact_ok": true
+}

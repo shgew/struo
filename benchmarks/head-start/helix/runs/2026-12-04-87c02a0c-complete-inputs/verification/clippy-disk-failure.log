@@ -1,0 +1,34 @@
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[92m    Checking[0m cfg-if v1.0.4
+[1m[92m    Checking[0m libc v0.2.189
+[1m[92m    Checking[0m serde_core v1.0.229
+[1m[92m    Checking[0m log v0.4.29
+[1m[92m    Checking[0m zeroize v1.8.2
+[1m[92m    Checking[0m smallvec v1.15.1
+[1m[92m    Checking[0m memchr v2.8.0
+[1m[92m    Checking[0m scopeguard v1.2.0
+[1m[92m    Checking[0m lock_api v0.4.14
+[1m[92m    Checking[0m once_cell v1.21.4
+[1m[92m    Checking[0m itoa v1.0.18
+[1m[92m    Checking[0m pin-project-lite v0.2.17
+[1m[92m    Checking[0m subtle v2.6.1
+[1m[92m    Checking[0m futures-core v0.3.34
+[1m[92m    Checking[0m typenum v1.20.0
+[1m[92m    Checking[0m equivalent v1.0.2
+[1m[92m    Checking[0m tracing-core v0.1.36
+[1m[92m    Checking[0m hashbrown v0.17.0
+[1m[92m    Checking[0m parking_lot_core v0.9.12
+[1m[92m    Checking[0m errno v0.3.14
+[1m[92m    Checking[0m parking_lot v0.12.5
+[1m[92m    Checking[0m signal-hook-registry v1.4.8
+[1m[92m    Checking[0m mio v1.2.0
+[1m[91merror[0m[1m: couldn't create a temp dir: No space left on device (os error 28) at path "/workspace/amp/repo/target/release/build/signal-hook-registry/c31f27d74242ebcf/out/rmetaYN3Rse"[0m
+
+[1m[91merror[0m[1m: couldn't create a temp dir: No space left on device (os error 28) at path "/workspace/amp/repo/target/release/build/parking_lot/7a1fc35501a0ea2f/out/rmetaY4oaOl"[0m
+
+[1m[91merror[0m[1m: failed to write to `/workspace/amp/repo/target/release/build/serde_core/685adb3f78aa0f55/out/rmetaZ1sEN1/full.rmeta`: No space left on device (os error 28)[0m
+
+[1m[91merror[0m: could not compile `parking_lot` (lib) due to 1 previous error
+[1m[33mwarning[0m: build failed, waiting for other jobs to finish...
+[1m[91merror[0m: could not compile `signal-hook-registry` (lib) due to 1 previous error
+[1m[91merror[0m: could not compile `serde_core` (lib) due to 1 previous error

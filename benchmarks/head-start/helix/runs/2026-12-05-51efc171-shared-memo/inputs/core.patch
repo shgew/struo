@@ -1,0 +1,10 @@
+diff --git a/helix-core/src/lib.rs b/helix-core/src/lib.rs
+index 09865ca4..c79cef81 100644
+--- a/helix-core/src/lib.rs
++++ b/helix-core/src/lib.rs
+@@ -75,3 +75,5 @@ pub mod unicode {
+ pub use uri::Uri;
+ 
+ pub use tree_house::Language;
++
++// benchmark edit core

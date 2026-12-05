@@ -1,0 +1,1868 @@
+{
+  "before": {
+    "phases": {
+      "cargo_graph_metadata": {
+        "calls": 95,
+        "prepared_seconds": 0.45115610399999995,
+        "evaluation_seconds": 7.053595275,
+        "conversion_seconds": 0.240247261,
+        "resolution_seconds": 0.14444870299999998
+      },
+      "cargo_graph_lower": {
+        "calls": 14,
+        "prepared_seconds": 0.216567839,
+        "evaluation_seconds": 1.1923641690000002,
+        "conversion_seconds": 0.016054667,
+        "resolution_seconds": 0.022674602
+      },
+      "cargo_graph_definitions_complete": {
+        "calls": 1,
+        "prepared_seconds": 5.1868e-05,
+        "evaluation_seconds": 6.833e-06,
+        "conversion_seconds": 2.344e-06,
+        "resolution_seconds": 1.5359e-05
+      }
+    },
+    "rounds": [
+      {
+        "index": "0000",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002789031,
+        "evaluation_seconds": 0.242834113,
+        "conversion_seconds": 0.001197555,
+        "resolution_seconds": 0.000813101,
+        "targets": 48
+      },
+      {
+        "index": "0001",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005447516,
+        "evaluation_seconds": 0.130817892,
+        "conversion_seconds": 0.001400707,
+        "resolution_seconds": 0.00087107,
+        "targets": 43
+      },
+      {
+        "index": "0002",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005025352,
+        "evaluation_seconds": 0.025874376,
+        "conversion_seconds": 0.001213986,
+        "resolution_seconds": 0.000820715,
+        "targets": 42
+      },
+      {
+        "index": "0003",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002698541,
+        "evaluation_seconds": 0.023382685,
+        "conversion_seconds": 0.001285019,
+        "resolution_seconds": 0.000875759,
+        "targets": 44
+      },
+      {
+        "index": "0004",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003785648,
+        "evaluation_seconds": 0.071221354,
+        "conversion_seconds": 0.001316338,
+        "resolution_seconds": 0.000888412,
+        "targets": 42
+      },
+      {
+        "index": "0005",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003015998,
+        "evaluation_seconds": 0.027349213,
+        "conversion_seconds": 0.001133274,
+        "resolution_seconds": 0.000872082,
+        "targets": 49
+      },
+      {
+        "index": "0006",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003222948,
+        "evaluation_seconds": 0.027571531,
+        "conversion_seconds": 0.001273047,
+        "resolution_seconds": 0.000817639,
+        "targets": 43
+      },
+      {
+        "index": "0007",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002376114,
+        "evaluation_seconds": 0.034746871,
+        "conversion_seconds": 0.001267777,
+        "resolution_seconds": 0.000771543,
+        "targets": 43
+      },
+      {
+        "index": "0008",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003482016,
+        "evaluation_seconds": 0.035464752,
+        "conversion_seconds": 0.001296612,
+        "resolution_seconds": 0.000818962,
+        "targets": 44
+      },
+      {
+        "index": "0009",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003067144,
+        "evaluation_seconds": 0.0329832,
+        "conversion_seconds": 0.001166446,
+        "resolution_seconds": 0.000765721,
+        "targets": 42
+      },
+      {
+        "index": "0010",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003281148,
+        "evaluation_seconds": 0.025328308,
+        "conversion_seconds": 0.001298084,
+        "resolution_seconds": 0.000837647,
+        "targets": 43
+      },
+      {
+        "index": "0011",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002965253,
+        "evaluation_seconds": 0.031597662,
+        "conversion_seconds": 0.001271133,
+        "resolution_seconds": 0.000795898,
+        "targets": 44
+      },
+      {
+        "index": "0012",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004434489,
+        "evaluation_seconds": 0.043356971,
+        "conversion_seconds": 0.001172407,
+        "resolution_seconds": 0.000756184,
+        "targets": 44
+      },
+      {
+        "index": "0013",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003457098,
+        "evaluation_seconds": 0.02898406,
+        "conversion_seconds": 0.00118453,
+        "resolution_seconds": 0.000783846,
+        "targets": 42
+      },
+      {
+        "index": "0014",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002678062,
+        "evaluation_seconds": 0.030892374,
+        "conversion_seconds": 0.001221119,
+        "resolution_seconds": 0.000766253,
+        "targets": 42
+      },
+      {
+        "index": "0015",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003137337,
+        "evaluation_seconds": 0.032437011,
+        "conversion_seconds": 0.001165254,
+        "resolution_seconds": 0.000793634,
+        "targets": 47
+      },
+      {
+        "index": "0016",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004768849,
+        "evaluation_seconds": 0.05955026,
+        "conversion_seconds": 0.001420325,
+        "resolution_seconds": 0.000899543,
+        "targets": 48
+      },
+      {
+        "index": "0017",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006704323,
+        "evaluation_seconds": 0.069576357,
+        "conversion_seconds": 0.001473124,
+        "resolution_seconds": 0.000894715,
+        "targets": 43
+      },
+      {
+        "index": "0018",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003511191,
+        "evaluation_seconds": 0.037047472,
+        "conversion_seconds": 0.001280892,
+        "resolution_seconds": 0.001330395,
+        "targets": 44
+      },
+      {
+        "index": "0019",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003431481,
+        "evaluation_seconds": 0.094817651,
+        "conversion_seconds": 0.001446092,
+        "resolution_seconds": 0.000842967,
+        "targets": 42
+      },
+      {
+        "index": "0020",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005654066,
+        "evaluation_seconds": 0.042853925,
+        "conversion_seconds": 0.001204247,
+        "resolution_seconds": 0.000774479,
+        "targets": 42
+      },
+      {
+        "index": "0021",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005717615,
+        "evaluation_seconds": 0.043620659,
+        "conversion_seconds": 0.001515503,
+        "resolution_seconds": 0.000886238,
+        "targets": 44
+      },
+      {
+        "index": "0022",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002875274,
+        "evaluation_seconds": 0.051244212,
+        "conversion_seconds": 0.00150306,
+        "resolution_seconds": 0.000838599,
+        "targets": 42
+      },
+      {
+        "index": "0023",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.002840047,
+        "evaluation_seconds": 0.039790587,
+        "conversion_seconds": 0.001485808,
+        "resolution_seconds": 0.000851744,
+        "targets": 43
+      },
+      {
+        "index": "0024",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003246853,
+        "evaluation_seconds": 0.033724085,
+        "conversion_seconds": 0.001325045,
+        "resolution_seconds": 0.00075954,
+        "targets": 42
+      },
+      {
+        "index": "0025",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005218606,
+        "evaluation_seconds": 0.05210357,
+        "conversion_seconds": 0.001444029,
+        "resolution_seconds": 0.000810486,
+        "targets": 42
+      },
+      {
+        "index": "0026",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.011188595,
+        "evaluation_seconds": 0.057734642,
+        "conversion_seconds": 0.001534389,
+        "resolution_seconds": 0.000852855,
+        "targets": 44
+      },
+      {
+        "index": "0027",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004072167,
+        "evaluation_seconds": 0.044283596,
+        "conversion_seconds": 0.001828703,
+        "resolution_seconds": 0.000917868,
+        "targets": 47
+      },
+      {
+        "index": "0028",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006882869,
+        "evaluation_seconds": 0.073388024,
+        "conversion_seconds": 0.001469787,
+        "resolution_seconds": 0.000822279,
+        "targets": 42
+      },
+      {
+        "index": "0029",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003191559,
+        "evaluation_seconds": 0.054232678,
+        "conversion_seconds": 0.001464017,
+        "resolution_seconds": 0.000810636,
+        "targets": 42
+      },
+      {
+        "index": "0030",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006031065,
+        "evaluation_seconds": 0.046276608,
+        "conversion_seconds": 0.00144487,
+        "resolution_seconds": 0.000782714,
+        "targets": 43
+      },
+      {
+        "index": "0031",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003449234,
+        "evaluation_seconds": 0.042157393,
+        "conversion_seconds": 0.001451633,
+        "resolution_seconds": 0.00081275,
+        "targets": 44
+      },
+      {
+        "index": "0032",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00465802,
+        "evaluation_seconds": 0.055555559,
+        "conversion_seconds": 0.001461912,
+        "resolution_seconds": 0.000794286,
+        "targets": 42
+      },
+      {
+        "index": "0033",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004000332,
+        "evaluation_seconds": 0.044846977,
+        "conversion_seconds": 0.00163594,
+        "resolution_seconds": 0.000912438,
+        "targets": 42
+      },
+      {
+        "index": "0034",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004515742,
+        "evaluation_seconds": 0.052196505,
+        "conversion_seconds": 0.001707174,
+        "resolution_seconds": 0.000873304,
+        "targets": 47
+      },
+      {
+        "index": "0035",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005121192,
+        "evaluation_seconds": 0.059271495,
+        "conversion_seconds": 0.001704189,
+        "resolution_seconds": 0.000944468,
+        "targets": 42
+      },
+      {
+        "index": "0036",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00350557,
+        "evaluation_seconds": 0.051433067,
+        "conversion_seconds": 0.001575155,
+        "resolution_seconds": 0.000909732,
+        "targets": 44
+      },
+      {
+        "index": "0037",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00393565,
+        "evaluation_seconds": 0.048442757,
+        "conversion_seconds": 0.0014818,
+        "resolution_seconds": 0.00088705,
+        "targets": 46
+      },
+      {
+        "index": "0038",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00652736,
+        "evaluation_seconds": 0.072411766,
+        "conversion_seconds": 0.002100284,
+        "resolution_seconds": 0.000991597,
+        "targets": 42
+      },
+      {
+        "index": "0039",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004155945,
+        "evaluation_seconds": 0.048017757,
+        "conversion_seconds": 0.003092322,
+        "resolution_seconds": 0.001690653,
+        "targets": 42
+      },
+      {
+        "index": "0040",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003658238,
+        "evaluation_seconds": 0.055551291,
+        "conversion_seconds": 0.001481158,
+        "resolution_seconds": 0.000861221,
+        "targets": 42
+      },
+      {
+        "index": "0041",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003919981,
+        "evaluation_seconds": 0.048553396,
+        "conversion_seconds": 0.001553365,
+        "resolution_seconds": 0.000841504,
+        "targets": 47
+      },
+      {
+        "index": "0042",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003557838,
+        "evaluation_seconds": 0.071062695,
+        "conversion_seconds": 0.001525111,
+        "resolution_seconds": 0.000815746,
+        "targets": 42
+      },
+      {
+        "index": "0043",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005292304,
+        "evaluation_seconds": 0.056859544,
+        "conversion_seconds": 0.001632674,
+        "resolution_seconds": 0.000808021,
+        "targets": 43
+      },
+      {
+        "index": "0044",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005556542,
+        "evaluation_seconds": 0.058563743,
+        "conversion_seconds": 0.001667119,
+        "resolution_seconds": 0.000895015,
+        "targets": 43
+      },
+      {
+        "index": "0045",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003925691,
+        "evaluation_seconds": 0.052396922,
+        "conversion_seconds": 0.001962245,
+        "resolution_seconds": 0.000889665,
+        "targets": 43
+      },
+      {
+        "index": "0046",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005439471,
+        "evaluation_seconds": 0.058771324,
+        "conversion_seconds": 0.002144007,
+        "resolution_seconds": 0.001007096,
+        "targets": 42
+      },
+      {
+        "index": "0047",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00556093,
+        "evaluation_seconds": 0.060312926,
+        "conversion_seconds": 0.001856005,
+        "resolution_seconds": 0.00104637,
+        "targets": 42
+      },
+      {
+        "index": "0048",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005081137,
+        "evaluation_seconds": 0.054487438,
+        "conversion_seconds": 0.002497762,
+        "resolution_seconds": 0.001074663,
+        "targets": 52
+      },
+      {
+        "index": "0049",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004644504,
+        "evaluation_seconds": 0.154017892,
+        "conversion_seconds": 0.001852457,
+        "resolution_seconds": 0.00101478,
+        "targets": 42
+      },
+      {
+        "index": "0050",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004616452,
+        "evaluation_seconds": 0.065230815,
+        "conversion_seconds": 0.001712264,
+        "resolution_seconds": 0.000963013,
+        "targets": 42
+      },
+      {
+        "index": "0051",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003761392,
+        "evaluation_seconds": 0.067812235,
+        "conversion_seconds": 0.001549407,
+        "resolution_seconds": 0.000878464,
+        "targets": 43
+      },
+      {
+        "index": "0052",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003528934,
+        "evaluation_seconds": 0.052095264,
+        "conversion_seconds": 0.00171601,
+        "resolution_seconds": 0.000893752,
+        "targets": 43
+      },
+      {
+        "index": "0053",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003610908,
+        "evaluation_seconds": 0.051168549,
+        "conversion_seconds": 0.001616083,
+        "resolution_seconds": 0.000903791,
+        "targets": 42
+      },
+      {
+        "index": "0054",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003941701,
+        "evaluation_seconds": 0.05276742,
+        "conversion_seconds": 0.001702867,
+        "resolution_seconds": 0.000836314,
+        "targets": 43
+      },
+      {
+        "index": "0055",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004199126,
+        "evaluation_seconds": 0.067275164,
+        "conversion_seconds": 0.001852908,
+        "resolution_seconds": 0.000870359,
+        "targets": 42
+      },
+      {
+        "index": "0056",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003532681,
+        "evaluation_seconds": 0.072805557,
+        "conversion_seconds": 0.002168513,
+        "resolution_seconds": 0.00096624,
+        "targets": 43
+      },
+      {
+        "index": "0057",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006779834,
+        "evaluation_seconds": 0.073649396,
+        "conversion_seconds": 0.001854923,
+        "resolution_seconds": 0.000850562,
+        "targets": 42
+      },
+      {
+        "index": "0058",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004481537,
+        "evaluation_seconds": 0.07235605,
+        "conversion_seconds": 0.003223719,
+        "resolution_seconds": 0.001629047,
+        "targets": 42
+      },
+      {
+        "index": "0059",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005245506,
+        "evaluation_seconds": 0.06775084,
+        "conversion_seconds": 0.001932789,
+        "resolution_seconds": 0.000989923,
+        "targets": 42
+      },
+      {
+        "index": "0060",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.0042648,
+        "evaluation_seconds": 0.069479966,
+        "conversion_seconds": 0.001864951,
+        "resolution_seconds": 0.000891167,
+        "targets": 48
+      },
+      {
+        "index": "0061",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.003968642,
+        "evaluation_seconds": 0.087709167,
+        "conversion_seconds": 0.001937869,
+        "resolution_seconds": 0.000993961,
+        "targets": 42
+      },
+      {
+        "index": "0062",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004542422,
+        "evaluation_seconds": 0.062053954,
+        "conversion_seconds": 0.002280012,
+        "resolution_seconds": 0.001174782,
+        "targets": 42
+      },
+      {
+        "index": "0063",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004229734,
+        "evaluation_seconds": 0.063378498,
+        "conversion_seconds": 0.001739205,
+        "resolution_seconds": 0.00082315,
+        "targets": 42
+      },
+      {
+        "index": "0064",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004543484,
+        "evaluation_seconds": 0.068327346,
+        "conversion_seconds": 0.001787285,
+        "resolution_seconds": 0.000853808,
+        "targets": 42
+      },
+      {
+        "index": "0065",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005258361,
+        "evaluation_seconds": 0.072967342,
+        "conversion_seconds": 0.001969037,
+        "resolution_seconds": 0.00098795,
+        "targets": 42
+      },
+      {
+        "index": "0066",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004995725,
+        "evaluation_seconds": 0.064748367,
+        "conversion_seconds": 0.001687467,
+        "resolution_seconds": 0.000886139,
+        "targets": 42
+      },
+      {
+        "index": "0067",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004438717,
+        "evaluation_seconds": 0.114292368,
+        "conversion_seconds": 0.002041353,
+        "resolution_seconds": 0.001111332,
+        "targets": 82
+      },
+      {
+        "index": "0068",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005845015,
+        "evaluation_seconds": 0.311671248,
+        "conversion_seconds": 0.00250133,
+        "resolution_seconds": 0.001128635,
+        "targets": 42
+      },
+      {
+        "index": "0069",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004903543,
+        "evaluation_seconds": 0.104963754,
+        "conversion_seconds": 0.003318769,
+        "resolution_seconds": 0.001395427,
+        "targets": 42
+      },
+      {
+        "index": "0070",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.007740243,
+        "evaluation_seconds": 0.088647103,
+        "conversion_seconds": 0.002308707,
+        "resolution_seconds": 0.000988411,
+        "targets": 42
+      },
+      {
+        "index": "0071",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005142372,
+        "evaluation_seconds": 0.082258424,
+        "conversion_seconds": 0.003450677,
+        "resolution_seconds": 0.001726781,
+        "targets": 43
+      },
+      {
+        "index": "0072",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004855211,
+        "evaluation_seconds": 0.113796574,
+        "conversion_seconds": 0.002208027,
+        "resolution_seconds": 0.00094533,
+        "targets": 42
+      },
+      {
+        "index": "0073",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006558689,
+        "evaluation_seconds": 0.087897161,
+        "conversion_seconds": 0.002683572,
+        "resolution_seconds": 0.001097927,
+        "targets": 43
+      },
+      {
+        "index": "0074",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005816471,
+        "evaluation_seconds": 0.07995615,
+        "conversion_seconds": 0.002148134,
+        "resolution_seconds": 0.000911907,
+        "targets": 42
+      },
+      {
+        "index": "0075",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005307253,
+        "evaluation_seconds": 0.08422102,
+        "conversion_seconds": 0.003549343,
+        "resolution_seconds": 0.001448287,
+        "targets": 42
+      },
+      {
+        "index": "0076",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005947237,
+        "evaluation_seconds": 0.107147716,
+        "conversion_seconds": 0.002833505,
+        "resolution_seconds": 0.001116923,
+        "targets": 45
+      },
+      {
+        "index": "0077",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005222493,
+        "evaluation_seconds": 0.083505082,
+        "conversion_seconds": 0.002403466,
+        "resolution_seconds": 0.000942675,
+        "targets": 42
+      },
+      {
+        "index": "0078",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006180486,
+        "evaluation_seconds": 0.079106831,
+        "conversion_seconds": 0.002844576,
+        "resolution_seconds": 0.001085675,
+        "targets": 45
+      },
+      {
+        "index": "0079",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005894799,
+        "evaluation_seconds": 0.082141434,
+        "conversion_seconds": 0.002653496,
+        "resolution_seconds": 0.001090994,
+        "targets": 42
+      },
+      {
+        "index": "0080",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005581318,
+        "evaluation_seconds": 0.086671974,
+        "conversion_seconds": 0.002219138,
+        "resolution_seconds": 0.000965998,
+        "targets": 42
+      },
+      {
+        "index": "0081",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00474819,
+        "evaluation_seconds": 0.078963731,
+        "conversion_seconds": 0.00223628,
+        "resolution_seconds": 0.00096623,
+        "targets": 42
+      },
+      {
+        "index": "0082",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005464699,
+        "evaluation_seconds": 0.08019503,
+        "conversion_seconds": 0.002249536,
+        "resolution_seconds": 0.00095596,
+        "targets": 42
+      },
+      {
+        "index": "0083",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00870544,
+        "evaluation_seconds": 0.095264211,
+        "conversion_seconds": 0.002776207,
+        "resolution_seconds": 0.001054095,
+        "targets": 42
+      },
+      {
+        "index": "0084",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.006801997,
+        "evaluation_seconds": 0.100578147,
+        "conversion_seconds": 0.004330313,
+        "resolution_seconds": 0.001784069,
+        "targets": 42
+      },
+      {
+        "index": "0085",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005511247,
+        "evaluation_seconds": 0.089005979,
+        "conversion_seconds": 0.002900812,
+        "resolution_seconds": 0.001218534,
+        "targets": 42
+      },
+      {
+        "index": "0086",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005376222,
+        "evaluation_seconds": 0.080559014,
+        "conversion_seconds": 0.002267739,
+        "resolution_seconds": 0.000965838,
+        "targets": 43
+      },
+      {
+        "index": "0087",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004861413,
+        "evaluation_seconds": 0.100143057,
+        "conversion_seconds": 0.002846549,
+        "resolution_seconds": 0.001439461,
+        "targets": 43
+      },
+      {
+        "index": "0088",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005464027,
+        "evaluation_seconds": 0.083086133,
+        "conversion_seconds": 0.002489417,
+        "resolution_seconds": 0.001003049,
+        "targets": 42
+      },
+      {
+        "index": "0089",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005143754,
+        "evaluation_seconds": 0.081652914,
+        "conversion_seconds": 0.002280894,
+        "resolution_seconds": 0.000895436,
+        "targets": 42
+      },
+      {
+        "index": "0090",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005536985,
+        "evaluation_seconds": 0.089680308,
+        "conversion_seconds": 0.002642695,
+        "resolution_seconds": 0.001249713,
+        "targets": 42
+      },
+      {
+        "index": "0091",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.00515231,
+        "evaluation_seconds": 0.088419745,
+        "conversion_seconds": 0.002106917,
+        "resolution_seconds": 0.000942505,
+        "targets": 43
+      },
+      {
+        "index": "0092",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.0056086,
+        "evaluation_seconds": 0.09200744,
+        "conversion_seconds": 0.002350545,
+        "resolution_seconds": 0.000927998,
+        "targets": 42
+      },
+      {
+        "index": "0093",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005409655,
+        "evaluation_seconds": 0.095048515,
+        "conversion_seconds": 0.002491752,
+        "resolution_seconds": 0.001052071,
+        "targets": 42
+      },
+      {
+        "index": "0094",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005732543,
+        "evaluation_seconds": 0.471141136,
+        "conversion_seconds": 0.060432712,
+        "resolution_seconds": 0.053451137,
+        "targets": 298
+      },
+      {
+        "index": "0095",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005131341,
+        "evaluation_seconds": 0.057902518,
+        "conversion_seconds": 0.001216711,
+        "resolution_seconds": 0.002490459,
+        "targets": 266
+      },
+      {
+        "index": "0096",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_1d34a9e498d47d56a299ecfa",
+        "prepared_seconds": 0.017042427,
+        "evaluation_seconds": 0.099412391,
+        "conversion_seconds": 0.001419613,
+        "resolution_seconds": 0.001947046,
+        "targets": 144
+      },
+      {
+        "index": "0097",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_351f34333f31b0765c9cab90",
+        "prepared_seconds": 0.015415654,
+        "evaluation_seconds": 0.079266051,
+        "conversion_seconds": 0.000761795,
+        "resolution_seconds": 0.001149795,
+        "targets": 102
+      },
+      {
+        "index": "0098",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_1e829c2bb76334e332b4b805",
+        "prepared_seconds": 0.036250322,
+        "evaluation_seconds": 0.094784749,
+        "conversion_seconds": 0.0009719,
+        "resolution_seconds": 0.001049226,
+        "targets": 49
+      },
+      {
+        "index": "0099",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_66203d617b33ad34b4261a2d",
+        "prepared_seconds": 0.012954491,
+        "evaluation_seconds": 0.059458627,
+        "conversion_seconds": 9.8355e-05,
+        "resolution_seconds": 0.000257966,
+        "targets": 16
+      },
+      {
+        "index": "0100",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_6d19063875222bb3e4784e72",
+        "prepared_seconds": 0.010060321,
+        "evaluation_seconds": 0.074846549,
+        "conversion_seconds": 0.001105912,
+        "resolution_seconds": 0.001537865,
+        "targets": 144
+      },
+      {
+        "index": "0101",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_7b91203a6901321361064337",
+        "prepared_seconds": 0.013215852,
+        "evaluation_seconds": 0.11547799,
+        "conversion_seconds": 0.000438065,
+        "resolution_seconds": 0.000760782,
+        "targets": 39
+      },
+      {
+        "index": "0102",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_71d7f3e4017b8f0b3cee7612",
+        "prepared_seconds": 0.023361865,
+        "evaluation_seconds": 0.120330315,
+        "conversion_seconds": 0.001857277,
+        "resolution_seconds": 0.002482334,
+        "targets": 214
+      },
+      {
+        "index": "0103",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_7e768f190d26349db64d2480",
+        "prepared_seconds": 0.018708955,
+        "evaluation_seconds": 0.117569167,
+        "conversion_seconds": 0.002941658,
+        "resolution_seconds": 0.002998917,
+        "targets": 256
+      },
+      {
+        "index": "0104",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_e43c560b5798dc61759b4588",
+        "prepared_seconds": 0.009929335,
+        "evaluation_seconds": 0.068972019,
+        "conversion_seconds": 0.000320533,
+        "resolution_seconds": 0.000552921,
+        "targets": 47
+      },
+      {
+        "index": "0105",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_df36d18c1b216de0948e4af2",
+        "prepared_seconds": 0.013738005,
+        "evaluation_seconds": 0.075916925,
+        "conversion_seconds": 0.000785139,
+        "resolution_seconds": 0.00140739,
+        "targets": 121
+      },
+      {
+        "index": "0106",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_fb61ff1640cc2ca3597354e8",
+        "prepared_seconds": 0.007600761,
+        "evaluation_seconds": 0.052609192,
+        "conversion_seconds": 2.4556e-05,
+        "resolution_seconds": 8.8667e-05,
+        "targets": 3
+      },
+      {
+        "index": "0107",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_c28774e312edcd361ec8a759",
+        "prepared_seconds": 0.012954701,
+        "evaluation_seconds": 0.088942179,
+        "conversion_seconds": 0.001862406,
+        "resolution_seconds": 0.002977375,
+        "targets": 250
+      },
+      {
+        "index": "0108",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_9858edb5519eecbf901a70bc",
+        "prepared_seconds": 0.020203809,
+        "evaluation_seconds": 0.086875497,
+        "conversion_seconds": 0.002250747,
+        "resolution_seconds": 0.002973859,
+        "targets": 263
+      },
+      {
+        "index": "0109",
+        "implementation": "cargo_graph_definitions_complete",
+        "target": "cargo_resolve_bdd37efc0a85970139cdf144",
+        "prepared_seconds": 5.1868e-05,
+        "evaluation_seconds": 6.833e-06,
+        "conversion_seconds": 2.344e-06,
+        "resolution_seconds": 1.5359e-05,
+        "targets": 1
+      }
+    ],
+    "action_counts": {
+      "hit": 841,
+      "expansions": 110,
+      "miss": 4
+    },
+    "top_self_ms": [
+      [
+        "struo//modules/all.star._cargo_graph_round",
+        1397
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_versions",
+        695
+      ],
+      [
+        "struo//modules/all.star._cargo_version_parse",
+        655
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_candidates",
+        429
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_consumer_lowering",
+        362
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_candidates",
+        355
+      ],
+      [
+        "struo//modules/all.star._json_string",
+        235
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_packages",
+        213
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_spend",
+        164
+      ],
+      [
+        "struo//modules/all.star.cargo_graph_lower",
+        146
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_closure",
+        131
+      ],
+      [
+        "struo//modules/all.star._json_encode",
+        118
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_unpack",
+        81
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_entry",
+        74
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_definitions",
+        74
+      ],
+      [
+        "struo//modules/all.star._cargo_compile_contexts",
+        57
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_fields",
+        46
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_manifest_graph",
+        40
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_features",
+        37
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_activate",
+        32
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_tokens",
+        32
+      ],
+      [
+        "struo//modules/all.star._cargo_version_key",
+        30
+      ],
+      [
+        "struo//modules/all.star._cargo_retained_dependency",
+        28
+      ],
+      [
+        "struo//modules/all.star._cargo_rust_version",
+        27
+      ],
+      [
+        "struo//modules/all.star._cargo_selection_packages",
+        26
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_input",
+        23
+      ],
+      [
+        "struo//modules/all.star._cargo_version_requirement",
+        19
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_targets",
+        19
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_spend",
+        17
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_matches",
+        16
+      ]
+    ],
+    "top_inclusive_ms": [
+      [
+        "root",
+        5766
+      ],
+      [
+        "struo//modules/all.star.cargo_graph_metadata",
+        5100
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_round",
+        4269
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_solve",
+        2443
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_manifest_graph",
+        2443
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_versions",
+        2185
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_packages",
+        831
+      ],
+      [
+        "struo//modules/all.star.cargo_graph_lower",
+        666
+      ],
+      [
+        "struo//modules/all.star._cargo_version_parse",
+        656
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_candidates",
+        531
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_candidates",
+        429
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_acquire",
+        372
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_consumer_lowering",
+        369
+      ],
+      [
+        "struo//modules/all.star._json_encode",
+        353
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_entry",
+        266
+      ],
+      [
+        "struo//modules/all.star._json_string",
+        235
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_closure",
+        217
+      ],
+      [
+        "struo//modules/all.star._cargo_compile_contexts",
+        192
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_activate",
+        178
+      ],
+      [
+        "struo//modules/all.star._cargo_rust_version",
+        174
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_spend",
+        164
+      ],
+      [
+        "struo//modules/all.star._cargo_version_requirement",
+        86
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_definitions",
+        85
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_unpack",
+        81
+      ],
+      [
+        "struo//modules/all.star.prepare_candidate",
+        80
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_features",
+        67
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_matches",
+        48
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_package",
+        48
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_fields",
+        46
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_spend",
+        37
+      ]
+    ],
+    "profile_wall_seconds": 27.676838060997397,
+    "warning": "Instrumented single diagnostic, not benchmark statistics; TimeFlame rounds each stack to milliseconds, inclusive values overlap"
+  },
+  "after": {
+    "phases": {
+      "cargo_graph_metadata": {
+        "calls": 6,
+        "prepared_seconds": 0.037035819,
+        "evaluation_seconds": 1.981955157,
+        "conversion_seconds": 0.082357771,
+        "resolution_seconds": 0.065168218
+      },
+      "cargo_graph_lower": {
+        "calls": 14,
+        "prepared_seconds": 0.16698392199999998,
+        "evaluation_seconds": 0.9789027490000002,
+        "conversion_seconds": 0.015814516,
+        "resolution_seconds": 0.021158666000000003
+      },
+      "cargo_graph_definitions_complete": {
+        "calls": 1,
+        "prepared_seconds": 3.2602e-05,
+        "evaluation_seconds": 5.891e-06,
+        "conversion_seconds": 1.933e-06,
+        "resolution_seconds": 1.609e-05
+      }
+    },
+    "rounds": [
+      {
+        "index": "0000",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.004034697,
+        "evaluation_seconds": 0.513769996,
+        "conversion_seconds": 0.00126905,
+        "resolution_seconds": 0.001473304,
+        "targets": 162
+      },
+      {
+        "index": "0001",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005153853,
+        "evaluation_seconds": 0.527996472,
+        "conversion_seconds": 0.00183209,
+        "resolution_seconds": 0.00121657,
+        "targets": 98
+      },
+      {
+        "index": "0002",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005952707,
+        "evaluation_seconds": 0.311350645,
+        "conversion_seconds": 0.002054919,
+        "resolution_seconds": 0.000910735,
+        "targets": 57
+      },
+      {
+        "index": "0003",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005085495,
+        "evaluation_seconds": 0.134750666,
+        "conversion_seconds": 0.002105123,
+        "resolution_seconds": 0.000871281,
+        "targets": 46
+      },
+      {
+        "index": "0004",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.008494463,
+        "evaluation_seconds": 0.088278479,
+        "conversion_seconds": 0.002039309,
+        "resolution_seconds": 0.0008392,
+        "targets": 42
+      },
+      {
+        "index": "0005",
+        "implementation": "cargo_graph_metadata",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.008314604,
+        "evaluation_seconds": 0.405808899,
+        "conversion_seconds": 0.07305728,
+        "resolution_seconds": 0.059857128,
+        "targets": 298
+      },
+      {
+        "index": "0006",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_helix_term_bin_hx",
+        "prepared_seconds": 0.005762048,
+        "evaluation_seconds": 0.064924188,
+        "conversion_seconds": 0.001239794,
+        "resolution_seconds": 0.002475802,
+        "targets": 266
+      },
+      {
+        "index": "0007",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_1e829c2bb76334e332b4b805",
+        "prepared_seconds": 0.0206717,
+        "evaluation_seconds": 0.063844735,
+        "conversion_seconds": 0.00031858,
+        "resolution_seconds": 0.000574061,
+        "targets": 49
+      },
+      {
+        "index": "0008",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_1d34a9e498d47d56a299ecfa",
+        "prepared_seconds": 0.016857118,
+        "evaluation_seconds": 0.073730679,
+        "conversion_seconds": 0.00111545,
+        "resolution_seconds": 0.001788287,
+        "targets": 144
+      },
+      {
+        "index": "0009",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_351f34333f31b0765c9cab90",
+        "prepared_seconds": 0.020097029,
+        "evaluation_seconds": 0.068953805,
+        "conversion_seconds": 0.000654793,
+        "resolution_seconds": 0.001027945,
+        "targets": 102
+      },
+      {
+        "index": "0010",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_66203d617b33ad34b4261a2d",
+        "prepared_seconds": 0.009436106,
+        "evaluation_seconds": 0.060703351,
+        "conversion_seconds": 0.000100961,
+        "resolution_seconds": 0.000230974,
+        "targets": 16
+      },
+      {
+        "index": "0011",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_6d19063875222bb3e4784e72",
+        "prepared_seconds": 0.009789301,
+        "evaluation_seconds": 0.063412902,
+        "conversion_seconds": 0.000689008,
+        "resolution_seconds": 0.001371792,
+        "targets": 144
+      },
+      {
+        "index": "0012",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_7b91203a6901321361064337",
+        "prepared_seconds": 0.007984533,
+        "evaluation_seconds": 0.065033604,
+        "conversion_seconds": 0.000257745,
+        "resolution_seconds": 0.000462942,
+        "targets": 39
+      },
+      {
+        "index": "0013",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_71d7f3e4017b8f0b3cee7612",
+        "prepared_seconds": 0.00964037,
+        "evaluation_seconds": 0.080713616,
+        "conversion_seconds": 0.002962197,
+        "resolution_seconds": 0.002746421,
+        "targets": 214
+      },
+      {
+        "index": "0014",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_9858edb5519eecbf901a70bc",
+        "prepared_seconds": 0.011373043,
+        "evaluation_seconds": 0.080225607,
+        "conversion_seconds": 0.002562134,
+        "resolution_seconds": 0.003046707,
+        "targets": 263
+      },
+      {
+        "index": "0015",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_e43c560b5798dc61759b4588",
+        "prepared_seconds": 0.012581498,
+        "evaluation_seconds": 0.064540476,
+        "conversion_seconds": 0.000320313,
+        "resolution_seconds": 0.000495763,
+        "targets": 47
+      },
+      {
+        "index": "0016",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_7e768f190d26349db64d2480",
+        "prepared_seconds": 0.013357669,
+        "evaluation_seconds": 0.101517405,
+        "conversion_seconds": 0.003587304,
+        "resolution_seconds": 0.003258004,
+        "targets": 256
+      },
+      {
+        "index": "0017",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_df36d18c1b216de0948e4af2",
+        "prepared_seconds": 0.011899825,
+        "evaluation_seconds": 0.07719455,
+        "conversion_seconds": 0.000668338,
+        "resolution_seconds": 0.001307101,
+        "targets": 121
+      },
+      {
+        "index": "0018",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_c28774e312edcd361ec8a759",
+        "prepared_seconds": 0.01165812,
+        "evaluation_seconds": 0.076197193,
+        "conversion_seconds": 0.001321528,
+        "resolution_seconds": 0.002301383,
+        "targets": 250
+      },
+      {
+        "index": "0019",
+        "implementation": "cargo_graph_lower",
+        "target": "cargo_resolve_fb61ff1640cc2ca3597354e8",
+        "prepared_seconds": 0.005875562,
+        "evaluation_seconds": 0.037910638,
+        "conversion_seconds": 1.6371e-05,
+        "resolution_seconds": 7.1484e-05,
+        "targets": 3
+      },
+      {
+        "index": "0020",
+        "implementation": "cargo_graph_definitions_complete",
+        "target": "cargo_resolve_bdd37efc0a85970139cdf144",
+        "prepared_seconds": 3.2602e-05,
+        "evaluation_seconds": 5.891e-06,
+        "conversion_seconds": 1.933e-06,
+        "resolution_seconds": 1.609e-05,
+        "targets": 1
+      }
+    ],
+    "action_counts": {
+      "hit": 841,
+      "expansions": 21,
+      "miss": 4
+    },
+    "top_self_ms": [
+      [
+        "struo//modules/all.star._cargo_graph_consumer_lowering",
+        302
+      ],
+      [
+        "struo//modules/all.star._json_string",
+        296
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_packages",
+        226
+      ],
+      [
+        "struo//modules/all.star._json_encode",
+        164
+      ],
+      [
+        "struo//modules/all.star._cargo_version_parse",
+        143
+      ],
+      [
+        "struo//modules/all.star.cargo_graph_lower",
+        104
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_entry",
+        90
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_round",
+        88
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_closure",
+        79
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_fields",
+        67
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_versions",
+        63
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_spend",
+        58
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_candidates",
+        54
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_features",
+        47
+      ],
+      [
+        "struo//modules/all.star._cargo_compile_contexts",
+        44
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_candidates",
+        42
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_definitions",
+        40
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_spend",
+        36
+      ],
+      [
+        "struo//modules/all.star._cargo_version_requirement",
+        33
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_tokens",
+        32
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_pubtime",
+        25
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_activate",
+        23
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_feature_definitions",
+        22
+      ],
+      [
+        "struo//modules/all.star._cargo_retained_dependency",
+        18
+      ],
+      [
+        "struo//modules/all.star._cargo_context_request",
+        16
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_matches",
+        15
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_input",
+        15
+      ],
+      [
+        "struo//modules/all.star._cargo_lock_is_hex",
+        14
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_targets",
+        14
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_unpack",
+        12
+      ]
+    ],
+    "top_inclusive_ms": [
+      [
+        "root",
+        2271
+      ],
+      [
+        "struo//modules/all.star.cargo_graph_metadata",
+        1775
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_packages",
+        1111
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_round",
+        664
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_solve",
+        525
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_manifest_graph",
+        525
+      ],
+      [
+        "struo//modules/all.star.cargo_graph_lower",
+        496
+      ],
+      [
+        "struo//modules/all.star._json_encode",
+        460
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_entry",
+        427
+      ],
+      [
+        "struo//modules/all.star._cargo_resolve_versions",
+        346
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_acquire",
+        309
+      ],
+      [
+        "struo//modules/all.star._cargo_graph_consumer_lowering",
+        307
+      ],
+      [
+        "struo//modules/all.star._json_string",
+        296
+      ],
+      [
+        "struo//modules/all.star._cargo_compile_contexts",
+        169
+      ],
+      [
+        "struo//modules/all.star._cargo_version_parse",
+        143
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_closure",
+        116
+      ],
+      [
+        "struo//modules/all.star._cargo_version_requirement",
+        110
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_features",
+        109
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_candidates",
+        108
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_activate",
+        76
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_fields",
+        67
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_spend",
+        65
+      ],
+      [
+        "struo//modules/all.star._cargo_solver_spend",
+        58
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_matches",
+        47
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_candidates",
+        42
+      ],
+      [
+        "struo//modules/all.star._cargo_feature_definitions",
+        40
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_feature_definitions",
+        38
+      ],
+      [
+        "struo//modules/all.star._cargo_manifest_package",
+        34
+      ],
+      [
+        "struo//modules/all.star._cargo_platform_tokens",
+        32
+      ],
+      [
+        "struo//modules/all.star._cargo_registry_pubtime",
+        25
+      ]
+    ],
+    "profile_wall_seconds": 15.085219977001543,
+    "warning": "Instrumented single diagnostic, not benchmark statistics; TimeFlame rounds each stack to milliseconds, inclusive values overlap"
+  }
+}

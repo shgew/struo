@@ -1,0 +1,9 @@
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_registry_packages 2
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_registry_packages;struo//modules/all.star._cargo_registry_entry 1
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_registry_packages;struo//modules/all.star._json_encode;struo//modules/all.star._json_encode;struo//modules/all.star._json_string 1
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round 12
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_graph_solve;struo//modules/all.star._cargo_resolve_manifest_graph;struo//modules/all.star._cargo_resolve_versions 5
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_graph_solve;struo//modules/all.star._cargo_resolve_manifest_graph;struo//modules/all.star._cargo_resolve_versions;struo//modules/all.star._cargo_solver_candidates 1
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_graph_solve;struo//modules/all.star._cargo_resolve_manifest_graph;struo//modules/all.star._cargo_resolve_versions;struo//modules/all.star._cargo_rust_version;struo//modules/all.star._cargo_version_parse 1
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_graph_solve;struo//modules/all.star._cargo_resolve_manifest_graph;struo//modules/all.star._cargo_resolve_versions;struo//modules/all.star._cargo_version_parse 4
+root;struo//modules/all.star.cargo_graph_metadata;struo//modules/all.star._cargo_graph_round;struo//modules/all.star._cargo_registry_candidates 4

@@ -1,0 +1,10 @@
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/source.patch: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/run.py: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/verify.py: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/execute.sh: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/fixture.bundle: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/pins.json: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/meta.json: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/relocation-before.json: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/registry-source-before.json: OK
+benchmarks/head-start/helix/runs/2026-12-04-1325ae6a-fresh-replay-final/registry-source-preservation.json: OK

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Helix cached builds</title>
+<style>
+  :root { color-scheme: dark; --struo-brand: oklch(0.665 0.181 48); }
+  html,body { margin:0; background:#000; overflow:hidden; }
+  canvas { display:block; width:100vw; height:100vh; object-fit:contain; }
+</style>
+<canvas id="out" width="1920" height="1080" aria-label="Illustrative mountain replay of measured Helix fresh-checkout cache restores"></canvas>
+<script type="module">
+  try {
+    window.CARD = await (await fetch(new URLSearchParams(location.search).get('config') || 'helix-recovery-mountains.json')).json();
+    CARD.data = await (await fetch('../../' + CARD.results + '/accepted-summary.json')).json();
+    CARD.cache = await (await fetch('../../' + CARD.results + '/check.json')).json();
+    CARD.warm = await (await fetch('../../' + CARD.warm_controls)).json();
+    CARD.private = await (await fetch('../../' + CARD.private_controls)).json();
+    for (const src of ['mountains-engine.js', 'mountains-terrain.js', 'mountains-flight.js']) {
+      await new Promise((resolve,reject) => {
+        const script=document.createElement('script');
+        script.src=src; script.onload=resolve; script.onerror=reject;
+        document.body.appendChild(script);
+      });
+    }
+    await main();
+  } catch (error) { document.title='error: '+error.message; console.error(error); }
+</script>
+</html>

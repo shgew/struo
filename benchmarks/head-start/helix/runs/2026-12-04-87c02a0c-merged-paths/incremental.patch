@@ -1,0 +1,930 @@
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+@@ -11,7 +11,8 @@
+ use super::ranking::critical_depths;
+ use super::{AvailableInput, BuildOutcome};
+ 
+-mod definition_inputs;
++mod input_cache;
++mod inputs;
+ 
+ pub(in super::super) struct DependencyInputs {
+     pub providers: Vec<SharedProvider>,
+@@ -29,7 +30,7 @@
+     early: FxHashMap<String, super::super::pipeline::EarlyTarget>,
+     incomplete_dependencies: FxHashSet<String>,
+     released: FxHashMap<String, FxHashSet<Arc<str>>>,
+-    definition_inputs: Arc<definition_inputs::DefinitionInputs>,
++    input_cache: Arc<input_cache::InputCache>,
+     pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
+     pub(super) outcomes: HashMap<String, BuildOutcome>,
+     pub(super) completed: usize,
+@@ -96,10 +97,7 @@
+             early: FxHashMap::default(),
+             incomplete_dependencies: FxHashSet::default(),
+             released: FxHashMap::default(),
+-            definition_inputs: definition_inputs::DefinitionInputs::new(
+-                targets.keys(),
+-                Arc::clone(&resources),
+-            ),
++            input_cache: input_cache::InputCache::new(targets.keys(), Arc::clone(&resources)),
+             resources,
+             ready,
+             completed: outcomes.len(),
+@@ -173,173 +171,6 @@
+ 
+         Ok(())
+     }
+-
+-    pub(super) fn dependency_inputs(
+-        &mut self,
+-        target: &GraphTarget,
+-        reachable: &HashSet<String>,
+-    ) -> Result<DependencyInputs> {
+-        let early_dependencies = target
+-            .dependency_ids()
+-            .any(|id| self.early.contains_key(id) || self.incomplete_dependencies.contains(id));
+-        if early_dependencies {
+-            self.incomplete_dependencies.insert(target.label.id.clone());
+-        }
+-        let mut providers = Vec::new();
+-        let mut providers_by_role = BTreeMap::new();
+-        let mut action_digests = Vec::new();
+-        let mut available_inputs = FxHashMap::default();
+-        for dep_id in target
+-            .deps
+-            .iter()
+-            .filter(|dep_id| reachable.contains(*dep_id))
+-        {
+-            let (provider, action_digest) =
+-                self.read_dependency(dep_id, Some(&mut available_inputs))?;
+-            providers.push(provider);
+-            action_digests.push((dep_id.clone(), action_digest));
+-        }
+-        for (role, dep_ids) in &target.dependency_edges {
+-            let mut role_providers = Vec::new();
+-            for dep_id in dep_ids.iter().filter(|dep_id| reachable.contains(*dep_id)) {
+-                let (provider, action_digest) =
+-                    self.read_dependency(dep_id, Some(&mut available_inputs))?;
+-                role_providers.push(provider);
+-                action_digests.push((dep_id.clone(), action_digest));
+-            }
+-            providers_by_role.insert(role.clone(), role_providers);
+-        }
+-        let cache = Arc::clone(&self.definition_inputs);
+-        let definition_ids: Vec<_> = target
+-            .definition_deps
+-            .iter()
+-            .filter(|id| reachable.contains(*id))
+-            .cloned()
+-            .collect();
+-        let cached = (!early_dependencies && !definition_ids.is_empty())
+-            .then(|| cache.get(&definition_ids))
+-            .flatten();
+-        let mut definition_inputs: BTreeMap<_, _> = if let Some(entry) = cached {
+-            for id in definition_ids {
+-                let (_, digest) = self.read_dependency(&id, None)?;
+-                action_digests.push((id, digest));
+-            }
+-            entry.inputs.iter().cloned().collect()
+-        } else {
+-            let mut definition_inputs = FxHashMap::default();
+-            for ids in cache.groups(definition_ids.iter()) {
+-                if early_dependencies {
+-                    for id in ids {
+-                        let (_, digest) =
+-                            self.read_dependency(&id, Some(&mut definition_inputs))?;
+-                        action_digests.push((id, digest));
+-                    }
+-                } else if let Some(entry) = cache.get(&ids) {
+-                    for id in ids {
+-                        let (_, digest) = self.read_dependency(&id, None)?;
+-                        action_digests.push((id, digest));
+-                    }
+-                    for (path, input) in &entry.inputs {
+-                        if let Some(previous) = definition_inputs.get_mut(path) {
+-                            *previous = *input;
+-                        } else {
+-                            definition_inputs.insert(path.clone(), *input);
+-                        }
+-                    }
+-                } else {
+-                    let mut inputs = FxHashMap::default();
+-                    for id in &ids {
+-                        let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
+-                        action_digests.push((id.clone(), digest));
+-                    }
+-                    let inputs = inputs.into_iter().collect();
+-                    cache.store(ids, &inputs);
+-                    definition_inputs.extend(inputs);
+-                }
+-            }
+-            let definition_inputs = definition_inputs.into_iter().collect();
+-            if !early_dependencies && !definition_ids.is_empty() {
+-                cache.store(definition_ids, &definition_inputs);
+-            }
+-            definition_inputs
+-        };
+-        let available_inputs = if definition_inputs.is_empty() {
+-            available_inputs.into_iter().collect()
+-        } else {
+-            for (path, input) in available_inputs {
+-                definition_inputs.entry(path).or_insert(input);
+-            }
+-            definition_inputs
+-        };
+-        Ok(DependencyInputs {
+-            providers,
+-            providers_by_role,
+-            action_digests,
+-            available_inputs,
+-            early_dependencies,
+-        })
+-    }
+-
+-    fn read_dependency(
+-        &mut self,
+-        dep_id: &str,
+-        available_inputs: Option<&mut FxHashMap<String, AvailableInput>>,
+-    ) -> Result<(SharedProvider, Digest)> {
+-        let remaining = self
+-            .remaining_readers
+-            .get_mut(dep_id)
+-            .with_context(|| format!("missing reader count for `{dep_id}`"))?;
+-        *remaining = remaining
+-            .checked_sub(1)
+-            .with_context(|| format!("dependency `{dep_id}` had no remaining readers"))?;
+-
+-        let (provider, action_digest, inputs) = if let Some(event) = self.early.get(dep_id) {
+-            (
+-                &event.provider,
+-                Digest::of_bytes(dep_id.as_bytes()),
+-                &event.available_inputs,
+-            )
+-        } else if *remaining == 0 {
+-            let outcome = self
+-                .outcomes
+-                .remove(dep_id)
+-                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
+-            if let Some(available_inputs) = available_inputs {
+-                available_inputs.extend(outcome.available_inputs.into_iter().map(
+-                    |(path, mut input)| {
+-                        input.same_target = false;
+-                        (path, input)
+-                    },
+-                ));
+-            }
+-            return Ok((outcome.provider, outcome.action_digest));
+-        } else {
+-            let outcome = self
+-                .outcomes
+-                .get(dep_id)
+-                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
+-            (
+-                &outcome.provider,
+-                outcome.action_digest,
+-                &outcome.available_inputs,
+-            )
+-        };
+-        let Some(available_inputs) = available_inputs else {
+-            return Ok((provider.clone(), action_digest));
+-        };
+-        for (path, input) in inputs {
+-            let input = AvailableInput {
+-                same_target: false,
+-                ..*input
+-            };
+-            if let Some(previous) = available_inputs.get_mut(path) {
+-                *previous = input;
+-            } else {
+-                available_inputs.insert(path.clone(), input);
+-            }
+-        }
+-        Ok((provider.clone(), action_digest))
+-    }
+ }
+ 
+ #[cfg(test)]
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+@@ -1,100 +0,0 @@
+-use std::collections::BTreeMap;
+-use std::sync::{Arc, Mutex, PoisonError};
+-
+-use rustc_hash::FxHashMap;
+-use struo_core::{EvictableCache, ResourcePermit, ResourcePool};
+-
+-use super::AvailableInput;
+-
+-#[derive(Debug)]
+-pub(super) struct Entry {
+-    pub inputs: Vec<(String, AvailableInput)>,
+-    _permit: ResourcePermit,
+-}
+-
+-#[derive(Debug)]
+-pub(super) struct DefinitionInputs {
+-    resources: Arc<ResourcePool>,
+-    groups: FxHashMap<String, usize>,
+-    entries: Mutex<FxHashMap<Vec<String>, Arc<Entry>>>,
+-}
+-
+-impl DefinitionInputs {
+-    pub fn new<'a>(
+-        ids: impl Iterator<Item = &'a String>,
+-        resources: Arc<ResourcePool>,
+-    ) -> Arc<Self> {
+-        let mut ids: Vec<_> = ids.cloned().collect();
+-        ids.sort_unstable();
+-        let cache = Arc::new(Self {
+-            resources,
+-            groups: ids
+-                .into_iter()
+-                .enumerate()
+-                .map(|(i, id)| (id, i / 32))
+-                .collect(),
+-            entries: Mutex::new(FxHashMap::default()),
+-        });
+-        cache
+-            .resources
+-            .register_cache(&(cache.clone() as Arc<dyn EvictableCache>));
+-        cache
+-    }
+-
+-    pub fn groups<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Vec<Vec<String>> {
+-        let mut groups: Vec<Vec<String>> = Vec::new();
+-        let mut previous = None;
+-        for id in ids {
+-            let group = self.groups.get(id);
+-            if previous != group || groups.is_empty() {
+-                groups.push(Vec::new());
+-            }
+-            groups.last_mut().unwrap().push(id.clone());
+-            previous = group;
+-        }
+-        groups
+-    }
+-
+-    pub fn get(&self, ids: &[String]) -> Option<Arc<Entry>> {
+-        self.entries
+-            .lock()
+-            .unwrap_or_else(PoisonError::into_inner)
+-            .get(ids)
+-            .cloned()
+-    }
+-
+-    pub fn store(&self, ids: Vec<String>, inputs: &BTreeMap<String, AvailableInput>) {
+-        let bytes = size_of::<Entry>()
+-            + 2 * size_of::<(Vec<String>, Arc<Entry>)>()
+-            + 4 * size_of::<usize>()
+-            + ids.capacity() * size_of::<String>()
+-            + ids.iter().map(String::capacity).sum::<usize>()
+-            + inputs.len() * size_of::<(String, AvailableInput)>()
+-            + inputs.keys().map(String::len).sum::<usize>();
+-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+-        if entries.contains_key(&ids) {
+-            return;
+-        }
+-        if let Some(permit) = self.resources.try_reserve_memory(bytes as u64) {
+-            entries.insert(
+-                ids,
+-                Arc::new(Entry {
+-                    inputs: inputs
+-                        .iter()
+-                        .map(|(path, input)| (path.clone(), *input))
+-                        .collect(),
+-                    _permit: permit,
+-                }),
+-            );
+-        }
+-    }
+-}
+-
+-impl EvictableCache for DefinitionInputs {
+-    fn evict(&self) {
+-        self.entries
+-            .lock()
+-            .unwrap_or_else(PoisonError::into_inner)
+-            .clear();
+-    }
+-}
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/inputs.rs
+@@ -0,0 +1,198 @@
++use std::collections::{BTreeMap, HashSet};
++
++use anyhow::{Context, Result};
++use rustc_hash::FxHashMap;
++use struo_cas::Digest;
++use struo_frontend::analysis::SharedProvider;
++use struo_frontend::GraphTarget;
++
++use super::{AvailableInput, BuildState, DependencyInputs};
++
++impl BuildState {
++    pub(in super::super) fn dependency_inputs(
++        &mut self,
++        target: &GraphTarget,
++        reachable: &HashSet<String>,
++    ) -> Result<DependencyInputs> {
++        let early_dependencies = target
++            .dependency_ids()
++            .any(|id| self.early.contains_key(id) || self.incomplete_dependencies.contains(id));
++        if early_dependencies {
++            self.incomplete_dependencies.insert(target.label.id.clone());
++        }
++        let mut action_digests = Vec::new();
++        let mut providers = Vec::new();
++        let ids: Vec<_> = target
++            .deps
++            .iter()
++            .chain(target.dependency_edges.values().flatten())
++            .filter(|id| reachable.contains(*id))
++            .cloned()
++            .collect();
++        let available_inputs = self.input_set(
++            &ids,
++            early_dependencies,
++            Some(&mut providers),
++            &mut action_digests,
++        )?;
++        let mut providers = providers.into_iter();
++        let ordinary_count = target
++            .deps
++            .iter()
++            .filter(|id| reachable.contains(*id))
++            .count();
++        let ordinary = providers.by_ref().take(ordinary_count).collect();
++        let providers_by_role = target
++            .dependency_edges
++            .iter()
++            .map(|(role, ids)| {
++                let count = ids.iter().filter(|id| reachable.contains(*id)).count();
++                (role.clone(), providers.by_ref().take(count).collect())
++            })
++            .collect();
++        let ids: Vec<_> = target
++            .definition_deps
++            .iter()
++            .filter(|id| reachable.contains(*id))
++            .cloned()
++            .collect();
++        let mut definition_inputs =
++            self.input_set(&ids, early_dependencies, None, &mut action_digests)?;
++        let available_inputs = if definition_inputs.is_empty() {
++            available_inputs
++        } else {
++            for (path, input) in available_inputs {
++                definition_inputs.entry(path).or_insert(input);
++            }
++            definition_inputs
++        };
++        Ok(DependencyInputs {
++            providers: ordinary,
++            providers_by_role,
++            action_digests,
++            available_inputs,
++            early_dependencies,
++        })
++    }
++
++    fn input_set(
++        &mut self,
++        ids: &[String],
++        early: bool,
++        mut providers: Option<&mut Vec<SharedProvider>>,
++        digests: &mut Vec<(String, Digest)>,
++    ) -> Result<BTreeMap<String, AvailableInput>> {
++        let cache = self.input_cache.clone();
++        if let Some(entry) = (!early && !ids.is_empty())
++            .then(|| cache.get(ids))
++            .flatten()
++        {
++            self.read_dependencies(ids, None, &mut providers, digests)?;
++            return Ok(entry.inputs.iter().cloned().collect());
++        }
++        let mut inputs = FxHashMap::default();
++        for group in cache.groups(ids.iter()) {
++            if let Some(entry) = (!early).then(|| cache.get(&group)).flatten() {
++                self.read_dependencies(&group, None, &mut providers, digests)?;
++                for (path, input) in &entry.inputs {
++                    if let Some(previous) = inputs.get_mut(path) {
++                        *previous = *input;
++                    } else {
++                        inputs.insert(path.clone(), *input);
++                    }
++                }
++            } else {
++                let mut group_inputs = FxHashMap::default();
++                self.read_dependencies(&group, Some(&mut group_inputs), &mut providers, digests)?;
++                let group_inputs = group_inputs.into_iter().collect();
++                if !early {
++                    cache.store(group, &group_inputs);
++                }
++                inputs.extend(group_inputs);
++            }
++        }
++        let inputs = inputs.into_iter().collect();
++        if !early && !ids.is_empty() {
++            cache.store(ids.to_vec(), &inputs);
++        }
++        Ok(inputs)
++    }
++
++    fn read_dependencies(
++        &mut self,
++        ids: &[String],
++        mut inputs: Option<&mut FxHashMap<String, AvailableInput>>,
++        providers: &mut Option<&mut Vec<SharedProvider>>,
++        digests: &mut Vec<(String, Digest)>,
++    ) -> Result<()> {
++        for id in ids {
++            let (provider, digest) = self.read_dependency(id, inputs.as_deref_mut())?;
++            if let Some(providers) = providers.as_deref_mut() {
++                providers.push(provider);
++            }
++            digests.push((id.clone(), digest));
++        }
++        Ok(())
++    }
++
++    fn read_dependency(
++        &mut self,
++        dep_id: &str,
++        available_inputs: Option<&mut FxHashMap<String, AvailableInput>>,
++    ) -> Result<(SharedProvider, Digest)> {
++        let remaining = self
++            .remaining_readers
++            .get_mut(dep_id)
++            .with_context(|| format!("missing reader count for `{dep_id}`"))?;
++        *remaining = remaining
++            .checked_sub(1)
++            .with_context(|| format!("dependency `{dep_id}` had no remaining readers"))?;
++
++        let (provider, action_digest, inputs) = if let Some(event) = self.early.get(dep_id) {
++            (
++                &event.provider,
++                Digest::of_bytes(dep_id.as_bytes()),
++                &event.available_inputs,
++            )
++        } else if *remaining == 0 {
++            let outcome = self
++                .outcomes
++                .remove(dep_id)
++                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
++            if let Some(available_inputs) = available_inputs {
++                available_inputs.extend(outcome.available_inputs.into_iter().map(
++                    |(path, mut input)| {
++                        input.same_target = false;
++                        (path, input)
++                    },
++                ));
++            }
++            return Ok((outcome.provider, outcome.action_digest));
++        } else {
++            let outcome = self
++                .outcomes
++                .get(dep_id)
++                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
++            (
++                &outcome.provider,
++                outcome.action_digest,
++                &outcome.available_inputs,
++            )
++        };
++        let Some(available_inputs) = available_inputs else {
++            return Ok((provider.clone(), action_digest));
++        };
++        for (path, input) in inputs {
++            let input = AvailableInput {
++                same_target: false,
++                ..*input
++            };
++            if let Some(previous) = available_inputs.get_mut(path) {
++                *previous = input;
++            } else {
++                available_inputs.insert(path.clone(), input);
++            }
++        }
++        Ok((provider.clone(), action_digest))
++    }
++}
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/input_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/input_cache.rs
+@@ -0,0 +1,100 @@
++use std::collections::BTreeMap;
++use std::sync::{Arc, Mutex, PoisonError};
++
++use rustc_hash::FxHashMap;
++use struo_core::{EvictableCache, ResourcePermit, ResourcePool};
++
++use super::AvailableInput;
++
++#[derive(Debug)]
++pub(super) struct Entry {
++    pub inputs: Vec<(String, AvailableInput)>,
++    _permit: ResourcePermit,
++}
++
++#[derive(Debug)]
++pub(super) struct InputCache {
++    resources: Arc<ResourcePool>,
++    groups: FxHashMap<String, usize>,
++    entries: Mutex<FxHashMap<Vec<String>, Arc<Entry>>>,
++}
++
++impl InputCache {
++    pub fn new<'a>(
++        ids: impl Iterator<Item = &'a String>,
++        resources: Arc<ResourcePool>,
++    ) -> Arc<Self> {
++        let mut ids: Vec<_> = ids.cloned().collect();
++        ids.sort_unstable();
++        let cache = Arc::new(Self {
++            resources,
++            groups: ids
++                .into_iter()
++                .enumerate()
++                .map(|(i, id)| (id, i / 32))
++                .collect(),
++            entries: Mutex::new(FxHashMap::default()),
++        });
++        cache
++            .resources
++            .register_cache(&(cache.clone() as Arc<dyn EvictableCache>));
++        cache
++    }
++
++    pub fn groups<'a>(&self, ids: impl Iterator<Item = &'a String>) -> Vec<Vec<String>> {
++        let mut groups: Vec<Vec<String>> = Vec::new();
++        let mut previous = None;
++        for id in ids {
++            let group = self.groups.get(id);
++            if previous != group || groups.is_empty() {
++                groups.push(Vec::new());
++            }
++            groups.last_mut().unwrap().push(id.clone());
++            previous = group;
++        }
++        groups
++    }
++
++    pub fn get(&self, ids: &[String]) -> Option<Arc<Entry>> {
++        self.entries
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .get(ids)
++            .cloned()
++    }
++
++    pub fn store(&self, ids: Vec<String>, inputs: &BTreeMap<String, AvailableInput>) {
++        let bytes = size_of::<Entry>()
++            + 2 * size_of::<(Vec<String>, Arc<Entry>)>()
++            + 4 * size_of::<usize>()
++            + ids.capacity() * size_of::<String>()
++            + ids.iter().map(String::capacity).sum::<usize>()
++            + inputs.len() * size_of::<(String, AvailableInput)>()
++            + inputs.keys().map(String::len).sum::<usize>();
++        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
++        if entries.contains_key(&ids) {
++            return;
++        }
++        if let Some(permit) = self.resources.try_reserve_memory(bytes as u64) {
++            entries.insert(
++                ids,
++                Arc::new(Entry {
++                    inputs: inputs
++                        .iter()
++                        .map(|(path, input)| (path.clone(), *input))
++                        .collect(),
++                    _permit: permit,
++                }),
++            );
++        }
++    }
++}
++
++impl EvictableCache for InputCache {
++    fn evict(&self) {
++        self.entries
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .clear();
++    }
++}
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+@@ -300,28 +300,149 @@
+ }
+ 
+ #[tokio::test]
+-async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure() {
+-    for budget in [1, 1024 * 1024] {
+-        let resources = Arc::new(struo_core::ResourcePool::new(
+-            struo_core::ResourceLimits::new(1, budget),
+-        ));
+-        let definitions: Vec<_> = (0..70).map(|i| format!("definition-{i:02}")).collect();
+-        let mut targets: HashMap<_, _> = definitions
+-            .iter()
+-            .map(|id| (id.clone(), target(id, &[], &[])))
+-            .collect();
+-        for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+-            let normal = format!("normal-{name}");
+-            targets.insert(normal.clone(), target(&normal, &[], &[]));
+-            let mut root = target(name, &[&normal], &[("tools", vec![&normal])]);
+-            let ids = &mut Arc::make_mut(&mut root).definition_deps;
+-            *ids = definitions.clone();
+-            if name == "subset" {
+-                ids.remove(69);
+-                ids.remove(7);
++async fn repeated_input_sets_preserve_order_subsets_and_memory_pressure() {
++    for ordinary in [false, true] {
++        for budget in [1, 1024 * 1024] {
++            let resources = Arc::new(struo_core::ResourcePool::new(
++                struo_core::ResourceLimits::new(1, budget),
++            ));
++            let definitions: Vec<_> = (0..70).map(|i| format!("definition-{i:02}")).collect();
++            let mut targets: HashMap<_, _> = definitions
++                .iter()
++                .map(|id| (id.clone(), target(id, &[], &[])))
++                .collect();
++            for name in ["first", "subset", "reverse", "repeat", "evicted"] {
++                let normal = "normal".to_string();
++                targets.insert(normal.clone(), target(&normal, &[], &[]));
++                let mut root = target(name, &[&normal], &[("tools", vec![&normal])]);
++                let ids = &mut Arc::make_mut(&mut root).definition_deps;
++                *ids = definitions.clone();
++                if name == "subset" {
++                    ids.remove(69);
++                    ids.remove(7);
++                }
++                if name == "reverse" {
++                    ids.reverse();
++                }
++                if ordinary {
++                    let root = Arc::make_mut(&mut root);
++                    root.deps.append(&mut root.definition_deps);
++                }
++                targets.insert(name.into(), root);
+             }
+-            if name == "reverse" {
+-                ids.reverse();
++            let reachable = targets.keys().cloned().collect();
++            let mut state = BuildState::new(
++                &targets,
++                &reachable,
++                &HashSet::new(),
++                HashMap::new(),
++                Arc::clone(&resources),
++            )
++            .unwrap();
++            let normal_ids = ["normal".to_string()];
++            for id in definitions.iter().chain(&normal_ids) {
++                let mut result = outcome();
++                result.action_digest = Digest::of_bytes(id.as_bytes());
++                result.provider = serde_json::json!({"id": id}).into();
++                let input = AvailableInput {
++                    blob_digest: result.action_digest,
++                    same_target: true,
++                    materialized: id.ends_with('9'),
++                };
++                result.available_inputs =
++                    BTreeMap::from([("shared".into(), input), (id.clone(), input)]);
++                state.record_completion(id, result).unwrap();
++            }
++            for name in ["first", "subset", "reverse", "repeat", "evicted"] {
++                if name == "evicted" {
++                    let permit = tokio::time::timeout(
++                        std::time::Duration::from_secs(2),
++                        resources.acquire(struo_core::ResourceRequest {
++                            cpu_slots: 0,
++                            memory_bytes: budget,
++                            slots: BTreeMap::new(),
++                        }),
++                    )
++                    .await
++                    .expect("optional merged inputs must yield memory to actions");
++                    drop(permit);
++                }
++                let root = &targets[name];
++                let inputs = state.dependency_inputs(root, &reachable).unwrap();
++                let selected = if ordinary {
++                    &root.deps[1..]
++                } else {
++                    &root.definition_deps
++                };
++                let expected = if ordinary {
++                    "normal"
++                } else {
++                    selected.last().unwrap()
++                };
++                assert_eq!(
++                    inputs.available_inputs["shared"].blob_digest,
++                    Digest::of_bytes(expected.as_bytes())
++                );
++                assert_eq!(
++                    inputs.available_inputs["shared"].materialized,
++                    expected.ends_with('9')
++                );
++                assert_eq!(inputs.available_inputs.len(), selected.len() + 2);
++                assert_eq!(
++                    inputs.providers.len(),
++                    if ordinary { selected.len() + 1 } else { 1 }
++                );
++                assert_eq!(inputs.providers[0]["id"], "normal");
++                if ordinary {
++                    for (provider, id) in inputs.providers[1..].iter().zip(selected) {
++                        assert_eq!(provider["id"], *id);
++                    }
++                }
++                assert_eq!(inputs.providers_by_role["tools"].len(), 1);
++                assert_eq!(inputs.providers_by_role["tools"][0]["id"], "normal");
++                let normal = "normal".to_string();
++                assert_eq!(
++                    inputs.available_inputs[&normal].blob_digest,
++                    Digest::of_bytes(normal.as_bytes())
++                );
++                let ids: Vec<_> = if ordinary {
++                    std::iter::once(normal.as_str())
++                        .chain(selected.iter().map(String::as_str))
++                        .chain(std::iter::once(normal.as_str()))
++                        .collect()
++                } else {
++                    [normal.as_str(), normal.as_str()]
++                        .into_iter()
++                        .chain(selected.iter().map(String::as_str))
++                        .collect()
++                };
++                let expected_digests: Vec<_> = ids
++                    .into_iter()
++                    .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
++                    .collect();
++                assert_eq!(inputs.action_digests, expected_digests);
++                for id in selected {
++                    let input = &inputs.available_inputs[id];
++                    assert_eq!(input.blob_digest, Digest::of_bytes(id.as_bytes()));
++                    assert_eq!(input.materialized, id.ends_with('9'));
++                    assert!(!input.same_target);
++                }
++            }
++            assert!(state.outcomes.is_empty());
++        }
++    }
++}
++
++#[test]
++fn partial_definition_inputs_do_not_replace_completed_outputs() {
++    for ordinary in [false, true] {
++        let mut targets = HashMap::from([("producer".into(), target("producer", &[], &[]))]);
++        for name in ["partial", "complete", "repeated"] {
++            let mut root = target(name, &[], &[]);
++            if ordinary {
++                Arc::make_mut(&mut root).deps = vec!["producer".into()];
++            } else {
++                Arc::make_mut(&mut root).definition_deps = vec!["producer".into()];
+             }
+             targets.insert(name.into(), root);
+         }
+@@ -331,119 +452,34 @@
+             &reachable,
+             &HashSet::new(),
+             HashMap::new(),
+-            Arc::clone(&resources),
++            struo_frontend::analysis::analysis_resource_pool(),
+         )
+         .unwrap();
+-        let normal_ids: Vec<_> = ["first", "subset", "reverse", "repeat", "evicted"]
+-            .iter()
+-            .map(|name| format!("normal-{name}"))
+-            .collect();
+-        for id in definitions.iter().chain(&normal_ids) {
+-            let mut result = outcome();
+-            result.action_digest = Digest::of_bytes(id.as_bytes());
+-            let input = AvailableInput {
+-                blob_digest: result.action_digest,
+-                same_target: true,
+-                materialized: id.ends_with('9'),
+-            };
+-            result.available_inputs =
+-                BTreeMap::from([("shared".into(), input), (id.clone(), input)]);
+-            state.record_completion(id, result).unwrap();
+-        }
+-        for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+-            if name == "evicted" {
+-                let permit = tokio::time::timeout(
+-                    std::time::Duration::from_secs(2),
+-                    resources.acquire(struo_core::ResourceRequest {
+-                        cpu_slots: 0,
+-                        memory_bytes: budget,
+-                        slots: BTreeMap::new(),
+-                    }),
+-                )
+-                .await
+-                .expect("optional merged inputs must yield memory to actions");
+-                drop(permit);
+-            }
+-            let root = &targets[name];
+-            let inputs = state.dependency_inputs(root, &reachable).unwrap();
+-            let expected = root.definition_deps.last().unwrap();
++        state
++            .record_early(
++                super::super::super::pipeline::EarlyTarget {
++                    target_id: "producer".into(),
++                    provider: serde_json::json!({}).into(),
++                    available_inputs: BTreeMap::new(),
++                },
++                &HashSet::from(["partial".into()]),
++            )
++            .unwrap();
++        let partial = state
++            .dependency_inputs(&targets["partial"], &reachable)
++            .unwrap();
++        assert!(partial.early_dependencies);
++        assert!(partial.available_inputs.is_empty());
++        state.record_completion("producer", outcome()).unwrap();
++        for name in ["complete", "repeated"] {
++            let inputs = state.dependency_inputs(&targets[name], &reachable).unwrap();
++            assert!(!inputs.early_dependencies);
+             assert_eq!(
+-                inputs.available_inputs["shared"].blob_digest,
+-                Digest::of_bytes(expected.as_bytes())
++                inputs.available_inputs["out"].blob_digest,
++                Digest::of_bytes(b"output")
+             );
+-            assert_eq!(
+-                inputs.available_inputs["shared"].materialized,
+-                expected.ends_with('9')
+-            );
+-            assert_eq!(
+-                inputs.available_inputs.len(),
+-                root.definition_deps.len() + 2
+-            );
+-            assert_eq!(inputs.providers.len(), 1);
+-            assert_eq!(inputs.providers_by_role["tools"].len(), 1);
+-            let normal = format!("normal-{name}");
+-            assert_eq!(
+-                inputs.available_inputs[&normal].blob_digest,
+-                Digest::of_bytes(normal.as_bytes())
+-            );
+-            let expected_digests: Vec<_> = [normal.as_str(), normal.as_str()]
+-                .into_iter()
+-                .chain(root.definition_deps.iter().map(String::as_str))
+-                .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
+-                .collect();
+-            assert_eq!(inputs.action_digests, expected_digests);
+-            for id in &root.definition_deps {
+-                let input = &inputs.available_inputs[id];
+-                assert_eq!(input.blob_digest, Digest::of_bytes(id.as_bytes()));
+-                assert_eq!(input.materialized, id.ends_with('9'));
+-                assert!(!input.same_target);
+-            }
++            assert!(!inputs.available_inputs["out"].same_target);
+         }
+         assert!(state.outcomes.is_empty());
+     }
+ }
+-
+-#[test]
+-fn partial_definition_inputs_do_not_replace_completed_outputs() {
+-    let mut targets = HashMap::from([("producer".into(), target("producer", &[], &[]))]);
+-    for name in ["partial", "complete", "repeated"] {
+-        let mut root = target(name, &[], &[]);
+-        Arc::make_mut(&mut root).definition_deps = vec!["producer".into()];
+-        targets.insert(name.into(), root);
+-    }
+-    let reachable = targets.keys().cloned().collect();
+-    let mut state = BuildState::new(
+-        &targets,
+-        &reachable,
+-        &HashSet::new(),
+-        HashMap::new(),
+-        struo_frontend::analysis::analysis_resource_pool(),
+-    )
+-    .unwrap();
+-    state
+-        .record_early(
+-            super::super::super::pipeline::EarlyTarget {
+-                target_id: "producer".into(),
+-                provider: serde_json::json!({}).into(),
+-                available_inputs: BTreeMap::new(),
+-            },
+-            &HashSet::from(["partial".into()]),
+-        )
+-        .unwrap();
+-    let partial = state
+-        .dependency_inputs(&targets["partial"], &reachable)
+-        .unwrap();
+-    assert!(partial.early_dependencies);
+-    assert!(partial.available_inputs.is_empty());
+-    state.record_completion("producer", outcome()).unwrap();
+-    for name in ["complete", "repeated"] {
+-        let inputs = state.dependency_inputs(&targets[name], &reachable).unwrap();
+-        assert!(!inputs.early_dependencies);
+-        assert_eq!(
+-            inputs.available_inputs["out"].blob_digest,
+-            Digest::of_bytes(b"output")
+-        );
+-        assert!(!inputs.available_inputs["out"].same_target);
+-    }
+-    assert!(state.outcomes.is_empty());
+-}

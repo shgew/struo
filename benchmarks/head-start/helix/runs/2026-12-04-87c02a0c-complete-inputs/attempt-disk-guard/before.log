@@ -1,0 +1,96 @@
+prime 1 cargo: 3.886774s status=0
+prime 1 struo: 4.913435s status=0
+unchanged 1 cargo: 0.090490s status=0
+unchanged 1 struo: 0.011708s status=0
+unchanged 2 struo: 0.010446s status=0
+unchanged 2 cargo: 0.081308s status=0
+unchanged 3 cargo: 0.086038s status=0
+unchanged 3 struo: 0.014503s status=0
+unchanged 4 struo: 0.011516s status=0
+unchanged 4 cargo: 0.091526s status=0
+unchanged 5 cargo: 0.092312s status=0
+unchanged 5 struo: 0.013233s status=0
+unchanged 6 struo: 0.011406s status=0
+unchanged 6 cargo: 0.085738s status=0
+unchanged 7 cargo: 0.090467s status=0
+unchanged 7 struo: 0.010825s status=0
+unchanged 8 struo: 0.010545s status=0
+unchanged 8 cargo: 0.085051s status=0
+unchanged 9 cargo: 0.086417s status=0
+unchanged 9 struo: 0.010456s status=0
+unchanged 10 struo: 0.010102s status=0
+unchanged 10 cargo: 0.096450s status=0
+unchanged 11 cargo: 0.098011s status=0
+unchanged 11 struo: 0.010824s status=0
+unchanged 12 struo: 0.012882s status=0
+unchanged 12 cargo: 0.092386s status=0
+unchanged 13 cargo: 0.094861s status=0
+unchanged 13 struo: 0.013208s status=0
+unchanged 14 struo: 0.010779s status=0
+unchanged 14 cargo: 0.095956s status=0
+unchanged 15 cargo: 0.098773s status=0
+unchanged 15 struo: 0.011205s status=0
+unchanged 16 struo: 0.010031s status=0
+unchanged 16 cargo: 0.081184s status=0
+unchanged 17 cargo: 0.082758s status=0
+unchanged 17 struo: 0.011827s status=0
+unchanged 18 struo: 0.010222s status=0
+unchanged 18 cargo: 0.085091s status=0
+unchanged 19 cargo: 0.086806s status=0
+unchanged 19 struo: 0.011251s status=0
+unchanged 20 struo: 0.009699s status=0
+unchanged 20 cargo: 0.086325s status=0
+leaf 1 cargo: 1.703352s status=0
+leaf 1 struo: 3.662777s status=0
+leaf 2 struo: 2.623396s status=0
+leaf 2 cargo: 1.658773s status=0
+leaf 3 cargo: 1.663375s status=0
+leaf 3 struo: 2.653385s status=0
+leaf 4 struo: 2.777038s status=0
+leaf 4 cargo: 1.897121s status=0
+leaf 5 cargo: 1.815660s status=0
+leaf 5 struo: 2.890235s status=0
+leaf 6 struo: 2.781711s status=0
+leaf 6 cargo: 1.769187s status=0
+leaf 7 cargo: 1.727575s status=0
+leaf 7 struo: 2.728805s status=0
+leaf 8 struo: 2.740691s status=0
+leaf 8 cargo: 1.757904s status=0
+leaf 9 cargo: 1.688423s status=0
+leaf 9 struo: 2.710070s status=0
+leaf 10 struo: 2.593321s status=0
+leaf 10 cargo: 1.694212s status=0
+leaf 11 cargo: 1.805222s status=0
+leaf 11 struo: 2.902039s status=0
+leaf 12 struo: 2.699081s status=0
+leaf 12 cargo: 1.796037s status=0
+leaf 13 cargo: 1.956417s status=0
+leaf 13 struo: 2.957000s status=0
+leaf 14 struo: 2.732689s status=0
+leaf 14 cargo: 1.752899s status=0
+leaf 15 cargo: 1.859226s status=0
+leaf 15 struo: 2.707983s status=0
+leaf 16 struo: 2.815228s status=0
+leaf 16 cargo: 1.814487s status=0
+leaf 17 cargo: 2.017568s status=0
+leaf 17 struo: 2.872543s status=0
+leaf 18 struo: 2.841247s status=0
+leaf 18 cargo: 1.822506s status=0
+leaf 19 cargo: 1.917811s status=0
+leaf 19 struo: 2.947134s status=0
+leaf 20 struo: 2.739482s status=0
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-complete-inputs/run.py", line 125, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-complete-inputs/run.py", line 98, in main
+    pair(scenario, round_)
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-complete-inputs/run.py", line 47, in pair
+    outputs = [measure(scenario, round_, tool, index + 1) for index, tool in enumerate(order)]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-complete-inputs/run.py", line 28, in measure
+    return driver.measure(scenario, round_, tool, order)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-complete-inputs/original-driver.py", line 59, in measure
+    assert free > 800 * 1024**2, f'Disk safety stop: {free} bytes free'
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: Disk safety stop: 833052672 bytes free

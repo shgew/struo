@@ -1,0 +1,1 @@
+{"variant": "quiet", "mode": "threads", "case": "no-change", "seconds": 28.74997585300298, "exit": 0, "user_cpu": 6.15087, "system_cpu": 33.721678, "actions": 845, "missed": 0, "version": "helix 25.07.1 (d19f4436)", "artifact_ok": true}

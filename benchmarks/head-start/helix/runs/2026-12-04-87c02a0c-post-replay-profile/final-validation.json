@@ -1,0 +1,9 @@
+{
+  "timestamp_utc": "2026-12-04T14:33:28.533936+00:00",
+  "binary_sha256": "341192bff312ed7d2a869f3c8a7ab38b07a1c36999245422a772415fcc4563ea",
+  "source_files_rehashed": 23,
+  "source_patch_sha256": "0a550486caca8aec75bd5168bb090745851d2fa69be2d20dbb71c9c3993f92f2",
+  "helix_sources_restored": true,
+  "raw_archive_verified_files": 9,
+  "tmpfs_captures_removed_after_verified_archive": true
+}

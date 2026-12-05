@@ -1,0 +1,15 @@
+initial-missing-native 2 cargo: 1.717812s status=0
+resume-prime 1 cargo: 0.091259s status=0
+resume-prime 1 struo: 1.606635s status=0
+leaf 3 cargo: 1.988403s status=0
+leaf 3 struo: 2.927320s status=0
+leaf 4 struo: 2.776114s status=0
+leaf 4 cargo: 1.926955s status=0
+leaf 5 cargo: 1.926911s status=0
+leaf 5 struo: 2.874700s status=0
+leaf 6 struo: 2.779396s status=0
+leaf 6 cargo: 2.009215s status=0
+leaf 7 cargo: 2.035166s status=0
+leaf 7 struo: 2.761348s status=0
+revert 1 cargo: 1.705300s status=0
+revert 1 struo: 1.567283s status=0

@@ -1,0 +1,4 @@
+unchanged {'before': {'cargo': 0.086379, 'struo': 0.0106}, 'candidate': {'cargo': 0.079585, 'struo': 0.009495}, 'after': {'cargo': 0.084209, 'struo': 0.01036}}
+leaf {'before': {'cargo': 1.868481, 'struo': 2.823495}, 'candidate': {'cargo': 1.820047, 'struo': 2.676817}, 'after': {'cargo': 1.708209, 'struo': 2.613519}}
+core {'before': {'cargo': 2.516277, 'struo': 1.77291}, 'candidate': {'cargo': 2.260861, 'struo': 1.556871}, 'after': {'cargo': 2.708602, 'struo': 1.845953}}
+leaf elapsed boundary medians {'before': {'session': 2.8057140111923218, 'before_first': 0.7980544567108154, 'command_union': 1.727139949798584, 'outside_commands': 1.080457329750061}, 'candidate': {'session': 2.6606005430221558, 'before_first': 0.7546989917755127, 'command_union': 1.685164451599121, 'outside_commands': 0.9961646795272827}, 'after': {'session': 2.5979840755462646, 'before_first': 0.7280304431915283, 'command_union': 1.6092262268066406, 'outside_commands': 0.9833425283432007}}

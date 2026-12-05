@@ -1,0 +1,2 @@
+[ perf record: Woken up 19 times to write data ]
+[ perf record: Captured and wrote 5.434 MB /workspace/amp/repo/.amp/in/helix-diagnosis/profiles/normal-core.data (349 samples) ]

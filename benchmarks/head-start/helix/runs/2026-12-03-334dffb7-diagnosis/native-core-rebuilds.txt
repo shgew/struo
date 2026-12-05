@@ -1,0 +1,14 @@
+       Dirty helix-core v25.7.1 (/home/user/helix-benchmark-state/work/helix-core): the file `helix-core/src/lib.rs` has changed (1796298432.065294778s, 31s after last build at 1796298401.065295095s)
+   Compiling helix-core v25.7.1 (/home/user/helix-benchmark-state/work/helix-core)
+       Dirty helix-dap v25.7.1 (/home/user/helix-benchmark-state/work/helix-dap): the dependency `helix-core` was rebuilt
+   Compiling helix-dap v25.7.1 (/home/user/helix-benchmark-state/work/helix-dap)
+       Dirty helix-lsp v25.7.1 (/home/user/helix-benchmark-state/work/helix-lsp): the dependency `helix-core` was rebuilt
+   Compiling helix-lsp v25.7.1 (/home/user/helix-benchmark-state/work/helix-lsp)
+       Dirty helix-vcs v25.7.1 (/home/user/helix-benchmark-state/work/helix-vcs): the dependency `helix-core` was rebuilt
+   Compiling helix-vcs v25.7.1 (/home/user/helix-benchmark-state/work/helix-vcs)
+       Dirty helix-view v25.7.1 (/home/user/helix-benchmark-state/work/helix-view): the dependency `helix-core` was rebuilt
+   Compiling helix-view v25.7.1 (/home/user/helix-benchmark-state/work/helix-view)
+       Dirty helix-tui v25.7.1 (/home/user/helix-benchmark-state/work/helix-tui): the dependency `helix-core` was rebuilt
+   Compiling helix-tui v25.7.1 (/home/user/helix-benchmark-state/work/helix-tui)
+       Dirty helix-term v25.7.1 (/home/user/helix-benchmark-state/work/helix-term): the dependency `helix-core` was rebuilt
+   Compiling helix-term v25.7.1 (/home/user/helix-benchmark-state/work/helix-term)

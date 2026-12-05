@@ -1,0 +1,7 @@
+prime 0 struo: 2.943079s status=0
+prime 0 cargo: 2.097869s status=0
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-334dffb7-isolated-warm/noop.py", line 26, in <module>
+    assert len(matches) == 1, matches
+           ^^^^^^^^^^^^^^^^^
+AssertionError: []

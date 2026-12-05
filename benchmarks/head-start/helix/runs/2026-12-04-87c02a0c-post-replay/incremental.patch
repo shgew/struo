@@ -1,0 +1,276 @@
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+@@ -3,7 +3,7 @@
+ use std::sync::Arc;
+ 
+ use anyhow::{Context, Result};
+-use rustc_hash::FxHashMap;
++use rustc_hash::{FxHashMap, FxHashSet};
+ use struo_cas::Digest;
+ use struo_frontend::analysis::SharedProvider;
+ use struo_frontend::GraphTarget;
+@@ -22,13 +22,13 @@
+ }
+ 
+ pub(super) struct BuildState {
+-    remaining_deps: HashMap<String, usize>,
+-    dependents: HashMap<String, Vec<String>>,
+-    critical_depths: HashMap<String, usize>,
+-    remaining_readers: HashMap<String, usize>,
+-    early: HashMap<String, super::super::pipeline::EarlyTarget>,
+-    incomplete_dependencies: HashSet<String>,
+-    released: HashMap<String, HashSet<String>>,
++    remaining_deps: FxHashMap<String, usize>,
++    dependents: FxHashMap<String, Vec<Arc<str>>>,
++    critical_depths: FxHashMap<String, usize>,
++    remaining_readers: FxHashMap<String, usize>,
++    early: FxHashMap<String, super::super::pipeline::EarlyTarget>,
++    incomplete_dependencies: FxHashSet<String>,
++    released: FxHashMap<String, FxHashSet<Arc<str>>>,
+     definition_inputs: Arc<definition_inputs::DefinitionInputs>,
+     pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
+     pub(super) outcomes: HashMap<String, BuildOutcome>,
+@@ -44,12 +44,16 @@
+         outcomes: HashMap<String, BuildOutcome>,
+         resources: Arc<struo_core::ResourcePool>,
+     ) -> Result<Self> {
+-        let mut remaining_deps = HashMap::new();
+-        let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
++        let mut dependents: FxHashMap<String, Vec<Arc<str>>> = reachable
++            .iter()
++            .map(|id| (id.clone(), Vec::new()))
++            .collect();
++        let mut remaining_deps = FxHashMap::default();
+         for target_id in reachable {
+             let target = targets
+                 .get(target_id)
+                 .with_context(|| format!("target `{target_id}` vanished from graph"))?;
++            let label: Arc<str> = Arc::from(target_id.as_str());
+             let mut dep_count = 0;
+             for dep_id in target
+                 .dependency_ids()
+@@ -57,9 +61,9 @@
+             {
+                 dep_count += usize::from(!outcomes.contains_key(dep_id));
+                 dependents
+-                    .entry(dep_id.clone())
+-                    .or_default()
+-                    .push(target_id.clone());
++                    .get_mut(dep_id)
++                    .expect("dependency is reachable")
++                    .push(Arc::clone(&label));
+             }
+             remaining_deps.insert(target_id.clone(), dep_count);
+         }
+@@ -67,7 +71,7 @@
+         let mut remaining_readers = dependents
+             .iter()
+             .map(|(target_id, deps)| (target_id.clone(), deps.len()))
+-            .collect::<HashMap<_, _>>();
++            .collect::<FxHashMap<_, _>>();
+         for target_id in retained {
+             *remaining_readers.entry(target_id.clone()).or_default() += 1;
+         }
+@@ -89,9 +93,9 @@
+             dependents,
+             critical_depths,
+             remaining_readers,
+-            early: HashMap::new(),
+-            incomplete_dependencies: HashSet::new(),
+-            released: HashMap::new(),
++            early: FxHashMap::default(),
++            incomplete_dependencies: FxHashSet::default(),
++            released: FxHashMap::default(),
+             definition_inputs: definition_inputs::DefinitionInputs::new(
+                 targets.keys(),
+                 Arc::clone(&resources),
+@@ -135,7 +139,7 @@
+         let mut released = Vec::new();
+         if let Some(next_targets) = self.dependents.get(target_id) {
+             for next_id in next_targets {
+-                if eligible.is_some_and(|eligible| !eligible.contains(next_id))
++                if eligible.is_some_and(|eligible| !eligible.contains(next_id.as_ref()))
+                     || self
+                         .released
+                         .get(target_id)
+@@ -143,16 +147,19 @@
+                 {
+                     continue;
+                 }
+-                released.push(next_id.clone());
++                released.push(Arc::clone(next_id));
+                 let remaining = self
+                     .remaining_deps
+-                    .get_mut(next_id)
++                    .get_mut(next_id.as_ref())
+                     .with_context(|| format!("missing dependency count for `{next_id}`"))?;
+                 *remaining -= 1;
+                 if *remaining == 0 {
+                     self.ready.push((
+-                        self.critical_depths.get(next_id).copied().unwrap_or(1),
+-                        Reverse(next_id.clone()),
++                        self.critical_depths
++                            .get(next_id.as_ref())
++                            .copied()
++                            .unwrap_or(1),
++                        Reverse(next_id.to_string()),
+                     ));
+                 }
+             }
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs
+@@ -1,23 +1,28 @@
+-use std::collections::{HashMap, HashSet};
++use std::collections::HashSet;
++use std::sync::Arc;
+ 
+ use anyhow::Result;
++use rustc_hash::FxHashMap;
+ 
+ pub(super) fn critical_depths(
+     reachable: &HashSet<String>,
+-    dependents: &HashMap<String, Vec<String>>,
+-) -> Result<HashMap<String, usize>> {
+-    let mut remaining = HashMap::with_capacity(reachable.len());
+-    let mut predecessors: HashMap<&str, Vec<&str>> = HashMap::new();
++    dependents: &FxHashMap<String, Vec<Arc<str>>>,
++) -> Result<FxHashMap<String, usize>> {
++    let mut remaining = FxHashMap::default();
++    let mut predecessors: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+     let mut ready = Vec::new();
+     for target_id in reachable {
+         let mut count = 0;
+-        if let Some(next_targets) = dependents.get(target_id) {
++        if let Some(next_targets) = dependents.get(target_id.as_str()) {
+             for next_id in next_targets
+                 .iter()
+-                .filter(|next_id| reachable.contains(*next_id))
++                .filter(|next_id| reachable.contains(next_id.as_ref()))
+             {
+                 count += 1;
+-                predecessors.entry(next_id).or_default().push(target_id);
++                predecessors
++                    .entry(next_id.as_ref())
++                    .or_default()
++                    .push(target_id);
+             }
+         }
+         remaining.insert(target_id.as_str(), count);
+@@ -26,8 +31,8 @@
+         }
+     }
+ 
+-    let mut depths = HashMap::with_capacity(reachable.len());
+-    let mut pending_depths: HashMap<&str, usize> = HashMap::new();
++    let mut depths = FxHashMap::default();
++    let mut pending_depths: FxHashMap<&str, usize> = FxHashMap::default();
+     while let Some(target_id) = ready.pop() {
+         let depth = pending_depths.remove(target_id).unwrap_or(1);
+         depths.insert(target_id.to_string(), depth);
+@@ -48,7 +53,7 @@
+     if depths.len() != reachable.len() {
+         let target_id = reachable
+             .iter()
+-            .filter(|target| !depths.contains_key(*target))
++            .filter(|target| !depths.contains_key(target.as_str()))
+             .min()
+             .expect("an unranked target remains");
+         anyhow::bail!("cycle detected while ranking graph target `{target_id}`");
+@@ -66,11 +71,14 @@
+             .into_iter()
+             .map(str::to_string)
+             .collect();
+-        let dependents = HashMap::from([
+-            ("short".to_string(), vec!["root".to_string()]),
+-            ("long-a".to_string(), vec!["long-b".to_string()]),
+-            ("long-b".to_string(), vec!["root".to_string()]),
+-        ]);
++        let dependents = [
++            ("short", vec!["root"]),
++            ("long-a", vec!["long-b"]),
++            ("long-b", vec!["root"]),
++        ]
++        .into_iter()
++        .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
++        .collect();
+ 
+         let depths = critical_depths(&reachable, &dependents).unwrap();
+ 
+@@ -83,10 +91,10 @@
+     #[test]
+     fn critical_depth_rejects_cycles() {
+         let reachable = ["a", "b", "leaf"].into_iter().map(str::to_string).collect();
+-        let dependents = HashMap::from([
+-            ("a".to_string(), vec!["b".to_string()]),
+-            ("b".to_string(), vec!["a".to_string()]),
+-        ]);
++        let dependents = [("a", vec!["b"]), ("b", vec!["a"])]
++            .into_iter()
++            .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
++            .collect();
+         let error = critical_depths(&reachable, &dependents).unwrap_err();
+         assert_eq!(
+             error.to_string(),
+@@ -100,13 +108,10 @@
+             .into_iter()
+             .map(str::to_string)
+             .collect();
+-        let dependents = HashMap::from([
+-            (
+-                "a".to_string(),
+-                vec!["b".to_string(), "b".to_string(), "outside".to_string()],
+-            ),
+-            ("outside".to_string(), vec!["a".to_string()]),
+-        ]);
++        let dependents = [("a", vec!["b", "b", "outside"]), ("outside", vec!["a"])]
++            .into_iter()
++            .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
++            .collect();
+         let depths = critical_depths(&reachable, &dependents).unwrap();
+         assert_eq!(depths["a"], 2);
+         assert_eq!(depths["b"], 1);
+@@ -119,11 +124,11 @@
+         let reachable = labels.iter().cloned().collect();
+         let dependents = labels
+             .windows(2)
+-            .map(|pair| (pair[0].clone(), vec![pair[1].clone()]))
++            .map(|pair| (pair[0].clone(), vec![Arc::from(pair[1].as_str())]))
+             .collect();
+         let depths = critical_depths(&reachable, &dependents).unwrap();
+         for (index, label) in labels.iter().enumerate() {
+-            assert_eq!(depths[label], labels.len() - index);
++            assert_eq!(depths[label.as_str()], labels.len() - index);
+         }
+     }
+ }
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+@@ -1,6 +1,7 @@
+-use std::collections::{BTreeMap, HashMap};
++use std::collections::BTreeMap;
+ use std::sync::{Arc, Mutex, PoisonError};
+ 
++use rustc_hash::FxHashMap;
+ use struo_core::{EvictableCache, ResourcePermit, ResourcePool};
+ 
+ use super::AvailableInput;
+@@ -14,8 +15,8 @@
+ #[derive(Debug)]
+ pub(super) struct DefinitionInputs {
+     resources: Arc<ResourcePool>,
+-    groups: HashMap<String, usize>,
+-    entries: Mutex<HashMap<Vec<String>, Arc<Entry>>>,
++    groups: FxHashMap<String, usize>,
++    entries: Mutex<FxHashMap<Vec<String>, Arc<Entry>>>,
+ }
+ 
+ impl DefinitionInputs {
+@@ -32,7 +33,7 @@
+                 .enumerate()
+                 .map(|(i, id)| (id, i / 32))
+                 .collect(),
+-            entries: Mutex::new(HashMap::new()),
++            entries: Mutex::new(FxHashMap::default()),
+         });
+         cache
+             .resources

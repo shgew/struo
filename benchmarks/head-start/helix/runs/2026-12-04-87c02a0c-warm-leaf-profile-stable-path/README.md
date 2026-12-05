@@ -1,0 +1,3 @@
+# PATH-only profiling correction
+
+This attempt restores PATH but remains confounded by three profiler-added variables: DEBUGINFOD_URLS, PERF_BUILDID_DIR and PREFIX. Struo rejects the full-environment observation fingerprint. Four builds succeed, then the runner's settled-graph guard raises AssertionError and stops the attempt. It restores the edited source in finally. Timings are excluded from the warm-path diagnosis. The adjacent stable-env run removes the three additions, verifies full child-environment equality and collects the corrected profiles. This failed attempt and its raw outputs/logs remain retained.

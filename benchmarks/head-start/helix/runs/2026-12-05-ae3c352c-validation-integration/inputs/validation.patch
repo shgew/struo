@@ -1,0 +1,294 @@
+From 7af3c880aeef8ce4ee632513b737b06c1488fd4f Mon Sep 17 00:00:00 2001
+From: Amp <amp@ampcode.com>
+Date: Sat, 5 Dec 2026 09:35:56 +0000
+Subject: [PATCH] perf(graph): validate only what a deferred expansion changes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+After the first expansion in a run, a later expansion validates the targets
+it adds or replaces, their dependents, and the targets it makes reachable,
+resolving references against the whole graph without cloning it. On a
+fresh Helix consumer this cuts readlink calls from 2.75M to 1.29M and the
+unchanged build from 7.68 s to 6.75 s.
+
+Amp-Thread-ID: https://ampcode.com/threads/T-01a241cb-0272-7101-9781-b03c61593a51
+Co-authored-by: Pedro Piñera Buendía <pedro@tuist.dev>
+---
+ .../graph/analysis/scheduler/deferred.rs      | 28 ++++++++++-
+ .../scheduler/deferred/publication_tests.rs   |  1 +
+ .../scheduler/deferred/readiness_tests.rs     |  1 +
+ crates/struo-cli/tests/deferred_graph.rs      | 18 +++++++
+ .../src/analysis/engine/deferred_graph.rs     | 17 +++++++
+ .../struo-frontend/src/workspace_validator.rs | 49 ++++++++++++-------
+ 6 files changed, 94 insertions(+), 20 deletions(-)
+
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
+index 6a49c395..ce4ca373 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
+@@ -35,6 +35,8 @@ struct DeferredState {
+     active: HashSet<String>,
+     expanded: HashMap<String, Digest>,
+     expanding: HashSet<String>,
++    /// Whether every reachable target has passed validation against `targets`.
++    validated: bool,
+ }
+ 
+ impl BuildScheduler<'_> {
+@@ -68,6 +70,7 @@ impl BuildScheduler<'_> {
+                 .expect("completed expansions lock")
+                 .clone(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         validate_keys(&state.targets)?;
+         loop {
+@@ -287,12 +290,29 @@ impl DeferredState {
+         )?;
+         let graph = candidate
+             .values()
+-            .map(|target| target.as_ref().clone())
++            .map(|target| (target.label.id.as_str(), target.as_ref()))
++            .collect::<BTreeMap<_, _>>();
++        // Once the reachable graph holds, an expansion can change the
++        // diagnostics only of the targets it adds or replaces, of the targets
++        // that depend on those, and of the targets it makes reachable; any
++        // cycle it closes passes through one of the targets it adds.
++        let checked = graph
++            .values()
++            .copied()
++            .filter(|target| {
++                let id = &target.label.id;
++                !self.validated
++                    || additions.contains_key(id)
++                    || (next_reachable.contains(id) && !self.reachable.contains(id))
++                    || target
++                        .dependency_ids()
++                        .any(|dependency| additions.contains_key(dependency))
++            })
+             .collect::<Vec<_>>();
+         if let Some(diagnostic) = scheduler
+             .context
+             .analyzer
+-            .validate_graph(&scheduler.context.workspace, &graph)
++            .validate_targets(&scheduler.context.workspace, &graph, &checked)
+             .into_iter()
+             .find(|diagnostic| {
+                 diagnostic
+@@ -303,6 +323,9 @@ impl DeferredState {
+         {
+             return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
+         }
++        drop(checked);
++        drop(graph);
++        self.validated = true;
+         self.targets = candidate;
+         self.expanded.insert(key.clone(), fingerprint);
+         anyhow::ensure!(
+@@ -602,6 +625,7 @@ project = target_kind(resolver = _seed)
+             active: HashSet::from(["right".into()]),
+             expanded: HashMap::new(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         let mut scheduler = BuildScheduler::new(
+             "first",
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs
+index 44804f5d..5997a8b9 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs
+@@ -73,6 +73,7 @@ project = target_kind(resolver = _seed)
+             active: HashSet::from(["right".into()]),
+             expanded: HashMap::new(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         let mut scheduler = BuildScheduler::new(
+             "product",
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs
+index 5cbd6c4d..8b5f50b0 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs
+@@ -63,6 +63,7 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
+             active: HashSet::new(),
+             expanded: HashMap::new(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         let mut scheduler = BuildScheduler::new(
+             "dependencies",
+diff --git a/crates/struo-cli/tests/deferred_graph.rs b/crates/struo-cli/tests/deferred_graph.rs
+index e3e8a920..44a7349f 100644
+--- a/crates/struo-cli/tests/deferred_graph.rs
++++ b/crates/struo-cli/tests/deferred_graph.rs
+@@ -1151,6 +1151,24 @@ fn an_expansion_must_fulfill_every_typed_promise() {
+         .contains("did not fulfill promised target `shared`"));
+ }
+ 
++#[test]
++fn a_later_expansion_validates_the_targets_it_makes_reachable() {
++    let workspace = Workspace::new(&CONVERGENCE.replace(
++        "\"kind\": \"product\", \"deps\": ctx[\"after\"]",
++        "\"kind\": \"product\", \"deps\": ctx[\"after\"] + [\"unrelated\"]",
++    ));
++    let manifest = workspace.text("struo.toml")
++        + "\n[[target]]\nname = \"unrelated\"\nkind = \"record\"\nsrcs = [\"missing.json\"]\nattrs = { source = \"missing.json\" }\n";
++    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
++    let output = workspace.invoke(&["build", "app"]);
++    assert!(!output.status.success());
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    assert!(
++        stderr.contains("for target `unrelated`: source pattern matches no files"),
++        "{stderr}"
++    );
++}
++
+ #[test]
+ fn queries_never_present_unresolved_promises_as_a_complete_graph() {
+     let workspace = Workspace::new(CONVERGENCE);
+diff --git a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+index 768a27ac..00c385c1 100644
+--- a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
++++ b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+@@ -15,6 +15,23 @@ impl AnalysisEngine {
+         )
+     }
+ 
++    /// Validate only `checked`, resolving its references against `targets`,
++    /// so a caller that knows the rest of a graph already holds pays for what
++    /// changed rather than for the whole graph.
++    pub fn validate_targets(
++        &self,
++        workspace: &Path,
++        targets: &std::collections::BTreeMap<&str, &GraphTarget>,
++        checked: &[&GraphTarget],
++    ) -> Vec<Diagnostic> {
++        crate::workspace_validator::validate_targets(
++            workspace,
++            targets,
++            checked,
++            &self.compiled.target_kind_schemas,
++        )
++    }
++
+     pub fn expand_graph(
+         &self,
+         workspace: &Path,
+diff --git a/crates/struo-frontend/src/workspace_validator.rs b/crates/struo-frontend/src/workspace_validator.rs
+index cfd3d3d9..b05a4802 100644
+--- a/crates/struo-frontend/src/workspace_validator.rs
++++ b/crates/struo-frontend/src/workspace_validator.rs
+@@ -24,22 +24,35 @@ pub(crate) fn validate_graph(
+     graph: &[GraphTarget],
+     schemas: &[TargetKindSchema],
+ ) -> Vec<Diagnostic> {
+-    let mut diagnostics = graph
+-        .iter()
+-        .flat_map(|target| target.diagnostics.clone())
+-        .collect::<Vec<_>>();
+     let targets = graph
+         .iter()
+         .map(|target| (target.label.id.as_str(), target))
+         .collect::<BTreeMap<_, _>>();
++    let checked = graph.iter().collect::<Vec<_>>();
++    validate_targets(workspace, &targets, &checked, schemas)
++}
+ 
+-    validate_unique_ids(graph, &mut diagnostics);
+-    validate_target_schemas(graph, schemas, &mut diagnostics);
+-    validate_target_attributes(graph, schemas, &targets, &mut diagnostics);
+-    validate_dependencies(graph, schemas, &targets, &mut diagnostics);
+-    validate_visibility(graph, &targets, &mut diagnostics);
+-    validate_sources(workspace, graph, &mut diagnostics);
+-    validate_cycles(graph, &targets, &mut diagnostics);
++/// The diagnostics of the `checked` targets, resolving every reference they
++/// make against `targets`. Cycles are reported when one passes through a
++/// checked target.
++pub(crate) fn validate_targets(
++    workspace: &Path,
++    targets: &BTreeMap<&str, &GraphTarget>,
++    checked: &[&GraphTarget],
++    schemas: &[TargetKindSchema],
++) -> Vec<Diagnostic> {
++    let mut diagnostics = checked
++        .iter()
++        .flat_map(|target| target.diagnostics.clone())
++        .collect::<Vec<_>>();
++
++    validate_unique_ids(checked, &mut diagnostics);
++    validate_target_schemas(checked, schemas, &mut diagnostics);
++    validate_target_attributes(checked, schemas, targets, &mut diagnostics);
++    validate_dependencies(checked, schemas, targets, &mut diagnostics);
++    validate_visibility(checked, targets, &mut diagnostics);
++    validate_sources(workspace, checked, &mut diagnostics);
++    validate_cycles(checked, targets, &mut diagnostics);
+     diagnostics.sort_by(|left, right| {
+         (&left.target, &left.attribute, &left.code, &left.message).cmp(&(
+             &right.target,
+@@ -53,7 +66,7 @@ pub(crate) fn validate_graph(
+ }
+ 
+ fn validate_target_attributes(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+@@ -134,7 +147,7 @@ fn target_attribute_values(value: &AttrValue) -> Vec<&str> {
+ }
+ 
+ fn validate_target_schemas(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+@@ -172,7 +185,7 @@ fn validate_target_schemas(
+     }
+ }
+ 
+-fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
++fn validate_unique_ids(graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+     let mut seen = BTreeSet::new();
+     for target in graph {
+         if !seen.insert(target.label.id.as_str()) {
+@@ -190,7 +203,7 @@ fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>)
+ }
+ 
+ fn validate_dependencies(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+@@ -414,7 +427,7 @@ fn validate_dependency_role(
+ }
+ 
+ fn validate_visibility(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+@@ -549,7 +562,7 @@ fn visibility_repair_for(consumer: &GraphTarget) -> String {
+     }
+ }
+ 
+-fn validate_sources(workspace: &Path, graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
++fn validate_sources(workspace: &Path, graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+     for target in graph {
+         for source in &target.srcs {
+             let package = if source.starts_with(".struo/") {
+@@ -600,7 +613,7 @@ fn source_diagnostic(target: &GraphTarget, source: &str, message: &str) -> Diagn
+ }
+ 
+ fn validate_cycles(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+-- 
+2.43.0
+

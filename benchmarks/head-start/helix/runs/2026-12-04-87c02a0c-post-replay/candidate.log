@@ -1,0 +1,88 @@
+prime 1 cargo: 4.818050s status=0
+prime 1 struo: 9.167317s status=0
+unchanged 1 cargo: 0.106969s status=0
+unchanged 1 struo: 0.011978s status=0
+unchanged 2 struo: 0.013014s status=0
+unchanged 2 cargo: 0.102994s status=0
+unchanged 3 cargo: 0.105557s status=0
+unchanged 3 struo: 0.013282s status=0
+unchanged 4 struo: 0.012834s status=0
+unchanged 4 cargo: 0.110518s status=0
+unchanged 5 cargo: 0.109534s status=0
+unchanged 5 struo: 0.012067s status=0
+unchanged 6 struo: 0.012036s status=0
+unchanged 6 cargo: 0.110451s status=0
+unchanged 7 cargo: 0.103511s status=0
+unchanged 7 struo: 0.012897s status=0
+unchanged 8 struo: 0.015624s status=0
+unchanged 8 cargo: 0.125109s status=0
+unchanged 9 cargo: 0.119608s status=0
+unchanged 9 struo: 0.014822s status=0
+unchanged 10 struo: 0.012615s status=0
+unchanged 10 cargo: 0.118983s status=0
+unchanged 11 cargo: 0.114105s status=0
+unchanged 11 struo: 0.013891s status=0
+unchanged 12 struo: 0.011936s status=0
+unchanged 12 cargo: 0.115775s status=0
+unchanged 13 cargo: 0.123211s status=0
+unchanged 13 struo: 0.012676s status=0
+unchanged 14 struo: 0.011594s status=0
+unchanged 14 cargo: 0.119875s status=0
+unchanged 15 cargo: 0.115000s status=0
+unchanged 15 struo: 0.011931s status=0
+unchanged 16 struo: 0.011495s status=0
+unchanged 16 cargo: 0.128278s status=0
+unchanged 17 cargo: 0.109638s status=0
+unchanged 17 struo: 0.012976s status=0
+unchanged 18 struo: 0.013734s status=0
+unchanged 18 cargo: 0.114039s status=0
+unchanged 19 cargo: 0.105730s status=0
+unchanged 19 struo: 0.013720s status=0
+unchanged 20 struo: 0.014661s status=0
+unchanged 20 cargo: 0.117528s status=0
+leaf 1 cargo: 2.218636s status=0
+leaf 1 struo: 3.816706s status=0
+leaf 2 struo: 2.788255s status=0
+leaf 2 cargo: 1.787418s status=0
+leaf 3 cargo: 2.030729s status=0
+leaf 3 struo: 2.844658s status=0
+leaf 4 struo: 2.697344s status=0
+leaf 4 cargo: 2.215712s status=0
+leaf 5 cargo: 2.485846s status=0
+leaf 5 struo: 2.903445s status=0
+leaf 6 struo: 2.830603s status=0
+leaf 6 cargo: 2.034562s status=0
+leaf 7 cargo: 1.917215s status=0
+leaf 7 struo: 2.613335s status=0
+leaf 8 struo: 2.842805s status=0
+leaf 8 cargo: 1.936662s status=0
+leaf 9 cargo: 1.891223s status=0
+leaf 9 struo: 2.554253s status=0
+leaf 10 struo: 2.747521s status=0
+leaf 10 cargo: 2.137660s status=0
+leaf 11 cargo: 1.979239s status=0
+leaf 11 struo: 2.639343s status=0
+leaf 12 struo: 2.641256s status=0
+leaf 12 cargo: 2.315297s status=0
+leaf 13 cargo: 2.363771s status=0
+leaf 13 struo: 2.435832s status=0
+leaf 14 struo: 2.612323s status=0
+leaf 14 cargo: 2.190426s status=0
+leaf 15 cargo: 2.040867s status=0
+leaf 15 struo: 3.083542s status=0
+leaf 16 struo: 2.841452s status=0
+leaf 16 cargo: 2.285333s status=0
+leaf 17 cargo: 2.174209s status=0
+leaf 17 struo: 2.745013s status=0
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-post-replay/run.py", line 149, in <module>
+    main()
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-post-replay/run.py", line 101, in main
+    pair(scenario, round_)
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-post-replay/run.py", line 50, in pair
+    outputs = [measure(scenario, round_, tool, index + 1) for index, tool in enumerate(order)]
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-04-87c02a0c-post-replay/run.py", line 28, in measure
+    assert shutil.disk_usage(path).free > 800 * 1024**2, f"Disk safety stop: {path}"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Disk safety stop: /home/user/helix-benchmark-state/cache/struo

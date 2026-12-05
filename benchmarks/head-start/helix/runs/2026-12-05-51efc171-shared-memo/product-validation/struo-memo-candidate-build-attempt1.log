@@ -1,0 +1,56 @@
+[1m[92m   Compiling[0m struo-frontend v0.0.0 (/home/user/struo-memo-source/crates/struo-frontend)
+[1m[92m   Compiling[0m struo-cli v0.0.0 (/home/user/struo-memo-source/crates/struo-cli)
+[1m[91merror[E0364][0m[1m: `current` is private, and cannot be re-exported[0m
+  [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/analysis_memo.rs:31:16
+   [1m[94m|[0m
+[1m[94m31[0m [1m[94m|[0m pub(super) use executable_identity::current as current_executable_identity;
+   [1m[94m|[0m                [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m|[0m
+[1m[92mnote[0m: consider marking `current` as `pub` in the imported module
+  [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/analysis_memo.rs:31:16
+   [1m[94m|[0m
+[1m[94m31[0m [1m[94m|[0m pub(super) use executable_identity::current as current_executable_identity;
+   [1m[94m|[0m                [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[91merror[E0603][0m[1m: function import `current_executable_identity` is private[0m
+  [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/deferred_replay.rs:12:28
+   [1m[94m|[0m
+[1m[94m12[0m [1m[94m|[0m use super::{analysis_memo::current_executable_identity, BuildOutcome};
+   [1m[94m|[0m                            [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mprivate function import[0m
+   [1m[94m|[0m
+[1m[92mnote[0m: the function import `current_executable_identity` is defined here...
+  [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/analysis_memo.rs:31:16
+   [1m[94m|[0m
+[1m[94m31[0m [1m[94m|[0m pub(super) use executable_identity::current as current_executable_identity;
+   [1m[94m|[0m                [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1m[92mnote[0m: ...and refers to the function `current` which is defined here
+  [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs:5:1
+   [1m[94m|[0m
+[1m[94m 5[0m [1m[94m|[0m pub(super) fn current() -> Option<String> {
+   [1m[94m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[91merror[E0603][0m[1m: function import `current_executable_identity` is private[0m
+   [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis.rs:354:45
+    [1m[94m|[0m
+[1m[94m354[0m [1m[94m|[0m         let resolution_key = analysis_memo::current_executable_identity().and_then(|identity| {
+    [1m[94m|[0m                                             [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mprivate function import[0m
+    [1m[94m|[0m
+[1m[92mnote[0m: the function import `current_executable_identity` is defined here...
+   [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/analysis_memo.rs:31:16
+    [1m[94m|[0m
+[1m[94m 31[0m [1m[94m|[0m pub(super) use executable_identity::current as current_executable_identity;
+    [1m[94m|[0m                [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1m[92mnote[0m: ...and refers to the function `current` which is defined here
+   [1m[94m--> [0mcrates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs:5:1
+    [1m[94m|[0m
+[1m[94m  5[0m [1m[94m|[0m pub(super) fn current() -> Option<String> {
+    [1m[94m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[1m[96mhelp[0m: import `current_executable_identity` directly
+    [1m[94m|[0m
+[1m[94m354[0m [91m- [0m        let resolution_key = [91manalysis_memo::current_executable_identity[0m().and_then(|identity| {
+[1m[94m354[0m [92m+ [0m        let resolution_key = [92mexecutable_identity::current_executable_identity[0m().and_then(|identity| {
+    [1m[94m|[0m
+
+[1mSome errors have detailed explanations: E0364, E0603.[0m
+[1mFor more information about an error, try `rustc --explain E0364`.[0m
+[1m[91merror[0m: could not compile `struo-cli` (bin "struo") due to 3 previous errors

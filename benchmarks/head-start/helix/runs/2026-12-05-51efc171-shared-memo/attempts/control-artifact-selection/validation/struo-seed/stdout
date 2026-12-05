@@ -1,0 +1,10 @@
+struo: build cargo (cargo_workspace) cache hit, exit=0
+outputs: none
+struo: build cargo_leaf_unit_tests (rust_test) cache miss, exit=0
+outputs: binary
+paths:
+  .struo/out/cargo_leaf_unit_tests/deps/leaf
+struo: build cargo_memo_probe_bin_memo_probe_unit_tests (rust_test) cache miss, exit=0
+outputs: binary
+paths:
+  .struo/out/cargo_memo_probe_bin_memo_probe_unit_tests/deps/memo-probe

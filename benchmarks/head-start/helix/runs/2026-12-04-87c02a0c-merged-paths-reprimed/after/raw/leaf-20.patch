@@ -1,0 +1,70 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index af4312dc8..e3e1229fb 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -15,3 +15,6 @@ rustflags = ["--cfg", "tokio_unstable", "-C", "target-feature=-crt-static"]
+ xtask = "run --package xtask --"
+ integration-test = "test --features integration --profile integration --workspace --test integration"
+ 
++
++[env]
++HELIX_DISABLE_AUTO_GRAMMAR_BUILD = "1"
+diff --git a/Cargo.toml b/Cargo.toml
+index 3a8bfd9a4..6056bf4ad 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -72,3 +72,6 @@ repository = "https://github.com/helix-editor/helix"
+ homepage = "https://helix-editor.com"
+ license = "MPL-2.0"
+ rust-version = "1.90"
++
++[profile.dev]
++debug = 0
+diff --git a/helix-term/src/commands.rs b/helix-term/src/commands.rs
+index aa5392037..9499dc4bb 100644
+--- a/helix-term/src/commands.rs
++++ b/helix-term/src/commands.rs
+@@ -7269,3 +7269,43 @@ fn lsp_or_syntax_workspace_symbol_picker(cx: &mut Context) {
+         syntax_workspace_symbol_picker(cx);
+     }
+ }
++
++// merged-paths-reprimed-20261204-after-leaf-novel-1
++
++// merged-paths-reprimed-20261204-after-leaf-novel-2
++
++// merged-paths-reprimed-20261204-after-leaf-novel-3
++
++// merged-paths-reprimed-20261204-after-leaf-novel-4
++
++// merged-paths-reprimed-20261204-after-leaf-novel-5
++
++// merged-paths-reprimed-20261204-after-leaf-novel-6
++
++// merged-paths-reprimed-20261204-after-leaf-novel-7
++
++// merged-paths-reprimed-20261204-after-leaf-novel-8
++
++// merged-paths-reprimed-20261204-after-leaf-novel-9
++
++// merged-paths-reprimed-20261204-after-leaf-novel-10
++
++// merged-paths-reprimed-20261204-after-leaf-novel-11
++
++// merged-paths-reprimed-20261204-after-leaf-novel-12
++
++// merged-paths-reprimed-20261204-after-leaf-novel-13
++
++// merged-paths-reprimed-20261204-after-leaf-novel-14
++
++// merged-paths-reprimed-20261204-after-leaf-novel-15
++
++// merged-paths-reprimed-20261204-after-leaf-novel-16
++
++// merged-paths-reprimed-20261204-after-leaf-novel-17
++
++// merged-paths-reprimed-20261204-after-leaf-novel-18
++
++// merged-paths-reprimed-20261204-after-leaf-novel-19
++
++// merged-paths-reprimed-20261204-after-leaf-novel-20

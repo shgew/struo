@@ -1,0 +1,74 @@
+diff --git a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+index 768a27ac..c51377fe 100644
+--- a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
++++ b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+@@ -24,6 +24,9 @@ impl AnalysisEngine {
+         self.validate_loading_resource_pool()?;
+         let expansion = target.deferred.as_ref().context("target is not deferred")?;
+         let implementation = &expansion.request.implementation;
++        let profile_directory =
++            std::env::var_os("STRUO_EXPANSION_PROFILE").map(std::path::PathBuf::from);
++        let profile_started = std::time::Instant::now();
+         let mut store = AnalysisStore::with_host_cache(
+             workspace.to_path_buf(),
+             expansion.owner.package.clone(),
+@@ -41,6 +44,9 @@ impl AnalysisEngine {
+                     .with_context(|| format!("reading graph expander `{implementation}`"))?;
+                 let callback = module.heap().access_owned_frozen_value(&callback);
+                 let mut eval = Evaluator::new(&module);
++                if profile_directory.is_some() {
++                    eval.enable_profile(&starlark::eval::ProfileMode::TimeFlame)?;
++                }
+                 let mut context = inputs.clone();
+                 context["args"] = expansion.request.args.clone();
+                 context["after"] = serde_json::to_value(&expansion.request.after)?;
+@@ -49,16 +55,47 @@ impl AnalysisEngine {
+                 context["configuration"] = serde_json::to_value(&self.configuration)?;
+                 let callback_context = json_to_value(eval.heap(), &context);
+                 drop(context);
++                let prepared = profile_started.elapsed();
++                let evaluation_started = std::time::Instant::now();
+                 let returned = eval
+                     .eval_function(callback, &[callback_context], &[])
+                     .map_err(|error| analysis_failure(target, "deferred", &error.to_string()))?;
++                let evaluation = evaluation_started.elapsed();
++                let conversion_started = std::time::Instant::now();
+                 let raw = value_to_json(returned);
+-                crate::resolution::deferred_output(
++                let converted = conversion_started.elapsed();
++                let resolution_started = std::time::Instant::now();
++                let result = crate::resolution::deferred_output(
+                     expansion,
+                     raw,
+                     &self.compiled.target_kind_schemas,
+                 )
+-                .map_err(anyhow::Error::new)
++                .map_err(anyhow::Error::new);
++                let resolution = resolution_started.elapsed();
++                if let Some(directory) = &profile_directory {
++                    static NEXT: std::sync::atomic::AtomicUsize =
++                        std::sync::atomic::AtomicUsize::new(0);
++                    let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    std::fs::create_dir_all(directory)?;
++                    std::fs::write(
++                        directory.join(format!("{index:04}.stacks")),
++                        eval.gen_profile()
++                            .map_err(|error| anyhow!(error.to_string()))?
++                            .gen_flame_data()
++                            .map_err(|error| anyhow!(error.to_string()))?
++                            .unwrap(),
++                    )?;
++                    std::fs::write(
++                        directory.join(format!("{index:04}.json")),
++                        serde_json::to_vec(&serde_json::json!({
++                            "implementation": implementation, "target": target.label.id,
++                            "prepared_seconds": prepared.as_secs_f64(), "evaluation_seconds": evaluation.as_secs_f64(),
++                            "conversion_seconds": converted.as_secs_f64(), "resolution_seconds": resolution.as_secs_f64(),
++                            "targets": result.as_ref().map(|targets| targets.len()).unwrap_or(0),
++                        }))?,
++                    )?;
++                }
++                result
+             })
+         });
+         let targets = result?;

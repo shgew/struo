@@ -1,0 +1,69 @@
+Fri Dec  4 18:40:02 UTC 2026
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda         20G   11G  8.4G  56% /
+tmpfs           7.9G  4.4G  3.5G  57% /dev/shm
+MemTotal:       16399960 kB
+MemFree:         5533184 kB
+MemAvailable:    6695920 kB
+Buffers:          151772 kB
+Cached:          6891492 kB
+SwapCached:            0 kB
+Active:          5558200 kB
+Inactive:        1834036 kB
+Active(anon):    4270616 kB
+Inactive(anon):  1801216 kB
+Active(file):    1287584 kB
+Inactive(file):    32820 kB
+Unevictable:           4 kB
+Mlocked:               0 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Zswap:                 0 kB
+Zswapped:              0 kB
+Dirty:                28 kB
+Writeback:             0 kB
+AnonPages:        349100 kB
+Mapped:            39624 kB
+Shmem:           5722856 kB
+KReclaimable:     180000 kB
+Slab:             262236 kB
+SReclaimable:     180000 kB
+SUnreclaim:        82236 kB
+KernelStack:        4456 kB
+PageTables:         7308 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:     8199980 kB
+Committed_AS:    6175584 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:        9292 kB
+VmallocChunk:          0 kB
+Percpu:             3392 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:         0 kB
+FilePmdMapped:         0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:      188416 kB
+DirectMap2M:     9248768 kB
+DirectMap1G:     9437184 kB
+  PID COMMAND         %CPU   RSS
+17995 amp             15.2 291728
+27350 kworker/u32:2-e  0.5     0
+ 8096 kworker/u32:3-e  0.3     0
+32404 kworker/u32:0-e  0.2     0
+  115 kcompactd0       0.2     0
+  433 sbx-agent        0.1  3640
+31172 amp              0.1 76624
+  451 jbd2/vdb-8       0.0     0
+  189 kswapd0          0.0     0
+   45 ksoftirqd/6      0.0     0
+   13 ksoftirqd/0      0.0     0

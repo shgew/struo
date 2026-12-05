@@ -1,0 +1,23 @@
+{
+  "scenario": "on-after-core",
+  "round": 4,
+  "tool": "struo",
+  "order": 1,
+  "seconds": 4.781290771000386,
+  "status": 0,
+  "started": 1796298122.399527,
+  "argv": [
+    "taskset",
+    "-c",
+    "0-7",
+    "/home/user/helix-benchmark-state/struo",
+    "--cpu-limit",
+    "8",
+    "--memory-limit",
+    "6GiB",
+    "build",
+    "cargo_helix_term_bin_hx",
+    "--quiet"
+  ],
+  "cwd": "/home/user/helix-benchmark-state/work"
+}

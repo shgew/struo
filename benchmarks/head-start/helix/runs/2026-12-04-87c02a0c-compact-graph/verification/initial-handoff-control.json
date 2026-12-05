@@ -1,0 +1,14 @@
+[
+  {
+    "tool": "baseline",
+    "binary": "/home/user/helix-benchmark-state/struo-complete-inputs",
+    "status": 0,
+    "executed": "ranran"
+  },
+  {
+    "tool": "candidate",
+    "binary": "/dev/shm/struo-compact-target/release/struo",
+    "status": 0,
+    "executed": "ranran"
+  }
+]

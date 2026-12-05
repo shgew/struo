@@ -1,0 +1,7 @@
+{
+  "builds": 12,
+  "output_pairs_match": true,
+  "source_restored": true,
+  "binary_unchanged": true,
+  "source_hashes_unchanged": true
+}

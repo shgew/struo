@@ -1,0 +1,2 @@
+[ perf record: Woken up 205 times to write data ]
+[ perf record: Captured and wrote 51.919 MB /dev/shm/struo-post-replay-profiles/leaf-2-cargo.data (800 samples) ]

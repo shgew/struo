@@ -1,0 +1,12 @@
+{
+  "source_files_verified": 23,
+  "candidate_binary_unchanged": true,
+  "temporary_build_target_removed": true,
+  "main_and_control_builds": 438,
+  "interrupted_builds": 76,
+  "matching_output_pairs": 257,
+  "semantic_changes_and_reverts": 15,
+  "normal_release_sha256": "341192bff312ed7d2a869f3c8a7ab38b07a1c36999245422a772415fcc4563ea",
+  "later_test_build_emitted_sha256": "124293425709ecc29c1cd8016fe1a31d26a4f106f11a2a4fac089dad57959626",
+  "scope": "Source snapshot tests and separate pinned normal-release benchmark/artifact controls"
+}

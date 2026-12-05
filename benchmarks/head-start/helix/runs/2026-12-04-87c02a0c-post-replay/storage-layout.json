@@ -1,0 +1,202 @@
+{
+  "archive": "/home/user/helix-benchmark-state/retained-diagnostics/compact-leaf-profiles.tar.gz",
+  "sha256": "69979a8a304b3de2918e6cf3205254da267bd50fece0a0cfe37396633e7e62bd",
+  "files_verified": 13,
+  "reason": "Lossless local compression of inactive raw stack-memory captures before further benchmarks; no active compiler/cache/output paths changed",
+  "inactive_workspace_archive": {
+    "path": "/home/user/helix-benchmark-state/retained-diagnostics/inactive-workspace-evidence.tar.gz",
+    "sha256": "8629dfbb4ef2e08ec88ef281b7ce870e0a6ea18205e542dcab0dc155469fa428",
+    "files_verified": 9876,
+    "active_paths_changed": false
+  },
+  "graph_profiles_archive": {
+    "path": "/home/user/helix-benchmark-state/retained-diagnostics/graph-loading-profiles.tar.gz",
+    "sha256": "fb91cf3ec08e9f412bc4ce7c85d8ce076b84174fadc5c9565ee3af7d9aa22362",
+    "files_verified": 14
+  },
+  "inactive_artifact_relocations": [
+    {
+      "logical": ".amp/in/artifacts/helix-cache-mountains",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-cache-mountains",
+      "file_hashes": {
+        "race-0-mid.jpg": "0d710470c97deda493967fc7480f9dd4bea4c9030c2db6924b85afd38bdae4d6",
+        "render-info.json": "0ba6ce9e666bba8de2646d247e1101d3afb0c31eb0c4afe936f7305890c74059",
+        "conditions.jpg": "2f06b15b69363905eb6c9f6f6175c7afa36c9b03124d540321692891214d0570",
+        "clock-checks.json": "72453b3d076fa8f42825e83c8f9171a1f0295b06c7b255ff1e02e500705e88d6",
+        "ffmpeg-range-360-450.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "video-check.json": "c8f1ae87e22b37ec3f8eb3b7e94401fd5d1db8b8d7f21d333b0b2a8cf7d880d5",
+        "ffmpeg-1.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "end-card.jpg": "6f4cc4ad975b70328157566533f75fbd2cd0cd336907c6b6a5899490259a704a",
+        "handover-leaf-final.jpg": "33a8feb839b849dd17040fd89646ab0118084ba665bd99814d902d593dcc111c",
+        "race-1-finish.jpg": "05c94d8fee85563aca8719f2acf634c5d7a4973d676492c90efd0578e76f9b06",
+        "range-360-450.json": "319b7570aa3f19f4f47fa33180ffdd77b03b5bc7cc02b27a07902add0143849a",
+        "race-1-mid.jpg": "34ef4ffb571ea0cf0e70bbc49211ab7ce975c6340965066f89b99772090514c5",
+        "aerial.jpg": "7f7b9e0fc20c64e2626c17a668a8bd22af7361fa909ea75f1f6d65787d7155a8",
+        "helix-cache-mountains.mp4": "b13902ebc72b410fb2341b03048c5579b48ba0a198f13835d9ca1de09b2839d9",
+        "range-720-870.json": "f808c348c85ab4f8835b56c660e0a9843de59df31a0a36e755b5b308e18e2118",
+        "race-2-mid.jpg": "cda5241fdf29ca61f47e2fea957487323ffa0e09f743740c76acb7b5b63b9680",
+        "label-checks.json": "e5cc8db90ea83f76365a41a223133c552a62b1c7e99d3186a78acf558717f917",
+        "poster-final.jpg": "c181181f3b6357f2a53b4dd4607a003e2b3c3b21899a9ce5dce87e821322f3a9",
+        "part-0.json": "9e931adc43473a04b8f0984824e3f62c9245d0529f2a129c236d8c112b7f8afb",
+        "ffmpeg-range-720-870.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "opening.jpg": "d3c79eff2929195a7b62794cb78b689cf7a9a27739f4f7b7ed11565bda595e42",
+        "source-evidence.tar.gz": "6ee3d5b802255ea03d8c0a70e387675821c0c0760b66d1ed35601cec04318545",
+        "conditions-final.jpg": "a831e7db1b7b8f2070905a224706a5fd960305b658cff6fc177531ba8e9443cf",
+        "part-2.json": "51bf754375e7b6cdc5ad2a9fb96342e60d2616f48796bf99eda0ce757f4d5539",
+        "race-0-finish.jpg": "19342afc5996e4307fe4fefbbddf6b4f3ccfb7cf8dab4fb75f34a106b0c8cc98",
+        "label-visibility.json": "efed936d2faf64f278628bc02f4dc25d480c119305eafaf3d87b164165c5ef59",
+        "handover-core-final.jpg": "0f652e271fe3321e1ab5a69fff55de06a523c73857a16620ff7b543bafce7f96",
+        "handover-fix.patch": "1b921c2359d5d055d7e80329f9c335bbc8547997bfce3e8da767b787cc2ffd41",
+        "ffmpeg-0.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ffmpeg-2.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "render-base-info.json": "520b526b85b986846f64108a1c573386ef6e2621fffffdfc90bcad57b40d9970",
+        "helix-cache-mountains-review.mp4": "86f274f8f7cd522e9f4f553bbc0bb427ae97e3cfaef0b83fe39f8c2505fb3aff",
+        "race-2-finish.jpg": "07f878dcf39ed69a01c7ad87f83a63e8f818b7ff2a53eb9c85f005d5c2d158c9",
+        "part-1.json": "f2ee5341bc8549a52942c148f6510b7334798a08c4ab8380dab3ad262f42f722"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-recovery-mountains",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-recovery-mountains",
+      "file_hashes": {
+        "race-0-mid.jpg": "4945f86449e68ba09135a1500796345989af39bad41eb4464678ceb7bf75b459",
+        "render-info.json": "9bb386a95115fb99dbcf3b35adfa99db05b0db5a1adbbe1f652365f427f85fb3",
+        "conditions.jpg": "fdd9c44a00c6333df6461bacd92ef9553d8da858cb4c3f5f0c1058e354fa67ff",
+        "clock-checks.json": "5cb71e0093d2febcbdff68bd7e105b63671aad2380aa8d6259b016800a42fd88",
+        "video-check.json": "433575293c5a84924033238144b592fb46dce1450f8a8be9f7360a0ccac7e980",
+        "review-check.json": "a3dbaeca27e2f869b90b91553871cdb33ce3d350237e721517cbf102b73da9c6",
+        "end-card.jpg": "12a09a80a82b4d05b7b06cb6d16d212859362e372872eca5d1140b8ea98bc200",
+        "race-1-finish.jpg": "767bb3573bc8d58b8656f856f34ce58f1d5a39efa9079d3416cd630e28f312ee",
+        "race-1-mid.jpg": "e460ceaa950fdd2967ca346cb9a70f71f3763935a10df0c03d1ce87b9d0303ab",
+        "aerial.jpg": "8a86a9589ec525622e6762fd026c994db538bf0f2d8980c929413fc671c646fa",
+        "renderer-source.tar.gz": "591cde12a711fd5b0a93d856ca07cfd251fc230f372e28a53c8fb47bbc737be4",
+        "helix-warm-mountains.mp4": "c0cab1784889a0f7b89d8a88d661c9f273f5ddb8a1c6e66ef28c585199a541f0",
+        "race-2-mid.jpg": "882657384aa9f314da1b4470ef6d96d2eaf0263cc896380cba85f27ee9635464",
+        "part-0.json": "f6ff2cc9d1f7ddb72ab06280fc9006a046d10548bfcd2ff5336f1a097082dcc0",
+        "helix-warm-mountains-review.mp4": "ddbef0b25c985096d062df45c5bad3d5b2e8779e19105bfe68f8423b48968117",
+        "opening.jpg": "f0dc4bb9a8f57772bb0a1ac4ccfd3c1c740537e37e9195719ea51fb1a69885e4",
+        "conditions-final.jpg": "25380b1c7986847e3d42e29c1df9c32b600afbef69a9de4749d07cca3c2c13ee",
+        "part-2.json": "3a67184603c5725c0071d75b6ce9e3f53e9dfa31b9fd250926bfe4b3d961f51e",
+        "race-0-finish.jpg": "f35ecf7e8a64289fddd1cfb3c1f33d284a75a533fbd8b112907c050f8219f7b4",
+        "verification.json": "4e0ccaa528209ae3538611cbf97908ec84152620fb72b0eb16cd3f3b570d8b03",
+        "race-2-finish.jpg": "ad701965f11010149504ee3a2b4e3e9f05410cac325f42e3fcaae86bb00dbc46",
+        "part-1.json": "b5de4cbac13154ab7a6eb40c1ffb4d6a54bab52ec59d821395aacd0947788154"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-graph-loading-profile",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-graph-loading-profile",
+      "file_hashes": {
+        "evidence.tar.gz": "c6fb1ff2ec9625a914a67962bd1b42e3b4934e49bc527786fc1e9c17be0b609f"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-metadata-frontier",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-metadata-frontier",
+      "file_hashes": {
+        "evidence.tar.gz": "a2b7b16613635db3f8bfe16d2b1301b6e2996a7e66c3d51c61e27bca9b60ea2e"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-metadata-batch",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-metadata-batch",
+      "file_hashes": {
+        "evidence.tar.gz": "c79a1d0a75c0e53e1ada2b186a20f0f2bcb36e2f8aa8c484f10905c738914f3b"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-directory-reuse",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-directory-reuse",
+      "file_hashes": {
+        "evidence.tar.gz": "383e72d13d06985477ab24df33a563daa0601d22e849e5eb2358e8d107c35afd"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-published-main",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-published-main",
+      "file_hashes": {
+        "evidence.tar.gz": "0549a2c3c78ff9669e6cda8f21b0881919728ce5a3d0c9725a7c9ef852f60b7a",
+        "warm-summary.json": "8aa9eddd2932239adee9bc2a07ed43674139e17860d770b084fa3a8d16bfc579",
+        "initial-summary.json": "e0351cbb808fc0b8a246e0685a21d186ccfb0808338175926352293d9024b495",
+        "README.md": "04d5f29d4aa79f6b52c0dc40ff8b79cc73363f773f0fcb305ca3bef9458bbe62"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-expansion-work",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-expansion-work",
+      "file_hashes": {
+        "evidence.tar.gz": "67a35ac08b518fa3fa4ddab1a3728f85068ca33cded965056aad083087ee8384"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-compact-graph",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-compact-graph",
+      "file_hashes": {
+        "evidence.tar.gz": "97eb7c50ec5412c1f97a9701fdb4f0bfc12a3803ffa4a61bd3b01de0243c9549"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-compact-leaf-profile",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-compact-leaf-profile",
+      "file_hashes": {
+        "evidence.tar.gz": "0bd91efa3efcedf1ebf2b328b5538f7c529970a81b48c5160dc1f3cbcce6997e"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-cache-audit",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-cache-audit",
+      "file_hashes": {
+        "evidence.tar.gz": "850ec390cd3ecfd0cc2eac33c92c81613243d1aa139fd6f1a9b5f9a19158e6ef"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-cached-input-move",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-cached-input-move",
+      "file_hashes": {
+        "evidence.tar.gz": "2a1ebd9803cea075a0a35990cd70d4be1edb07048f16c310b17bd1d16110d2e3"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-remaining-profile",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-remaining-profile",
+      "file_hashes": {
+        "evidence.tar.gz": "58143506ec44b7d5a29f68da6eb87607746c954a2bcaa0e3bfb340f909eb876b"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-recovery",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-recovery",
+      "file_hashes": {
+        "evidence.tar.gz": "0905375df49ef098603fe4a9f8c5d8644338f32d840dca309f3ba5ec32088d20"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-warm-leaf-profile",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-warm-leaf-profile",
+      "file_hashes": {
+        "evidence.tar.gz": "d3773fd99197847c5699fa7dcd07b5291d257af44a5ff065ea837612eb1bb3f4"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-diagnosis",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-diagnosis",
+      "file_hashes": {
+        "evidence.tar.gz": "87fdbf7f11dd9d402ab3ee1c64b9a3222fc0189a5a12ecc409120472b25e3f11"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-complete-inputs",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-complete-inputs",
+      "file_hashes": {
+        "evidence.tar.gz": "43af9f7fdf8aafc3c221b01fc624c0198b2860785444efbdc5ecaa647ca6cfb8"
+      }
+    },
+    {
+      "logical": ".amp/in/artifacts/helix-warm-frontier",
+      "physical": "/home/user/helix-benchmark-state/retained-diagnostics/published-artifacts/helix-warm-frontier",
+      "file_hashes": {
+        "evidence.tar.gz": "9042069d89448ae19c4069f87d50a381888a8dcebc49a2d2abb03ad8bd4d8b85"
+      }
+    }
+  ]
+}

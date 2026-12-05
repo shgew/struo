@@ -1,0 +1,12 @@
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-334dffb7-diagnosis/clean.py", line 26, in <module>
+    driver.execute(['git', 'apply', str(OUT.parent / '2026-12-03-334dffb7-isolated-warm/setup.patch')])
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-334dffb7-isolated-warm/run.py", line 38, in execute
+    return subprocess.check_output(argv, cwd=cwd, env=ENV, stderr=subprocess.STDOUT)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['git', 'apply', '/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-03-334dffb7-isolated-warm/setup.patch']' returned non-zero exit status 1.

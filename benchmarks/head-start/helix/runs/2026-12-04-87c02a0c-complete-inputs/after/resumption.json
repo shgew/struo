@@ -1,0 +1,7 @@
+{
+  "resumed_at_utc": "2026-12-04T11:21:06.443302+00:00",
+  "initial_observations": 139,
+  "resumed_observations": 7,
+  "harness_sha256": "78c465cf196fb5350dfe0a281129cecce4b02876f7342b567384d74f9cfac061",
+  "note": "All main timing populations finished before the stop. Semantic-change pair4 spans the interruption. Resumed controls validate correctness, not a new performance population. Compiler states and active cache contents were retained; inactive diagnostic files were relocated with symlinks to provide disk headroom."
+}

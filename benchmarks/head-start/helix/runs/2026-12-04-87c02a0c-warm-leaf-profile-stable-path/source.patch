@@ -1,0 +1,139 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+index a2b4674a..928d6ad3 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+@@ -455,7 +455,7 @@ impl SourceDigestCache {
+                         || described.fingerprint.unsettled.is_some(),
+                 )
+             });
+-        if matches || (!verify_changed && (!unsettled || described.tree.is_some())) {
++        if matches || (!verify_changed && !unsettled) {
+             return matches;
+         }
+         let path = workspace.join(relative);
+diff --git a/crates/struo-frontend/prelude/cargo_graph.star b/crates/struo-frontend/prelude/cargo_graph.star
+index 28a09adf..1ae87027 100644
+--- a/crates/struo-frontend/prelude/cargo_graph.star
++++ b/crates/struo-frontend/prelude/cargo_graph.star
+@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
+         requests = {key: dict(request, git = True, key = key)}
+     else:
+         requests = {}
+-        for name in ["", request["name"]]:
++        for name in [""] + [item["name"] for item in answer["requests"]]:
+             key = _json_encode([source, name])
+             if key not in seen:
+                 requests[key] = {"source": source, "name": name}
+@@ -325,8 +325,12 @@ def cargo_graph_lower(ctx):
+     metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None if package["source"].startswith("path+") else package["source"], _graph_host_source_root = _cargo_package_root(package) if package["source"].startswith("path+") else "", _graph_share_host = not args["split_host"] and _cargo_solver_identity(package) not in variants, _graph_member_host = (args["split_host"] or _cargo_solver_identity(package) in variants) and (_cargo_solver_identity(package), "host") in units and not package.get("proc_macro", False)) for package in packages], "_struo_workspace_inputs": args["local"]["manifest_inputs"], "workspace_root": args["local"]["root"], "workspace_members": members, "workspace_default_members": [ids[_cargo_solver_identity(package)] for package in packages if package.get("workspace_member", False) and _parent_dir(package["manifest_path"]) in args["local"]["default_members"]], "resolve": {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "target")}}
+     host_metadata = dict(metadata, resolve = {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "host")})
+     original = args["ctx"]
+-    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata)
+-    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host)
++    emit_package_ids = None
++    if args.get("emit") != None:
++        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
++        emit_package_ids = {package["id"]: True for package in metadata["packages"] if (package["id"] in emitted_ids and package["id"] not in members) or (package["id"] in members and package["name"] == args["consumer"])}
++    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata, emit_package_ids = emit_package_ids)
++    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host, emit_package_ids = emit_package_ids)
+     emitted = _cargo_workspace_emit(original, resolved)
+     duplicate_counts = _cargo_duplicate_counts(metadata["packages"], {member: True for member in members})
+     by_name = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): producers.get(_cargo_solver_identity(package)) for package in metadata["packages"] if package.get("source") != None}
+@@ -335,7 +339,6 @@ def cargo_graph_lower(ctx):
+         if producer:
+             target.setdefault("dependencies", {})["source_deps"] = ["./" + producer]
+     if args.get("emit") != None:
+-        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
+         names = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): True for package in metadata["packages"] if package["id"] in emitted_ids and package["id"] not in members}
+         targets = [target for target in emitted["targets"] if target["attrs"].get("cargo_package") == args["consumer"] or target["name"].removesuffix("-host") in names]
+         for target in targets:
+diff --git a/crates/struo-frontend/prelude/cargo_solver.star b/crates/struo-frontend/prelude/cargo_solver.star
+index 8926530e..8052d223 100644
+--- a/crates/struo-frontend/prelude/cargo_solver.star
++++ b/crates/struo-frontend/prelude/cargo_solver.star
+@@ -81,7 +81,12 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
+     return "activated"
+ 
+ def _cargo_solver_state(initial):
+-    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
++    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}, "metadata": {}}
++
++def _cargo_solver_metadata_request(state):
++    requests = state["metadata"].values()
++    first = requests[0]
++    return {"status": "needs_metadata", "request": first, "requests": [request for request in requests if request["source"] == first["source"]]}
+ 
+ def _cargo_solver_result(state, budget):
+     if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
+@@ -203,6 +208,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+             state = _cargo_solver_state(initial)
+             continue
+         if not state["pending"]:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             result = _cargo_solver_result(state, budget)
+             if budget[0] < 0:
+                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -213,7 +220,13 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         request = state["pending"].pop()
+         last_request = request[2]
+         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
++            missing = {"name": last_request["name"], "source": last_request["source"]}
++            if not last_request["source"].startswith(("registry+", "sparse+")):
++                return _cargo_solver_metadata_request(state) if state["metadata"] else {"status": "needs_metadata", "request": missing, "requests": [missing]}
++            if not _cargo_solver_spend(budget, 1 + len(missing["name"]) + len(missing["source"])):
++                return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
++            state["metadata"].setdefault((missing["name"], missing["source"]), missing)
++            continue
+         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+         if candidates == None:
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -221,6 +234,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if key in bindings:
+             candidates = [p for p in candidates if p["identity"] == bindings[key]]
+         if not candidates:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+             continue
+         package = candidates.pop(0)
+@@ -244,5 +259,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if activation == "limit":
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+         if activation == "conflict":
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+     return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")
+diff --git a/crates/struo-frontend/prelude/rust.star b/crates/struo-frontend/prelude/rust.star
+index 666698bf..2f61be99 100644
+--- a/crates/struo-frontend/prelude/rust.star
++++ b/crates/struo-frontend/prelude/rust.star
+@@ -4236,7 +4236,7 @@ def _cargo_build_script_source_files(ctx, packages, workspace_member_ids, materi
+         result[consumer["id"]] = files
+     return result
+ 
+-def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False):
++def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False, emit_package_ids = None):
+     ctx = dict(ctx, _cargo_path_memo = {})
+     target_packages = metadata.get("packages") or []
+     host_packages = host_metadata.get("packages") if host_metadata != None else []
+@@ -4272,6 +4272,8 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
+     for package in packages:
+         if workspace_member_ids.get(package.get("id")):
+             continue
++        if emit_package_ids != None and package.get("id") not in emit_package_ids:
++            continue
+         target = _cargo_library_target(package)
+         if target == None:
+             continue
+@@ -4817,6 +4819,8 @@ def _cargo_workspace_emit(ctx, resolved):
+     test_roots = []
+ 
+     for package in workspace_packages:
++        if resolved.get("emit_package_ids") != None and package.get("id") not in resolved["emit_package_ids"]:
++            continue
+         source_root = _cargo_workspace_source_root(ctx, package)
+         node = nodes.get(package.get("id")) or {}
+         local_library = library_names.get(package.get("id")) or ""

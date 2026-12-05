@@ -1,0 +1,119 @@
+{
+  "no-change": {
+    "before": {
+      "n": 5,
+      "median_build": 5.408,
+      "median_total": 5.612,
+      "range_total": [
+        5.286,
+        6.202
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 5.533,
+      "median_total": 5.731000000000001,
+      "range_total": [
+        5.3229999999999995,
+        6.003
+      ]
+    },
+    "mbx": {
+      "n": 5,
+      "median_build": 0.693,
+      "median_total": 2.199,
+      "range_total": [
+        1.982,
+        3.4619999999999997
+      ]
+    },
+    "after_vs_before": {
+      "median_paired_ratio": 1.0069996216420734,
+      "wins": 1,
+      "ratio_of_medians": 1.0212045616535996
+    },
+    "after_vs_mbx": {
+      "median_paired_ratio": 2.60618462937699,
+      "wins": 0,
+      "ratio_of_medians": 2.60618462937699
+    }
+  },
+  "commit-term": {
+    "before": {
+      "n": 5,
+      "median_build": 17.029,
+      "median_total": 17.23,
+      "range_total": [
+        16.307,
+        19.490000000000002
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 17.694,
+      "median_total": 17.922,
+      "range_total": [
+        14.1,
+        21.938
+      ]
+    },
+    "mbx": {
+      "n": 5,
+      "median_build": 5.031,
+      "median_total": 6.5409999999999995,
+      "range_total": [
+        4.891,
+        7.923
+      ]
+    },
+    "after_vs_before": {
+      "median_paired_ratio": 1.0333256457564575,
+      "wins": 2,
+      "ratio_of_medians": 1.0401625072547882
+    },
+    "after_vs_mbx": {
+      "median_paired_ratio": 2.842168917556944,
+      "wins": 0,
+      "ratio_of_medians": 2.739948020180401
+    }
+  },
+  "commit-core": {
+    "before": {
+      "n": 5,
+      "median_build": 17.101,
+      "median_total": 17.358,
+      "range_total": [
+        14.205,
+        18.231
+      ]
+    },
+    "after": {
+      "n": 5,
+      "median_build": 16.42,
+      "median_total": 16.64,
+      "range_total": [
+        14.139000000000001,
+        19.900000000000002
+      ]
+    },
+    "mbx": {
+      "n": 5,
+      "median_build": 3.994,
+      "median_total": 5.481999999999999,
+      "range_total": [
+        4.94,
+        5.794
+      ]
+    },
+    "after_vs_before": {
+      "median_paired_ratio": 0.9947532709038986,
+      "wins": 4,
+      "ratio_of_medians": 0.958635787533126
+    },
+    "after_vs_mbx": {
+      "median_paired_ratio": 3.0319838056680157,
+      "wins": 0,
+      "ratio_of_medians": 3.0353885443268886
+    }
+  }
+}

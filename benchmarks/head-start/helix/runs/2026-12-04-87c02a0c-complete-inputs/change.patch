@@ -1,0 +1,212 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+index 41620da5..31fc57c4 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+@@ -203,44 +203,72 @@ impl BuildState {
+             providers_by_role.insert(role.clone(), role_providers);
+         }
+         let cache = Arc::clone(&self.definition_inputs);
+-        for ids in cache.groups(
+-            target
+-                .definition_deps
+-                .iter()
+-                .filter(|id| reachable.contains(*id)),
+-        ) {
+-            if early_dependencies {
+-                for id in ids {
+-                    let (_, digest) = self.read_dependency(&id, Some(&mut available_inputs))?;
+-                    action_digests.push((id, digest));
+-                }
+-            } else if let Some(entry) = cache.get(&ids) {
+-                for id in ids {
+-                    let (_, digest) = self.read_dependency(&id, None)?;
+-                    action_digests.push((id, digest));
+-                }
+-                for (path, input) in &entry.inputs {
+-                    if let Some(previous) = available_inputs.get_mut(path) {
+-                        *previous = *input;
+-                    } else {
+-                        available_inputs.insert(path.clone(), *input);
++        let definition_ids: Vec<_> = target
++            .definition_deps
++            .iter()
++            .filter(|id| reachable.contains(*id))
++            .cloned()
++            .collect();
++        let cached = (!early_dependencies && !definition_ids.is_empty())
++            .then(|| cache.get(&definition_ids))
++            .flatten();
++        let mut definition_inputs: BTreeMap<_, _> = if let Some(entry) = cached {
++            for id in definition_ids {
++                let (_, digest) = self.read_dependency(&id, None)?;
++                action_digests.push((id, digest));
++            }
++            entry.inputs.iter().cloned().collect()
++        } else {
++            let mut definition_inputs = FxHashMap::default();
++            for ids in cache.groups(definition_ids.iter()) {
++                if early_dependencies {
++                    for id in ids {
++                        let (_, digest) =
++                            self.read_dependency(&id, Some(&mut definition_inputs))?;
++                        action_digests.push((id, digest));
+                     }
++                } else if let Some(entry) = cache.get(&ids) {
++                    for id in ids {
++                        let (_, digest) = self.read_dependency(&id, None)?;
++                        action_digests.push((id, digest));
++                    }
++                    for (path, input) in &entry.inputs {
++                        if let Some(previous) = definition_inputs.get_mut(path) {
++                            *previous = *input;
++                        } else {
++                            definition_inputs.insert(path.clone(), *input);
++                        }
++                    }
++                } else {
++                    let mut inputs = FxHashMap::default();
++                    for id in &ids {
++                        let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
++                        action_digests.push((id.clone(), digest));
++                    }
++                    let inputs = inputs.into_iter().collect();
++                    cache.store(ids, &inputs);
++                    definition_inputs.extend(inputs);
+                 }
+-            } else {
+-                let mut inputs = FxHashMap::default();
+-                for id in &ids {
+-                    let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
+-                    action_digests.push((id.clone(), digest));
+-                }
+-                cache.store(ids, &inputs);
+-                available_inputs.extend(inputs);
+             }
+-        }
++            let definition_inputs = definition_inputs.into_iter().collect();
++            if !early_dependencies && !definition_ids.is_empty() {
++                cache.store(definition_ids, &definition_inputs);
++            }
++            definition_inputs
++        };
++        let available_inputs = if definition_inputs.is_empty() {
++            available_inputs.into_iter().collect()
++        } else {
++            for (path, input) in available_inputs {
++                definition_inputs.entry(path).or_insert(input);
++            }
++            definition_inputs
++        };
+         Ok(DependencyInputs {
+             providers,
+             providers_by_role,
+             action_digests,
+-            available_inputs: available_inputs.into_iter().collect(),
++            available_inputs,
+             early_dependencies,
+         })
+     }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+index fc558f29..986f32ca 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+@@ -1,14 +1,13 @@
+-use std::collections::HashMap;
++use std::collections::{BTreeMap, HashMap};
+ use std::sync::{Arc, Mutex, PoisonError};
+ 
+-use rustc_hash::FxHashMap;
+ use struo_core::{EvictableCache, ResourcePermit, ResourcePool};
+ 
+ use super::AvailableInput;
+ 
+ #[derive(Debug)]
+ pub(super) struct Entry {
+-    pub inputs: FxHashMap<String, AvailableInput>,
++    pub inputs: Vec<(String, AvailableInput)>,
+     _permit: ResourcePermit,
+ }
+ 
+@@ -63,20 +62,26 @@ impl DefinitionInputs {
+             .cloned()
+     }
+ 
+-    pub fn store(&self, ids: Vec<String>, inputs: &FxHashMap<String, AvailableInput>) {
++    pub fn store(&self, ids: Vec<String>, inputs: &BTreeMap<String, AvailableInput>) {
+         let bytes = size_of::<Entry>()
+             + 2 * size_of::<(Vec<String>, Arc<Entry>)>()
+             + 4 * size_of::<usize>()
+             + ids.capacity() * size_of::<String>()
+             + ids.iter().map(String::capacity).sum::<usize>()
+-            + 2 * inputs.capacity() * (size_of::<(String, AvailableInput)>() + size_of::<usize>())
++            + inputs.len() * size_of::<(String, AvailableInput)>()
+             + inputs.keys().map(String::len).sum::<usize>();
+         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
++        if entries.contains_key(&ids) {
++            return;
++        }
+         if let Some(permit) = self.resources.try_reserve_memory(bytes as u64) {
+             entries.insert(
+                 ids,
+                 Arc::new(Entry {
+-                    inputs: inputs.clone(),
++                    inputs: inputs
++                        .iter()
++                        .map(|(path, input)| (path.clone(), *input))
++                        .collect(),
+                     _permit: permit,
+                 }),
+             );
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+index 94f3a5ed..0d8af143 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+@@ -310,9 +310,10 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             .iter()
+             .map(|id| (id.clone(), target(id, &[], &[])))
+             .collect();
+-        targets.insert("normal".into(), target("normal", &[], &[]));
+         for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+-            let mut root = target(name, &["normal"], &[("tools", vec!["normal"])]);
++            let normal = format!("normal-{name}");
++            targets.insert(normal.clone(), target(&normal, &[], &[]));
++            let mut root = target(name, &[&normal], &[("tools", vec![&normal])]);
+             let ids = &mut Arc::make_mut(&mut root).definition_deps;
+             *ids = definitions.clone();
+             if name == "subset" {
+@@ -333,7 +334,11 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             Arc::clone(&resources),
+         )
+         .unwrap();
+-        for id in definitions.iter().map(String::as_str).chain(["normal"]) {
++        let normal_ids: Vec<_> = ["first", "subset", "reverse", "repeat", "evicted"]
++            .iter()
++            .map(|name| format!("normal-{name}"))
++            .collect();
++        for id in definitions.iter().chain(&normal_ids) {
+             let mut result = outcome();
+             result.action_digest = Digest::of_bytes(id.as_bytes());
+             let input = AvailableInput {
+@@ -342,7 +347,7 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+                 materialized: id.ends_with('9'),
+             };
+             result.available_inputs =
+-                BTreeMap::from([("shared".into(), input), (id.into(), input)]);
++                BTreeMap::from([("shared".into(), input), (id.clone(), input)]);
+             state.record_completion(id, result).unwrap();
+         }
+         for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+@@ -376,7 +381,12 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             );
+             assert_eq!(inputs.providers.len(), 1);
+             assert_eq!(inputs.providers_by_role["tools"].len(), 1);
+-            let expected_digests: Vec<_> = ["normal", "normal"]
++            let normal = format!("normal-{name}");
++            assert_eq!(
++                inputs.available_inputs[&normal].blob_digest,
++                Digest::of_bytes(normal.as_bytes())
++            );
++            let expected_digests: Vec<_> = [normal.as_str(), normal.as_str()]
+                 .into_iter()
+                 .chain(root.definition_deps.iter().map(String::as_str))
+                 .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
