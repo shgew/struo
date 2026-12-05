@@ -223,8 +223,8 @@ EOF
       rm "$WORKSPACE/.struo/out/tools/demo/Task/environment.txt"
     done
     [ "$(cat "$SPEC_ROOT/cache-states")" = "$(printf 'miss\nhit\nmiss\nhit')" ] || return 1
-    [ -d "$WORKSPACE/.struo/analysis" ] || return 1
-    if grep -R -E '"STRUO_INHERITED_VALUE"[[:space:]]*:[[:space:]]*"(first|second)"' "$WORKSPACE/.struo/analysis"; then
+    [ -d "$XDG_CACHE_HOME/struo/cas/analysis" ] || return 1
+    if grep -R -E '"STRUO_INHERITED_VALUE"[[:space:]]*:[[:space:]]*"(first|second)"' "$XDG_CACHE_HOME/struo/cas/analysis"; then
       return 1
     fi
   }

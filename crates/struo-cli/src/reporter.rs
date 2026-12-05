@@ -207,7 +207,8 @@ struct Totals {
 }
 
 impl RenderState {
-    fn new(multi: Arc<MultiProgress>, options: ReporterOptions) -> Self {
+    fn new(multi: Arc<MultiProgress>, mut options: ReporterOptions) -> Self {
+        options.suppress_panel |= !options.terminal.panel;
         let status = options.initial_status.clone();
         Self {
             multi,
@@ -704,7 +705,10 @@ mod tests {
                 color: ColorMode::Never,
                 verbosity: Verbosity::Normal,
                 suppress_panel: false,
-                terminal: Policy::default(),
+                terminal: Policy {
+                    panel: true,
+                    ..Policy::default()
+                },
             },
         );
 

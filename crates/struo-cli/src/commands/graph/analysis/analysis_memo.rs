@@ -27,6 +27,9 @@ use struo_frontend::analysis::{
     AnalysisObservations, AnalysisResult, DeclaredAction, TransitiveSets,
 };
 
+mod executable_identity;
+pub(super) use executable_identity::current as current_executable_identity;
+
 const SCHEMA: &str = "struo.analysis-memo.v1";
 
 /// Analysis of one target, held against the name of the call that produced it.
@@ -60,12 +63,12 @@ pub struct AnalysisMemo {
 }
 
 impl AnalysisMemo {
-    pub fn open(workspace: &Path, sets: TransitiveSets) -> Self {
-        let executable_identity = executable_identity();
+    pub fn open(workspace: &Path, sets: TransitiveSets, cache_root: &Path) -> Self {
+        let executable_identity = current_executable_identity();
         Self {
             workspace: workspace.to_path_buf(),
             sets,
-            root: workspace.join(".struo").join("analysis"),
+            root: cache_root.join("analysis"),
             // With no identity for the executable there is no way to notice
             // that the code behind the globals changed, so remember nothing.
             enabled: enabled() && executable_identity.is_some(),
@@ -153,34 +156,6 @@ fn enabled() -> bool {
         std::env::var("STRUO_ANALYSIS_MEMO").ok().as_deref(),
         Some("0" | "false")
     )
-}
-
-/// Identity of the running binary.
-///
-/// Content would be the honest answer, but hashing a large executable on every
-/// invocation costs more than the records save. Size with the inode change time
-/// distinguishes any rebuild or reinstall: both are writes, and the kernel
-/// stamps ctime on writes whatever a build system claims about mtime.
-fn executable_identity() -> Option<String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        let executable = std::env::current_exe().ok()?;
-        let metadata = std::fs::metadata(&executable).ok()?;
-        Some(format!(
-            "{}:{}:{}.{}:{}:{:?}",
-            executable.display(),
-            metadata.len(),
-            metadata.ctime(),
-            metadata.ctime_nsec(),
-            metadata.ino(),
-            struo_host_tree::unsettled_stamp(&metadata)
-        ))
-    }
-    #[cfg(not(unix))]
-    {
-        None
-    }
 }
 
 #[cfg(test)]

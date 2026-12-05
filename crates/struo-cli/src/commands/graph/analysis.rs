@@ -352,13 +352,12 @@ impl BuildSession {
         }
         .with_loading_inputs(Some(loading.clone()));
         let resolution_cache = ResolutionCache::open(workspace);
-        let memo = AnalysisMemo::open(workspace, analyzer.transitive_sets());
-        let resolution_key = memo.executable_identity().and_then(|identity| {
+        let resolution_key = analysis_memo::current_executable_identity().and_then(|identity| {
             resolution_cache::key(
                 analyzer.module_source(),
                 workspace,
                 resolved.digest,
-                identity,
+                &identity,
                 &[
                     workspace_targets.as_slice(),
                     resolved.native_deferred_targets.as_slice(),
@@ -653,7 +652,7 @@ impl BuildSession {
             cached_tool_commands: Arc::from([]),
             resources: struo_frontend::analysis::analysis_resource_pool(),
             source_digest_cache,
-            analysis_memo: AnalysisMemo::open(workspace, sets.clone()),
+            analysis_memo: AnalysisMemo::open(workspace, sets.clone(), cache.root()),
             resolution: None,
             bare_builds: BTreeMap::new(),
             unchanged: Arc::new(UnchangedWorkspace::Unknown),

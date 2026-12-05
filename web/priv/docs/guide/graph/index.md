@@ -329,6 +329,26 @@ start call returns a runtime session id, which the agent follows or stops with
 [Model Context Protocol tools reference](/reference/mcp/tools) for every
 operation.
 
+## Reuse analysis in fresh checkouts
+
+Struo keeps remembered target analyses and deferred graph expansions in the
+configured cache's local directory, outside the checkout. Restoring that
+directory lets a fresh checkout at the same canonical path reuse analysis as
+well as cached build outputs. An identical Struo executable remains compatible
+after reinstalling it at another location.
+
+Reuse still checks the target definition, dependency providers, configuration,
+toolchain, workspace path, and recorded host observations. Incompatible keys,
+changed observations, missing transitive-set data, or damaged records cause
+fresh analysis. Moving the checkout to another canonical path does not reuse
+these records.
+
+Analysis records can contain observed environment values. They are not
+automatically uploaded to remote cache providers; treat a local cache archive
+as private build state. Build outputs and action results retain their normal
+remote-cache behavior. Set `STRUO_ANALYSIS_MEMO=0` to disable analysis memoization
+when diagnosing a build.
+
 ## Next steps
 
 - [Ecosystems](/guide/graph/ecosystems): pick the target kinds for your

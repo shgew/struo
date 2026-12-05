@@ -24,7 +24,11 @@ fn recorded(entries: Vec<struo_frontend::analysis::Observation>) -> AnalysisObse
 #[test]
 fn executable_identity_is_optional_and_independent_of_memoization_policy() {
     let workspace = TempDir::new().unwrap();
-    let mut memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
+    let mut memo = AnalysisMemo::open(
+        workspace.path(),
+        TransitiveSets::default(),
+        &workspace.path().join("cache"),
+    );
     memo.executable_identity = Some("binary-identity".to_owned());
     memo.enabled = false;
     assert!(!memo.is_enabled());
@@ -35,9 +39,10 @@ fn executable_identity_is_optional_and_independent_of_memoization_policy() {
 
 #[cfg(unix)]
 #[test]
-fn a_stored_analysis_comes_back_with_the_answers_it_recorded() {
+fn a_stored_analysis_survives_a_fresh_checkout_with_its_recorded_answers() {
     let workspace = TempDir::new().unwrap();
-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
+    let cache = TempDir::new().unwrap();
+    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default(), cache.path());
     let observations = recorded(vec![struo_frontend::analysis::Observation::Env {
         name: "SDKROOT".to_string(),
         value: Some("/sdk".to_string()),
@@ -46,7 +51,20 @@ fn a_stored_analysis_comes_back_with_the_answers_it_recorded() {
     let mut original = analysis(observations.clone());
     original.provider = json!({"binary": "app", "metadata": "λ\n\"".repeat(3_000)});
     memo.write("abcdef", &original);
-    let result = memo.read("abcdef").expect("a record was written");
+    std::fs::remove_dir_all(workspace.path()).unwrap();
+    std::fs::create_dir(workspace.path()).unwrap();
+    let fresh = AnalysisMemo::open(workspace.path(), TransitiveSets::default(), cache.path());
+    let result = fresh
+        .read("abcdef")
+        .expect("the cache outlives the checkout");
+    let empty_cache = TempDir::new().unwrap();
+    assert!(AnalysisMemo::open(
+        workspace.path(),
+        TransitiveSets::default(),
+        empty_cache.path()
+    )
+    .read("abcdef")
+    .is_none());
 
     assert_eq!(
         result.declared_outputs,
@@ -86,7 +104,11 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": _impl}
     }])
     .remove(0);
     let open = || {
-        let mut memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
+        let mut memo = AnalysisMemo::open(
+            workspace.path(),
+            TransitiveSets::default(),
+            &workspace.path().join("cache"),
+        );
         memo.enabled = true;
         memo
     };
@@ -132,7 +154,11 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": _impl}
 #[test]
 fn an_analysis_that_read_something_undescribable_is_not_stored() {
     let workspace = TempDir::new().unwrap();
-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
+    let memo = AnalysisMemo::open(
+        workspace.path(),
+        TransitiveSets::default(),
+        &workspace.path().join("cache"),
+    );
     let mut observations = AnalysisObservations::default();
     observations.mark_incomplete_for_test();
 
@@ -148,7 +174,11 @@ fn an_analysis_that_read_something_undescribable_is_not_stored() {
 #[test]
 fn a_record_written_by_another_schema_is_ignored() {
     let workspace = TempDir::new().unwrap();
-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
+    let memo = AnalysisMemo::open(
+        workspace.path(),
+        TransitiveSets::default(),
+        &workspace.path().join("cache"),
+    );
     memo.write("abcdef", &analysis(AnalysisObservations::default()));
     let path = memo.path("abcdef");
     let raw = std::fs::read_to_string(&path).unwrap();
@@ -165,7 +195,11 @@ fn a_record_written_by_another_schema_is_ignored() {
 #[test]
 fn records_are_kept_apart_by_name() {
     let workspace = TempDir::new().unwrap();
-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
+    let memo = AnalysisMemo::open(
+        workspace.path(),
+        TransitiveSets::default(),
+        &workspace.path().join("cache"),
+    );
     let mut other = analysis(AnalysisObservations::default());
     other.declared_outputs = vec![".struo/out/other/other".to_string()];
 

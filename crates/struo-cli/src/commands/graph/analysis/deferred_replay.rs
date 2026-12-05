@@ -11,7 +11,7 @@ use struo_frontend::analysis::{
 use struo_frontend::GraphTarget;
 
 use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
-use super::{analysis_memo::AnalysisMemo, BuildOutcome};
+use super::{analysis_memo::current_executable_identity, BuildOutcome};
 
 mod reader;
 pub(crate) use reader::replay;
@@ -51,7 +51,7 @@ struct Snapshot {
 fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Option<String> {
     let resources = struo_frontend::analysis::analysis_resource_pool();
     let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
-    let memo = AnalysisMemo::open(workspace, engine.transitive_sets());
+    let identity = current_executable_identity()?;
     let mut graph = graph.iter().collect::<Vec<_>>();
     graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
     let first = engine.analysis_key(
@@ -60,7 +60,7 @@ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Opti
         &[],
         &BTreeMap::new(),
         "deferred-replay.v2",
-        memo.executable_identity()?,
+        &identity,
     )?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(first.as_bytes());
