@@ -34,7 +34,9 @@ pub enum QueryCmd {
     /// List declared graph targets.
     ///
     /// Resolver failures return a non-zero exit status and a structured
-    /// diagnostic instead of listing an incomplete graph. Use query
+    /// diagnostic instead of listing an incomplete graph. A target whose
+    /// resolver needs a tool this host lacks is the exception: it stays
+    /// listed with its diagnostics, as targetless builds skip it. Use query
     /// validate-workspace to inspect all graph diagnostics.
     Targets {
         /// Only include targets with this target kind.

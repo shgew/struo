@@ -88,6 +88,7 @@ fn render_targets_human_reports_empty_and_populated() {
         visibility: Vec::new(),
         capabilities: vec!["build".to_string(), "run".to_string()],
         tools: Vec::new(),
+        diagnostics: Vec::new(),
     }]);
     assert!(rendered.contains("apps/ios/App (apple_application) [build, run]"));
 }
@@ -151,6 +152,7 @@ fn target_records_filters_by_kind() {
             visibility: Vec::new(),
             capabilities: vec!["build".to_string(), "run".to_string()],
             tools: Vec::new(),
+            diagnostics: Vec::new(),
         }]
     );
 }

@@ -55,6 +55,13 @@ targets:
   XCFramework_RustComponents.xcframework (apple_xcframework_import) [build]
 ```
 
+Resolving an Xcode project needs Xcode's `xcrun`. On a host without it, such as
+Linux, the `xcode` seed stays in `struo query targets` marked as not loaded, and
+the rest of the workspace lists and builds as usual. A bare `struo build` or
+`struo build --all` skips it with a warning, while naming it, as in
+`struo build mobile/ios/xcode`, fails with the missing-tool diagnostic.
+`struo query validate-workspace` reports that diagnostic too.
+
 Projects with Swift package dependencies use experimental deferred discovery.
 Their read-only graph and affected-test queries currently fail with an
 incomplete-graph diagnostic rather than presenting partial package definitions.

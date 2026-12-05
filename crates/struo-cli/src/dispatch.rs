@@ -1545,6 +1545,25 @@ fn resolve_capability_targets(
     }
 }
 
+/// Targetless selection leaves out targets this host cannot load while other
+/// targets remain to build, so name each one it skipped. When nothing else
+/// remains, selection keeps them so the build reports why they cannot load.
+fn warn_unavailable_on_host(graph: &[struo_frontend::GraphTarget], capability: &str) {
+    for target in graph.iter().filter(|target| {
+        commands::query::unavailable_on_host(target)
+            && target
+                .capabilities
+                .iter()
+                .any(|declared| declared.name == capability)
+    }) {
+        eprintln!(
+            "struo: warning: skipping `{}`, which cannot load on this host: {}; run `struo query validate-workspace` for details",
+            target.label.id,
+            target.diagnostics.iter().map(|diagnostic| diagnostic.code.as_str()).collect::<Vec<_>>().join(", "),
+        );
+    }
+}
+
 /// Selection produced for a capability's targetless fan-out.
 struct WorkspaceOwnedSelection {
     /// Targets to fan out over. Empty when the heuristic anchored nothing.
@@ -1623,10 +1642,11 @@ fn select_workspace_owned(
             .flat_map(|root| root.dependency_ids().map(String::as_str))
             .collect::<std::collections::BTreeSet<_>>();
         enrich_seed_with_declared_roots(graph, &resolver_kinds, &by_id, &mut root_seed);
-        for target in graph
-            .iter()
-            .filter(|target| has_capability(target) && eligible(target))
-        {
+        for target in graph.iter().filter(|target| {
+            has_capability(target)
+                && eligible(target)
+                && !commands::query::unavailable_on_host(target)
+        }) {
             let id = &target.label.id;
             if reaches_any_root(target, &by_id, &root_seed)
                 || (native_seeds.contains(id) && !resolver_kinds.contains(&target.kind))
@@ -1635,6 +1655,7 @@ fn select_workspace_owned(
             }
         }
         if !selected.is_empty() {
+            warn_unavailable_on_host(graph, capability);
             return Ok(WorkspaceOwnedSelection {
                 targets: selected.into_iter().collect(),
                 resolver_candidates: Vec::new(),
@@ -1753,16 +1774,27 @@ fn all_targets_with_capability(
     resolved: &commands::graph::ResolvedConfiguration,
 ) -> Result<Vec<String>> {
     let graph = resolved.load_graph(workspace).context("loading graph")?;
+    let capable = |target: &&struo_frontend::GraphTarget| {
+        target
+            .capabilities
+            .iter()
+            .any(|declared| declared.name == capability)
+    };
     let mut selected = graph
         .iter()
-        .filter(|target| {
-            target
-                .capabilities
-                .iter()
-                .any(|declared| declared.name == capability)
-        })
+        .filter(capable)
+        .filter(|target| !commands::query::unavailable_on_host(target))
         .map(|target| target.label.id.clone())
         .collect::<Vec<_>>();
+    if selected.is_empty() {
+        selected = graph
+            .iter()
+            .filter(capable)
+            .map(|target| target.label.id.clone())
+            .collect();
+    } else {
+        warn_unavailable_on_host(&graph, capability);
+    }
     selected.sort();
     selected.dedup();
     Ok(selected)

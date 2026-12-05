@@ -37,6 +37,8 @@ struct TargetRecord {
     visibility: Vec<String>,
     capabilities: Vec<String>,
     tools: Vec<struo_frontend::ToolRequirement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    diagnostics: Vec<struo_frontend::Diagnostic>,
 }
 
 #[derive(Debug, Serialize)]
@@ -92,16 +94,43 @@ struct ModuleDiagnostic {
 
 pub async fn targets(workspace: &Path, output: Output, kind: Option<&str>) -> Result<()> {
     let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
-    ensure_graph_resolved(&graph)?;
+    ensure_graph_discoverable(&graph)?;
     let records = target_records(graph, kind);
     write_body(output, || render_targets_human(&records), &records).await
 }
 
+/// A target that could not load only because this host lacks a tool its
+/// target kind requires, such as a native project whose resolver needs a
+/// platform SDK. Like a target incompatible with the host platform, it stays
+/// in the graph with its diagnostics: discovery and wildcard selection skip
+/// it, and naming it fails with its diagnostic.
+pub(crate) fn unavailable_on_host(target: &struo_frontend::GraphTarget) -> bool {
+    !target.diagnostics.is_empty()
+        && target
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == "required_tool_not_found")
+}
+
+/// Read-only discovery over the loaded graph. Targets unavailable on this
+/// host do not block it; every other loading diagnostic does.
+pub(crate) fn ensure_graph_discoverable(graph: &[struo_frontend::GraphTarget]) -> Result<()> {
+    ensure_graph_loaded(graph, unavailable_on_host)
+}
+
 pub(crate) fn ensure_graph_resolved(graph: &[struo_frontend::GraphTarget]) -> Result<()> {
+    ensure_graph_loaded(graph, |_| false)
+}
+
+fn ensure_graph_loaded(
+    graph: &[struo_frontend::GraphTarget],
+    skip: impl Fn(&struo_frontend::GraphTarget) -> bool,
+) -> Result<()> {
     if let Some(diagnostic) = graph
         .iter()
         .filter(|target| {
             target.attrs.get("_optional_resolution") != Some(&struo_frontend::AttrValue::Bool(true))
+                && !skip(target)
         })
         .flat_map(|target| &target.diagnostics)
         .next()
@@ -237,7 +266,7 @@ fn render_workspace_summary(summary: &WorkspaceSummary) -> String {
 
 pub async fn expression(workspace: &Path, output: Output, query: &str) -> Result<()> {
     let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
-    ensure_graph_resolved(&graph)?;
+    ensure_graph_discoverable(&graph)?;
     let result = expression::evaluate(query, &graph)?;
     write_body(output, || expression::render_human(&result), &result).await
 }
@@ -469,17 +498,19 @@ fn target_records(
                 .map(|capability| capability.name)
                 .collect(),
             tools: target.tools,
+            diagnostics: target.diagnostics,
         })
         .collect::<Vec<_>>()
 }
 
 pub async fn capabilities(workspace: &Path, output: Output, target_id: &str) -> Result<()> {
     let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
-    ensure_graph_resolved(&graph)?;
+    ensure_graph_discoverable(&graph)?;
     let target = graph
         .into_iter()
         .find(|target| target.label.id == target_id)
         .with_context(|| format!("no target matches `{target_id}`"))?;
+    ensure_graph_resolved(std::slice::from_ref(&target))?;
     write_body(output, || render_capabilities_human(&target), &target).await
 }
 
@@ -674,11 +705,12 @@ fn target_kind_matches_terms(schema: &struo_frontend::TargetKindSchema, terms: &
 
 pub async fn target(workspace: &Path, output: Output, target_id: &str) -> Result<()> {
     let (_, graph) = crate::native_invocation::query_graph(workspace).context("loading graph")?;
-    ensure_graph_resolved(&graph)?;
+    ensure_graph_discoverable(&graph)?;
     let target = graph
         .into_iter()
         .find(|target| target.label.id == target_id)
         .with_context(|| format!("no target matches `{target_id}`"))?;
+    ensure_graph_resolved(std::slice::from_ref(&target))?;
     write_body(output, || render_target_human(&target), &target).await
 }
 
@@ -1812,6 +1844,14 @@ fn render_targets_human(records: &[TargetRecord]) -> String {
                 "    tool {}: {}",
                 tool.name,
                 tool.executables.join(", ")
+            )
+            .expect("writing to string cannot fail");
+        }
+        for diagnostic in &target.diagnostics {
+            writeln!(
+                out,
+                "    not loaded: {} (see `struo query validate-workspace`)",
+                diagnostic.code
             )
             .expect("writing to string cannot fail");
         }

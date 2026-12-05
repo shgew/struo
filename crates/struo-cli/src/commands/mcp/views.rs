@@ -47,6 +47,8 @@ pub(super) struct TargetView {
     pub(super) dependency_edges: std::collections::BTreeMap<String, Vec<String>>,
     pub(super) visibility: Vec<String>,
     pub(super) capabilities: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) diagnostics: Vec<struo_frontend::Diagnostic>,
 }
 
 impl From<struo_frontend::GraphTarget> for TargetView {
@@ -64,6 +66,7 @@ impl From<struo_frontend::GraphTarget> for TargetView {
                 .into_iter()
                 .map(|capability| capability.name)
                 .collect(),
+            diagnostics: target.diagnostics,
         }
     }
 }
