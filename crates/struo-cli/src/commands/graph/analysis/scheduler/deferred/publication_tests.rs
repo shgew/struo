@@ -73,6 +73,7 @@ project = target_kind(resolver = _seed)
             active: HashSet::from(["right".into()]),
             expanded: HashMap::new(),
             expanding: HashSet::new(),
+            validated: false,
         };
         let mut scheduler = BuildScheduler::new(
             "product",

@@ -24,22 +24,35 @@ pub(crate) fn validate_graph(
     graph: &[GraphTarget],
     schemas: &[TargetKindSchema],
 ) -> Vec<Diagnostic> {
-    let mut diagnostics = graph
-        .iter()
-        .flat_map(|target| target.diagnostics.clone())
-        .collect::<Vec<_>>();
     let targets = graph
         .iter()
         .map(|target| (target.label.id.as_str(), target))
         .collect::<BTreeMap<_, _>>();
+    let checked = graph.iter().collect::<Vec<_>>();
+    validate_targets(workspace, &targets, &checked, schemas)
+}
 
-    validate_unique_ids(graph, &mut diagnostics);
-    validate_target_schemas(graph, schemas, &mut diagnostics);
-    validate_target_attributes(graph, schemas, &targets, &mut diagnostics);
-    validate_dependencies(graph, schemas, &targets, &mut diagnostics);
-    validate_visibility(graph, &targets, &mut diagnostics);
-    validate_sources(workspace, graph, &mut diagnostics);
-    validate_cycles(graph, &targets, &mut diagnostics);
+/// The diagnostics of the `checked` targets, resolving every reference they
+/// make against `targets`. Cycles are reported when one passes through a
+/// checked target.
+pub(crate) fn validate_targets(
+    workspace: &Path,
+    targets: &BTreeMap<&str, &GraphTarget>,
+    checked: &[&GraphTarget],
+    schemas: &[TargetKindSchema],
+) -> Vec<Diagnostic> {
+    let mut diagnostics = checked
+        .iter()
+        .flat_map(|target| target.diagnostics.clone())
+        .collect::<Vec<_>>();
+
+    validate_unique_ids(checked, &mut diagnostics);
+    validate_target_schemas(checked, schemas, &mut diagnostics);
+    validate_target_attributes(checked, schemas, targets, &mut diagnostics);
+    validate_dependencies(checked, schemas, targets, &mut diagnostics);
+    validate_visibility(checked, targets, &mut diagnostics);
+    validate_sources(workspace, checked, &mut diagnostics);
+    validate_cycles(checked, targets, &mut diagnostics);
     diagnostics.sort_by(|left, right| {
         (&left.target, &left.attribute, &left.code, &left.message).cmp(&(
             &right.target,
@@ -53,7 +66,7 @@ pub(crate) fn validate_graph(
 }
 
 fn validate_target_attributes(
-    graph: &[GraphTarget],
+    graph: &[&GraphTarget],
     schemas: &[TargetKindSchema],
     targets: &BTreeMap<&str, &GraphTarget>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -134,7 +147,7 @@ fn target_attribute_values(value: &AttrValue) -> Vec<&str> {
 }
 
 fn validate_target_schemas(
-    graph: &[GraphTarget],
+    graph: &[&GraphTarget],
     schemas: &[TargetKindSchema],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -172,7 +185,7 @@ fn validate_target_schemas(
     }
 }
 
-fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+fn validate_unique_ids(graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
     let mut seen = BTreeSet::new();
     for target in graph {
         if !seen.insert(target.label.id.as_str()) {
@@ -190,7 +203,7 @@ fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>)
 }
 
 fn validate_dependencies(
-    graph: &[GraphTarget],
+    graph: &[&GraphTarget],
     schemas: &[TargetKindSchema],
     targets: &BTreeMap<&str, &GraphTarget>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -414,7 +427,7 @@ fn validate_dependency_role(
 }
 
 fn validate_visibility(
-    graph: &[GraphTarget],
+    graph: &[&GraphTarget],
     targets: &BTreeMap<&str, &GraphTarget>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -549,7 +562,7 @@ fn visibility_repair_for(consumer: &GraphTarget) -> String {
     }
 }
 
-fn validate_sources(workspace: &Path, graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+fn validate_sources(workspace: &Path, graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
     for target in graph {
         for source in &target.srcs {
             let package = if source.starts_with(".struo/") {
@@ -600,7 +613,7 @@ fn source_diagnostic(target: &GraphTarget, source: &str, message: &str) -> Diagn
 }
 
 fn validate_cycles(
-    graph: &[GraphTarget],
+    graph: &[&GraphTarget],
     targets: &BTreeMap<&str, &GraphTarget>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {

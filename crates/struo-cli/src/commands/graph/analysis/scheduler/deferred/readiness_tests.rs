@@ -63,6 +63,7 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
             active: HashSet::new(),
             expanded: HashMap::new(),
             expanding: HashSet::new(),
+            validated: false,
         };
         let mut scheduler = BuildScheduler::new(
             "dependencies",

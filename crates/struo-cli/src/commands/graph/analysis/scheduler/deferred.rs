@@ -35,6 +35,8 @@ struct DeferredState {
     active: HashSet<String>,
     expanded: HashMap<String, Digest>,
     expanding: HashSet<String>,
+    /// Whether every reachable target has passed validation against `targets`.
+    validated: bool,
 }
 
 impl BuildScheduler<'_> {
@@ -68,6 +70,7 @@ impl BuildScheduler<'_> {
                 .expect("completed expansions lock")
                 .clone(),
             expanding: HashSet::new(),
+            validated: false,
         };
         validate_keys(&state.targets)?;
         loop {
@@ -287,12 +290,29 @@ impl DeferredState {
         )?;
         let graph = candidate
             .values()
-            .map(|target| target.as_ref().clone())
+            .map(|target| (target.label.id.as_str(), target.as_ref()))
+            .collect::<BTreeMap<_, _>>();
+        // Once the reachable graph holds, an expansion can change the
+        // diagnostics only of the targets it adds or replaces, of the targets
+        // that depend on those, and of the targets it makes reachable; any
+        // cycle it closes passes through one of the targets it adds.
+        let checked = graph
+            .values()
+            .copied()
+            .filter(|target| {
+                let id = &target.label.id;
+                !self.validated
+                    || additions.contains_key(id)
+                    || (next_reachable.contains(id) && !self.reachable.contains(id))
+                    || target
+                        .dependency_ids()
+                        .any(|dependency| additions.contains_key(dependency))
+            })
             .collect::<Vec<_>>();
         if let Some(diagnostic) = scheduler
             .context
             .analyzer
-            .validate_graph(&scheduler.context.workspace, &graph)
+            .validate_targets(&scheduler.context.workspace, &graph, &checked)
             .into_iter()
             .find(|diagnostic| {
                 diagnostic
@@ -303,6 +323,9 @@ impl DeferredState {
         {
             return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
         }
+        drop(checked);
+        drop(graph);
+        self.validated = true;
         self.targets = candidate;
         self.expanded.insert(key.clone(), fingerprint);
         anyhow::ensure!(
@@ -602,6 +625,7 @@ project = target_kind(resolver = _seed)
             active: HashSet::from(["right".into()]),
             expanded: HashMap::new(),
             expanding: HashSet::new(),
+            validated: false,
         };
         let mut scheduler = BuildScheduler::new(
             "first",

@@ -15,6 +15,23 @@ impl AnalysisEngine {
         )
     }
 
+    /// Validate only `checked`, resolving its references against `targets`,
+    /// so a caller that knows the rest of a graph already holds pays for what
+    /// changed rather than for the whole graph.
+    pub fn validate_targets(
+        &self,
+        workspace: &Path,
+        targets: &std::collections::BTreeMap<&str, &GraphTarget>,
+        checked: &[&GraphTarget],
+    ) -> Vec<Diagnostic> {
+        crate::workspace_validator::validate_targets(
+            workspace,
+            targets,
+            checked,
+            &self.compiled.target_kind_schemas,
+        )
+    }
+
     pub fn expand_graph(
         &self,
         workspace: &Path,

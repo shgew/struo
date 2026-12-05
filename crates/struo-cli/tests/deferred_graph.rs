@@ -1152,6 +1152,24 @@ fn an_expansion_must_fulfill_every_typed_promise() {
 }
 
 #[test]
+fn a_later_expansion_validates_the_targets_it_makes_reachable() {
+    let workspace = Workspace::new(&CONVERGENCE.replace(
+        "\"kind\": \"product\", \"deps\": ctx[\"after\"]",
+        "\"kind\": \"product\", \"deps\": ctx[\"after\"] + [\"unrelated\"]",
+    ));
+    let manifest = workspace.text("struo.toml")
+        + "\n[[target]]\nname = \"unrelated\"\nkind = \"record\"\nsrcs = [\"missing.json\"]\nattrs = { source = \"missing.json\" }\n";
+    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+    let output = workspace.invoke(&["build", "app"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("for target `unrelated`: source pattern matches no files"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn queries_never_present_unresolved_promises_as_a_complete_graph() {
     let workspace = Workspace::new(CONVERGENCE);
     for warm in [false] {
