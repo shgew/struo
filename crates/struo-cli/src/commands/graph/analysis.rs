@@ -1926,7 +1926,7 @@ async fn build_one(
     Ok((target_id, outcome))
 }
 
-fn ensure_graph_target_valid(target: &GraphTarget) -> Result<()> {
+pub(super) fn ensure_graph_target_valid(target: &GraphTarget) -> Result<()> {
     let Some(diagnostic) = target.diagnostics.first() else {
         return Ok(());
     };

@@ -153,6 +153,7 @@ pub(super) async fn run_target_capability(
     sandbox: SandboxMode,
     session: &analysis::BuildSession,
 ) -> Result<CapabilityRunRecord> {
+    analysis::ensure_graph_target_valid(target)?;
     let capability = ensure_capability(target, capability_name)?;
     let outputs = action::output_paths(target, capability_name)?;
     let mut action = action::action_for(target, capability_name, &outputs)?;

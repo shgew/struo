@@ -22,6 +22,7 @@ plain = target_kind(providers = ["plain"], capabilities = [capability("build", [
 project = target_kind(deps = [dep("deps", ["plain"])], resolver = _resolves)
 host_bound = target_kind(capabilities = [capability("build", ["default"])], resolver = _needs_missing_tool, impl = _noop)
 broken = target_kind(capabilities = [capability("build", ["default"])], resolver = _fails_for_another_reason, impl = _noop)
+unimplemented = target_kind(capabilities = [capability("build", ["default"])], resolver = _needs_missing_tool)
 "#;
 
 fn workspace(extra: &str) -> tempfile::TempDir {
@@ -153,4 +154,19 @@ fn other_loading_failures_still_block_target_discovery() {
         "{}",
         describe(&listed)
     );
+}
+
+#[test]
+fn a_target_without_an_implementation_cannot_build_past_its_diagnostics() {
+    let root = workspace("[[target]]\nname = 'marker'\nkind = 'unimplemented'\n");
+    let home = tempfile::tempdir().unwrap();
+
+    let built = struo(root.path(), home.path(), &["build", "marker"]);
+    assert!(!built.status.success(), "{}", describe(&built));
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("struo-deliberately-missing-host-tool"),
+        "{}",
+        describe(&built)
+    );
+    assert!(!root.path().join(".struo/out/marker").exists());
 }
