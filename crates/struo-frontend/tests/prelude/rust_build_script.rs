@@ -177,36 +177,131 @@ result = repr("ok")
     let store = store_for(root, "app");
     let (store, result) = with_active_store(store, || eval_prelude_source_to_repr(source));
     result.unwrap();
-    let resolve = |value: &str| value.replace("{{struo.execution_root}}", root.to_str().unwrap());
-    for action in &store.actions {
-        for output in &action.outputs {
-            std::fs::create_dir_all(root.join(output).parent().unwrap()).unwrap();
-        }
-        for directory in &action.create_dirs {
-            std::fs::create_dir_all(root.join(directory)).unwrap();
-        }
-        if let Some(DeclaredActionOperation::WriteFile { path, bytes }) = &action.operation {
-            std::fs::write(root.join(path), bytes).unwrap();
-            continue;
-        }
-        assert!(action.operation.is_none(), "{action:?}");
-        assert!(action.arg_files.is_empty(), "{action:?}");
-        let output = Command::new(resolve(&action.argv[0]))
-            .args(action.argv[1..].iter().map(|arg| resolve(arg)))
-            .envs(action.env.iter().map(|(key, value)| (key, resolve(value))))
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "flags={flags:?}, {action:?}: {output:?}"
-        );
-    }
+    run_declared_actions(root, &store, &format!("flags={flags:?}"));
     let output = Command::new(root.join(".struo/out/app/app"))
         .output()
         .unwrap();
     assert!(output.status.success(), "flags={flags:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+fn run_declared_actions(root: &Path, store: &AnalysisStore, context: &str) {
+    for action in &store.actions {
+        if let Some(output) = run_declared_action(root, action) {
+            assert!(output.status.success(), "{context}: {action:?}: {output:?}");
+        }
+    }
+}
+
+// Runs a command action; a file action is applied without a process.
+fn run_declared_action(root: &Path, action: &DeclaredAction) -> Option<std::process::Output> {
+    let resolve = |value: &str| value.replace("{{struo.execution_root}}", root.to_str().unwrap());
+    for output in &action.outputs {
+        std::fs::create_dir_all(root.join(output).parent().unwrap()).unwrap();
+    }
+    for directory in &action.create_dirs {
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    if let Some(DeclaredActionOperation::WriteFile { path, bytes }) = &action.operation {
+        std::fs::write(root.join(path), bytes).unwrap();
+        return None;
+    }
+    assert!(action.operation.is_none(), "{action:?}");
+    assert!(action.arg_files.is_empty(), "{action:?}");
+    Some(
+        Command::new(resolve(&action.argv[0]))
+            .args(action.argv[1..].iter().map(|arg| resolve(arg)))
+            .envs(action.env.iter().map(|(key, value)| (key, resolve(value))))
+            .current_dir(root)
+            .output()
+            .unwrap(),
+    )
+}
+
+// Expected names come from native Cargo, which uppercases the `links` name and
+// metadata key and turns only `-` into `_`, so `:` and `.` stay in the name.
+#[cfg(unix)]
+#[test]
+fn build_script_receives_links_metadata_under_cargo_variable_names() {
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path();
+    let store = links_metadata_actions(root);
+    run_declared_actions(root, &store, "links metadata");
+    let out_dir = &action_by_identifier(&store, "app:build-script").env["OUT_DIR"];
+    let out_dir = out_dir.replace("{{struo.execution_root}}", root.to_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&out_dir).join("dep-env")).unwrap(),
+        "DEP_MY_LIB.X_A:B=c\nDEP_MY_LIB.X_FOO.BAR_BAZ=one=two\nDEP_MY_LIB.X_ROOT=with space $HOME\n"
+    );
+}
+
+// `env` would read a runner path with `=` as one more assignment, print the
+// environment, and exit 0 without running the build script.
+#[cfg(unix)]
+#[test]
+fn build_script_with_links_metadata_fails_when_its_path_contains_equals() {
+    let workspace = TempDir::new().unwrap();
+    let root = workspace.path().join("a=b");
+    std::fs::create_dir(&root).unwrap();
+    let store = links_metadata_actions(&root);
+    for action in &store.actions {
+        let Some(output) = run_declared_action(&root, action) else {
+            continue;
+        };
+        if action.identifier.as_deref() == Some("app:build-script") {
+            assert!(!output.status.success(), "{output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("its path contains \"=\""), "{stderr}");
+            return;
+        }
+        assert!(output.status.success(), "{action:?}: {output:?}");
+    }
+    panic!("missing app:build-script action");
+}
+
+fn links_metadata_actions(root: &Path) -> AnalysisStore {
+    std::fs::write(
+        root.join("native_build.rs"),
+        r#"fn main() {
+    println!("cargo::metadata=a:b=c");
+    println!("cargo:Foo.Bar-baz=one=two");
+    println!("cargo:root=with space $HOME");
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app_build.rs"),
+        r#"fn main() {
+    let mut vars: Vec<String> = std::env::vars()
+        .filter(|(key, _)| key.starts_with("DEP_"))
+        .map(|(key, value)| format!("{key}={value}\n"))
+        .collect();
+    vars.sort();
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("dep-env"), vars.concat()).unwrap();
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("lib.rs"), "").unwrap();
+    let source = format!(
+        r#"{prelude}
+def compile(name, attrs, deps):
+    attrs["crate_root"] = "lib.rs"
+    attrs["_output_prefix"] = name + "/"
+    ctx = {{"label": {{"package": "", "name": name, "id": name}}, "attr": attrs, "deps": deps, "srcs": ["*.rs"]}}
+    return _rust_compile(ctx, "rlib", "lib.rs", name + "/lib" + name + ".rlib")
+native = compile("native", {{"build_script": "native_build.rs", "env": {{"CARGO_MANIFEST_LINKS": "my-lib.x"}}}}, [])
+compile("app", {{"build_script": "app_build.rs"}}, [native])
+result = "ok"
+"#,
+        prelude = all_prelude_source(),
+    );
+    let (store, result) =
+        with_active_store(store_for(root, ""), || eval_prelude_source_to_repr(source));
+    result.unwrap();
+    store
 }
 
 #[test]

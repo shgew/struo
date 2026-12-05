@@ -1363,16 +1363,23 @@ def _rust_build_script_env(ctx, rustc, target, host_triple, out_dir, script_path
 def _rust_manifest_links(ctx):
     return _rust_env(ctx).get("CARGO_MANIFEST_LINKS") or ""
 
+# Cargo's `envify`: uppercase, `-` becomes `_`, and every other character,
+# such as `:` or `.`, stays in the variable name. Such names are not shell
+# identifiers, so each `DEP_*` value collects in the positional parameters and
+# reaches the build script through `env`.
+def _cargo_envify(value):
+    return value.upper().replace("-", "_")
+
 def _rust_dep_metadata_key_shell(prefix):
     printf = host_which("printf")
     tr = host_which("tr")
     return """key=${{value%%=*}}
 data=${{value#*=}}
 if [ "$key" != "$value" ]; then
-  key=$({printf} '%s' "$key" | {tr} '[:lower:].-' '[:upper:]__')
-  export {prefix}${{key}}="$data"
+  key=$({printf} '%s' "$key" | {tr} '[:lower:]-' '[:upper:]_')
+  set -- "$@" {prefix}"$key=$data"
 fi
-""".format(prefix = prefix, printf = _shell_quote(printf), tr = _shell_quote(tr))
+""".format(prefix = _shell_quote(prefix), printf = _shell_quote(printf), tr = _shell_quote(tr))
 
 def _rust_dep_metadata_exports(deps):
     inputs = []
@@ -1383,7 +1390,7 @@ def _rust_dep_metadata_exports(deps):
         if not links or not stdout:
             continue
         inputs.append(stdout)
-        prefix = "DEP_" + _ascii_env_key(links) + "_"
+        prefix = "DEP_" + _cargo_envify(links) + "_"
         snippets.append("""while IFS= read -r line; do
 {root}  case "$line" in
     cargo:rustc-*|cargo::rustc-*|cargo:rerun-if-*|cargo::rerun-if-*|cargo:warning=*|cargo::warning=*|cargo:error=*|cargo::error=*) ;;
@@ -1414,8 +1421,10 @@ _RUST_BUILD_SCRIPT_ROOT = "@STRUO_EXECUTION_ROOT@"
 # `rustc-link-search`, which would make every consumer's key name the
 # checkout. The stored output spells the execution root as a placeholder, as
 # rules_rust does with `${pwd}`, and each reader puts back the root it runs in.
-def _rust_build_script_output_pipeline(runner, status, stdout):
+def _rust_build_script_output_pipeline(runner, status, stdout, metadata_env = False):
     runner_exec = _shell_quote(execution_path(runner))
+    if metadata_env:
+        runner_exec = _shell_quote(host_which("env")) + " \"$@\" " + runner_exec
     printf = _shell_quote(host_which("printf"))
     tee = _shell_quote(host_which("tee"))
     status_abs = _shell_quote(status)
@@ -1526,9 +1535,19 @@ def _rust_build_script_run_shell(runner, stdout, run_env, metadata_exports, afte
         "cd " + _shell_quote(run_env["CARGO_MANIFEST_DIR"]),
     ]
     if metadata_exports:
-        lines.append(metadata_exports)
+        # `env` reads any word with `=` as an assignment, so a runner path that
+        # contains one would print the environment instead of running the
+        # script. The execution root is only known here, at run time.
+        runner_path = _shell_quote(execution_path(runner))
+        lines.extend([
+            "case " + runner_path + " in *=*) " + _shell_quote(host_which("printf")) +
+            " 'struo: cannot pass Cargo links metadata to the build script at %s: its path contains \"=\"; move the workspace to a path without \"=\"\\n' " +
+            runner_path + " >&2; exit 1 ;; esac",
+            "set --",
+            metadata_exports,
+        ])
     lines.extend([
-        _rust_build_script_output_pipeline(runner, status, stdout),
+        _rust_build_script_output_pipeline(runner, status, stdout, bool(metadata_exports)),
         "code=$(" + _shell_quote(host_which("cat")) + " " + status_abs + ")",
     ])
     if after_run:
