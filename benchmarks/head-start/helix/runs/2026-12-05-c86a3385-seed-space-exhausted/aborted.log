@@ -1,0 +1,13 @@
+{"tool": "struo", "kind": "seed", "case": "no-change", "round": 0, "started": 1796475311.3401294, "build_seconds": 38.779, "exit": 0, "artifact_ok": true, "artifact_version": "helix 25.07.1 (d19f4436)", "expected_commit": "d19f4436", "commit_ok": true, "semantic_ok": true, "help_ok": true, "disk_free_before": 8233455616, "disk_free_min_after": 6604869632, "work_bytes": 1254386146, "cache_bytes": 331732848, "total_bytes": 1586118994, "actions": 845, "actions_not_hit": 845, "archive_zstd3_bytes": 286413306, "archive_seconds": 0.625, "snapshot_bytes": 331732848}
+{"tool": "struo", "kind": "seed", "case": "no-change", "round": 0, "started": 1796475352.1168425, "build_seconds": 33.581, "exit": 0, "artifact_ok": true, "artifact_version": "helix 25.07.1 (d19f4436)", "expected_commit": "d19f4436", "commit_ok": true, "semantic_ok": true, "help_ok": true, "disk_free_before": 8233455616, "disk_free_min_after": 6628245504, "work_bytes": 1230712053, "cache_bytes": 331678387, "total_bytes": 1562390440, "actions": 845, "actions_not_hit": 845, "archive_zstd3_bytes": 286333688, "archive_seconds": 0.586, "snapshot_bytes": 331678387}
+zstd: error 70 : Write error : cannot write block : No space left on device 
+tar: Child returned status 70
+tar: Error is not recoverable: exiting now
+Traceback (most recent call last):
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-05-c86a3385-combined-cache-integration/measure.py", line 27, in <module>
+    bench.seed(sys.argv[3])
+  File "/workspace/amp/repo/benchmarks/head-start/helix/runs/2026-12-05-c86a3385-combined-cache-integration/inputs/run.py", line 155, in seed
+    subprocess.check_call(['tar', '--use-compress-program=zstd -q -T2 -3',
+  File "/usr/lib/python3.12/subprocess.py", line 413, in check_call
+    raise CalledProcessError(retcode, cmd)
+subprocess.CalledProcessError: Command '['tar', '--use-compress-program=zstd -q -T2 -3', '-cf', '/dev/shm/helix-combined-c86a3385/after/mbx.tar.zst', '-C', '/home/user/fresh-cache-bench/cache-mbx', '.']' returned non-zero exit status 2.

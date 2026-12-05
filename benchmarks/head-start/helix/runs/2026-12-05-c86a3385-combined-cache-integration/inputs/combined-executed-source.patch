@@ -1,0 +1,3054 @@
+diff --git a/crates/struo-cli/src/commands/graph/analysis.rs b/crates/struo-cli/src/commands/graph/analysis.rs
+index 257fa8d2..3ee3dbc7 100644
+--- a/crates/struo-cli/src/commands/graph/analysis.rs
++++ b/crates/struo-cli/src/commands/graph/analysis.rs
+@@ -18,6 +18,7 @@
+ mod actions;
+ mod analysis_memo;
+ mod cache_record;
++mod cached_graph;
+ mod deferred_replay;
+ mod definitions;
+ mod graph_tools;
+@@ -351,13 +352,12 @@ impl BuildSession {
+         }
+         .with_loading_inputs(Some(loading.clone()));
+         let resolution_cache = ResolutionCache::open(workspace);
+-        let memo = AnalysisMemo::open(workspace, analyzer.transitive_sets());
+-        let resolution_key = memo.executable_identity().and_then(|identity| {
++        let resolution_key = analysis_memo::current_executable_identity().and_then(|identity| {
+             resolution_cache::key(
+                 analyzer.module_source(),
+                 workspace,
+                 resolved.digest,
+-                identity,
++                &identity,
+                 &[
+                     workspace_targets.as_slice(),
+                     resolved.native_deferred_targets.as_slice(),
+@@ -652,7 +652,7 @@ impl BuildSession {
+             cached_tool_commands: Arc::from([]),
+             resources: struo_frontend::analysis::analysis_resource_pool(),
+             source_digest_cache,
+-            analysis_memo: AnalysisMemo::open(workspace, sets.clone()),
++            analysis_memo: AnalysisMemo::open(workspace, sets.clone(), cache.root()),
+             resolution: None,
+             bare_builds: BTreeMap::new(),
+             unchanged: Arc::new(UnchangedWorkspace::Unknown),
+@@ -1476,15 +1476,16 @@ impl BuildSession {
+ /// disk, so it is only usable while the local cache still holds the ones that
+ /// aren't on disk.
+ async fn intermediate_outputs_cached(
+-    outcome: &BuildOutcome,
++    outputs: &BTreeSet<String>,
++    result: &ActionResult,
+     workspace: &Path,
+     cache: &CacheProvider,
+ ) -> bool {
+-    for path in &outcome.intermediate_outputs {
++    for path in outputs {
+         if workspace.join(path).symlink_metadata().is_ok() {
+             continue;
+         }
+-        let Some(digest) = outcome.result.outputs.get(path) else {
++        let Some(digest) = result.outputs.get(path) else {
+             return false;
+         };
+         if !cache.has_local_blob(digest).await.unwrap_or(false) {
+@@ -1677,7 +1678,7 @@ async fn build_one(
+         providers,
+         providers_by_role,
+         action_digests,
+-        available_inputs,
++        mut available_inputs,
+         early_dependencies,
+     } = inputs;
+ 
+@@ -1716,29 +1717,27 @@ async fn build_one(
+         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
+         .filter(|_| reuse_target_outcomes && !early_dependencies)
+     {
+-        let reused = match target_outcomes.reuse_with_inputs(
+-            &target,
+-            &key,
+-            &changes,
+-            &available_inputs,
+-            &producers,
+-            |observations| {
+-                if let Some(replay) = &replay {
+-                    replay.observe(&target_id, observations, &[]);
+-                }
+-                analyzer.observations_hold(
+-                    &workspace,
+-                    observations,
+-                    CommandPolicy::Rerun,
+-                    &unchanged,
+-                )
+-            },
+-        ) {
+-            Some(outcome) if intermediate_outputs_cached(&outcome, &workspace, &cache).await => {
+-                Some(outcome)
+-            }
+-            _ => None,
+-        };
++        let reused = target_outcomes
++            .reuse_with_inputs(
++                &target,
++                &key,
++                &changes,
++                &mut available_inputs,
++                &producers,
++                &cache,
++                |observations| {
++                    if let Some(replay) = &replay {
++                        replay.observe(&target_id, observations, &[]);
++                    }
++                    analyzer.observations_hold(
++                        &workspace,
++                        observations,
++                        CommandPolicy::Rerun,
++                        &unchanged,
++                    )
++                },
++            )
++            .await;
+         if let Some(outcome) = reused {
+             if outcome.workspace_local {
+                 producers.mark_workspace_target(&target_id);
+diff --git a/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs b/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs
+index 410057c6..8488f84d 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/analysis_memo.rs
+@@ -27,6 +27,9 @@ use struo_frontend::analysis::{
+     AnalysisObservations, AnalysisResult, DeclaredAction, TransitiveSets,
+ };
+ 
++mod executable_identity;
++pub(super) use executable_identity::current as current_executable_identity;
++
+ const SCHEMA: &str = "struo.analysis-memo.v1";
+ 
+ /// Analysis of one target, held against the name of the call that produced it.
+@@ -60,12 +63,12 @@ pub struct AnalysisMemo {
+ }
+ 
+ impl AnalysisMemo {
+-    pub fn open(workspace: &Path, sets: TransitiveSets) -> Self {
+-        let executable_identity = executable_identity();
++    pub fn open(workspace: &Path, sets: TransitiveSets, cache_root: &Path) -> Self {
++        let executable_identity = current_executable_identity();
+         Self {
+             workspace: workspace.to_path_buf(),
+             sets,
+-            root: workspace.join(".struo").join("analysis"),
++            root: cache_root.join("analysis"),
+             // With no identity for the executable there is no way to notice
+             // that the code behind the globals changed, so remember nothing.
+             enabled: enabled() && executable_identity.is_some(),
+@@ -155,33 +158,5 @@ fn enabled() -> bool {
+     )
+ }
+ 
+-/// Identity of the running binary.
+-///
+-/// Content would be the honest answer, but hashing a large executable on every
+-/// invocation costs more than the records save. Size with the inode change time
+-/// distinguishes any rebuild or reinstall: both are writes, and the kernel
+-/// stamps ctime on writes whatever a build system claims about mtime.
+-fn executable_identity() -> Option<String> {
+-    #[cfg(unix)]
+-    {
+-        use std::os::unix::fs::MetadataExt as _;
+-        let executable = std::env::current_exe().ok()?;
+-        let metadata = std::fs::metadata(&executable).ok()?;
+-        Some(format!(
+-            "{}:{}:{}.{}:{}:{:?}",
+-            executable.display(),
+-            metadata.len(),
+-            metadata.ctime(),
+-            metadata.ctime_nsec(),
+-            metadata.ino(),
+-            struo_host_tree::unsettled_stamp(&metadata)
+-        ))
+-    }
+-    #[cfg(not(unix))]
+-    {
+-        None
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests;
+diff --git a/crates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs
+new file mode 100644
+index 00000000..d67ba442
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/executable_identity.rs
+@@ -0,0 +1,117 @@
++use std::io::Read;
++use std::path::Path;
++use std::sync::OnceLock;
++
++pub(in crate::commands::graph::analysis) fn current() -> Option<String> {
++    static IDENTITY: OnceLock<Option<String>> = OnceLock::new();
++    IDENTITY
++        .get_or_init(|| {
++            identity(
++                &std::env::current_exe().ok()?,
++                &struo_core::Xdg::from_env()
++                    .struo_toolchains()
++                    .join("executable-identity"),
++            )
++        })
++        .clone()
++}
++
++fn identity(executable: &Path, cache: &Path) -> Option<String> {
++    let before = stamp(executable);
++    let entry = before
++        .as_ref()
++        .map(|stamp| cache.join(blake3::hash(stamp.as_bytes()).to_hex().as_str()));
++    if let Some(text) = entry.as_ref().and_then(|entry| {
++        let mut text = String::new();
++        std::fs::File::open(entry)
++            .ok()?
++            .take(65)
++            .read_to_string(&mut text)
++            .ok()?;
++        (text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(text)
++    }) {
++        return Some(text);
++    }
++
++    let mut hasher = blake3::Hasher::new();
++    hasher
++        .update_reader(std::fs::File::open(executable).ok()?)
++        .ok()?;
++    let digest = hasher.finalize().to_hex().to_string();
++    // A metadata shortcut is sound only when the file was settled throughout hashing.
++    if before.is_some() && before == stamp(executable) {
++        if let Some(entry) = entry {
++            let _ = std::fs::create_dir_all(cache).and_then(|()| {
++                let temporary = tempfile::NamedTempFile::new_in(cache)?;
++                std::fs::write(temporary.path(), &digest)?;
++                temporary
++                    .persist(entry)
++                    .map(|_| ())
++                    .map_err(|error| error.error)
++            });
++        }
++    }
++    Some(digest)
++}
++
++#[cfg(unix)]
++fn stamp(executable: &Path) -> Option<String> {
++    use std::os::unix::fs::MetadataExt;
++
++    let metadata = std::fs::metadata(executable).ok()?;
++    if struo_host_tree::unsettled_stamp(&metadata).is_some() {
++        return None;
++    }
++    Some(format!(
++        "{}:{}:{}:{}.{}:{}",
++        executable.display(),
++        metadata.dev(),
++        metadata.ino(),
++        metadata.ctime(),
++        metadata.ctime_nsec(),
++        metadata.len(),
++    ))
++}
++
++#[cfg(not(unix))]
++fn stamp(_executable: &Path) -> Option<String> {
++    None
++}
++
++#[cfg(test)]
++mod tests {
++    use super::identity;
++
++    #[test]
++    fn reinstalling_identical_bytes_preserves_identity_but_rewriting_does_not() {
++        let root = tempfile::tempdir().unwrap();
++        let cache = root.path().join("cache");
++        let original = root.path().join("original");
++        let installed = root.path().join("installed");
++        std::fs::write(&original, b"release A").unwrap();
++        std::fs::copy(&original, &installed).unwrap();
++        let expected = blake3::hash(b"release A").to_hex().to_string();
++        assert_eq!(identity(&original, &cache), Some(expected.clone()));
++        assert_eq!(identity(&installed, &cache), Some(expected.clone()));
++
++        #[cfg(unix)]
++        {
++            std::thread::sleep(struo_host_tree::SETTLE_WINDOW * 2);
++            assert_eq!(identity(&installed, &cache), Some(expected.clone()));
++            assert!(std::fs::read_dir(&cache).unwrap().next().is_some());
++        }
++        let modified = std::fs::metadata(&installed).unwrap().modified().unwrap();
++        std::fs::write(&installed, b"release B").unwrap();
++        std::fs::File::options()
++            .write(true)
++            .open(&installed)
++            .unwrap()
++            .set_modified(modified)
++            .unwrap();
++        assert_eq!(
++            identity(&installed, &cache),
++            Some(blake3::hash(b"release B").to_hex().to_string())
++        );
++        assert_eq!(identity(&original, &cache), Some(expected));
++    }
++}
+diff --git a/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs
+index f822183b..1b22f66a 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/analysis_memo/tests.rs
+@@ -24,7 +24,11 @@ fn recorded(entries: Vec<struo_frontend::analysis::Observation>) -> AnalysisObse
+ #[test]
+ fn executable_identity_is_optional_and_independent_of_memoization_policy() {
+     let workspace = TempDir::new().unwrap();
+-    let mut memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let mut memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     memo.executable_identity = Some("binary-identity".to_owned());
+     memo.enabled = false;
+     assert!(!memo.is_enabled());
+@@ -35,9 +39,10 @@ fn executable_identity_is_optional_and_independent_of_memoization_policy() {
+ 
+ #[cfg(unix)]
+ #[test]
+-fn a_stored_analysis_comes_back_with_the_answers_it_recorded() {
++fn a_stored_analysis_survives_a_fresh_checkout_with_its_recorded_answers() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let cache = TempDir::new().unwrap();
++    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default(), cache.path());
+     let observations = recorded(vec![struo_frontend::analysis::Observation::Env {
+         name: "SDKROOT".to_string(),
+         value: Some("/sdk".to_string()),
+@@ -46,7 +51,20 @@ fn a_stored_analysis_comes_back_with_the_answers_it_recorded() {
+     let mut original = analysis(observations.clone());
+     original.provider = json!({"binary": "app", "metadata": "λ\n\"".repeat(3_000)});
+     memo.write("abcdef", &original);
+-    let result = memo.read("abcdef").expect("a record was written");
++    std::fs::remove_dir_all(workspace.path()).unwrap();
++    std::fs::create_dir(workspace.path()).unwrap();
++    let fresh = AnalysisMemo::open(workspace.path(), TransitiveSets::default(), cache.path());
++    let result = fresh
++        .read("abcdef")
++        .expect("the cache outlives the checkout");
++    let empty_cache = TempDir::new().unwrap();
++    assert!(AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        empty_cache.path()
++    )
++    .read("abcdef")
++    .is_none());
+ 
+     assert_eq!(
+         result.declared_outputs,
+@@ -86,7 +104,11 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": _impl}
+     }])
+     .remove(0);
+     let open = || {
+-        let mut memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++        let mut memo = AnalysisMemo::open(
++            workspace.path(),
++            TransitiveSets::default(),
++            &workspace.path().join("cache"),
++        );
+         memo.enabled = true;
+         memo
+     };
+@@ -132,7 +154,11 @@ custom = {"_struo_target_kind": True, "kind": "custom", "impl": _impl}
+ #[test]
+ fn an_analysis_that_read_something_undescribable_is_not_stored() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     let mut observations = AnalysisObservations::default();
+     observations.mark_incomplete_for_test();
+ 
+@@ -148,7 +174,11 @@ fn an_analysis_that_read_something_undescribable_is_not_stored() {
+ #[test]
+ fn a_record_written_by_another_schema_is_ignored() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     memo.write("abcdef", &analysis(AnalysisObservations::default()));
+     let path = memo.path("abcdef");
+     let raw = std::fs::read_to_string(&path).unwrap();
+@@ -165,7 +195,11 @@ fn a_record_written_by_another_schema_is_ignored() {
+ #[test]
+ fn records_are_kept_apart_by_name() {
+     let workspace = TempDir::new().unwrap();
+-    let memo = AnalysisMemo::open(workspace.path(), TransitiveSets::default());
++    let memo = AnalysisMemo::open(
++        workspace.path(),
++        TransitiveSets::default(),
++        &workspace.path().join("cache"),
++    );
+     let mut other = analysis(AnalysisObservations::default());
+     other.declared_outputs = vec![".struo/out/other/other".to_string()];
+ 
+diff --git a/crates/struo-cli/src/commands/graph/analysis/cached_graph.rs b/crates/struo-cli/src/commands/graph/analysis/cached_graph.rs
+new file mode 100644
+index 00000000..bb9f6b88
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/cached_graph.rs
+@@ -0,0 +1,118 @@
++use std::collections::HashMap;
++use std::sync::Arc;
++
++use serde::{Deserialize, Serialize};
++use struo_frontend::deferred_graph::DeferredExpansion;
++use struo_frontend::GraphTarget;
++
++pub(super) const MAX_BYTES: u64 = 16 * 1024 * 1024;
++pub(super) const MEMORY_BYTES: u64 = MAX_BYTES * 16;
++
++#[derive(Deserialize, Serialize)]
++pub(super) struct CachedGraph {
++    targets: Vec<CachedTarget>,
++    expansions: Vec<Arc<DeferredExpansion>>,
++    definitions: Vec<Vec<String>>,
++}
++
++#[derive(Deserialize, Serialize)]
++struct CachedTarget {
++    target: GraphTarget,
++    expansion: Option<usize>,
++    definition: Option<usize>,
++}
++
++impl CachedGraph {
++    pub(super) fn encode<'a>(targets: impl IntoIterator<Item = &'a GraphTarget>) -> Self {
++        let mut result = Self {
++            targets: Vec::new(),
++            expansions: Vec::new(),
++            definitions: Vec::new(),
++        };
++        let mut pointers = HashMap::new();
++        let mut definitions = HashMap::new();
++        for target in targets {
++            let expansion = target.deferred.as_ref().map(|value| {
++                *pointers.entry(Arc::as_ptr(value)).or_insert_with(|| {
++                    if let Some(index) = result.expansions.iter().position(|entry| entry == value) {
++                        index
++                    } else {
++                        result.expansions.push(value.clone());
++                        result.expansions.len() - 1
++                    }
++                })
++            });
++            let definition = (!target.definition_deps.is_empty()).then(|| {
++                *definitions
++                    .entry(target.definition_deps.as_slice())
++                    .or_insert_with(|| {
++                        result.definitions.push(target.definition_deps.clone());
++                        result.definitions.len() - 1
++                    })
++            });
++            result.targets.push(CachedTarget {
++                target: GraphTarget {
++                    label: target.label.clone(),
++                    kind: target.kind.clone(),
++                    deps: target.deps.clone(),
++                    dependency_edges: target.dependency_edges.clone(),
++                    definition_deps: Vec::new(),
++                    srcs: target.srcs.clone(),
++                    visibility: target.visibility.clone(),
++                    attrs: target.attrs.clone(),
++                    capabilities: target.capabilities.clone(),
++                    providers: target.providers.clone(),
++                    tools: target.tools.clone(),
++                    diagnostics: target.diagnostics.clone(),
++                    deferred: None,
++                },
++                expansion,
++                definition,
++            });
++        }
++        result
++    }
++
++    pub(super) fn decode(self) -> Option<Vec<GraphTarget>> {
++        let sizes = self
++            .definitions
++            .iter()
++            .map(|values| {
++                values.iter().fold(0_u64, |bytes, value| {
++                    bytes.saturating_add((size_of::<String>() + value.len()) as u64)
++                })
++            })
++            .collect::<Vec<_>>();
++        let mut bytes = 0_u64;
++        for entry in &self.targets {
++            if entry.target.deferred.is_some() || !entry.target.definition_deps.is_empty() {
++                return None;
++            }
++            if let Some(index) = entry.expansion {
++                self.expansions.get(index)?;
++            }
++            if let Some(index) = entry.definition {
++                bytes = bytes.checked_add(*sizes.get(index)?)?;
++                if bytes > MEMORY_BYTES / 4 {
++                    return None;
++                }
++            }
++        }
++        Some(
++            self.targets
++                .into_iter()
++                .map(|entry| {
++                    let mut target = entry.target;
++                    target.deferred = entry.expansion.map(|index| self.expansions[index].clone());
++                    target.definition_deps = entry
++                        .definition
++                        .map_or_default(|index| self.definitions[index].clone());
++                    target
++                })
++                .collect(),
++        )
++    }
++}
++
++#[cfg(test)]
++mod tests;
+diff --git a/crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs b/crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs
+new file mode 100644
+index 00000000..8d36a88a
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/cached_graph/tests.rs
+@@ -0,0 +1,89 @@
++use super::*;
++
++fn target(name: &str) -> GraphTarget {
++    serde_json::from_value(serde_json::json!({
++        "label": {"package": "pkg", "name": name, "id": format!("pkg/{name}")},
++        "kind": "product",
++        "deps": ["dep-b", "dep-a"],
++        "dependency_edges": {"tools": ["tool"]},
++        "definition_deps": ["producer-b", "producer-a", "producer-b"],
++        "srcs": ["src/**"], "visibility": ["public"],
++        "attrs": {"settings": {"items": [true, -7, "λ\n\""]}},
++        "capabilities": [{"name": "build", "output_groups": ["default"]}],
++        "providers": ["library"],
++        "tools": [{"name": "compiler", "executables": ["compile"]}],
++        "diagnostics": [{"code": "test", "message": "retained", "repairs": []}],
++        "deferred": {
++            "owner": {"package": "pkg", "name": "seed", "id": "pkg/seed"},
++            "request": {
++                "key": "expand", "after": ["metadata"], "implementation": "expand",
++                "promises": {"first": "product", "second": "product"},
++                "args": {"payload": "valueλ\n".repeat(4_000)}
++            }
++        }
++    }))
++    .unwrap()
++}
++
++#[test]
++fn round_trip_preserves_graph_order_and_fields_without_repeating_shared_payloads() {
++    let first = target("first");
++    let mut second = first.clone();
++    second.label.name = "second".into();
++    second.label.id = "pkg/second".into();
++    second
++        .attrs
++        .insert("distinct".into(), struo_frontend::AttrValue::Bool(true));
++    let mut third = second.clone();
++    third.label.name = "third".into();
++    third.label.id = "pkg/third".into();
++    third.definition_deps.rotate_left(1);
++    third.deferred = None;
++    let graph = vec![second, third, first];
++    let bytes = serde_json::to_vec(&CachedGraph::encode(&graph)).unwrap();
++    assert!(bytes.len() < serde_json::to_vec(&graph).unwrap().len() * 3 / 4);
++    let restored = serde_json::from_slice::<CachedGraph>(&bytes)
++        .unwrap()
++        .decode()
++        .unwrap();
++    assert_eq!(restored, graph);
++    assert!(Arc::ptr_eq(
++        restored[0].deferred.as_ref().unwrap(),
++        restored[2].deferred.as_ref().unwrap()
++    ));
++
++    let mut independent = graph.clone();
++    independent[0].deferred = Some(Arc::new(
++        (**independent[0].deferred.as_ref().unwrap()).clone(),
++    ));
++    assert_eq!(
++        serde_json::to_vec(&CachedGraph::encode(&independent)).unwrap(),
++        bytes
++    );
++    independent[0].definition_deps.swap(0, 1);
++    assert_ne!(
++        serde_json::to_vec(&CachedGraph::encode(&independent)).unwrap(),
++        bytes
++    );
++}
++
++#[test]
++fn malformed_references_and_excessive_materialization_are_cache_misses() {
++    let target = target("first");
++    let mut encoded = CachedGraph::encode([&target]);
++    encoded.targets[0].expansion = Some(usize::MAX);
++    assert!(encoded.decode().is_none());
++    let mut encoded = CachedGraph::encode([&target]);
++    encoded.targets[0].definition = Some(usize::MAX);
++    assert!(encoded.decode().is_none());
++    let mut encoded = CachedGraph::encode([&target]);
++    encoded.targets[0]
++        .target
++        .definition_deps
++        .push("ambiguous".into());
++    assert!(encoded.decode().is_none());
++
++    let mut encoded = CachedGraph::encode(std::iter::repeat_n(&target, 65));
++    encoded.definitions[0] = vec!["x".repeat(1024 * 1024)];
++    assert!(encoded.decode().is_none());
++}
+diff --git a/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs b/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
+index ecdc0c42..fcf746a0 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/deferred_replay.rs
+@@ -1,4 +1,5 @@
+ use std::collections::{BTreeMap, HashMap, HashSet};
++use std::io::{BufWriter, Write};
+ use std::path::Path;
+ use std::sync::{Arc, Mutex};
+ 
+@@ -9,15 +10,14 @@ use struo_frontend::analysis::{
+ };
+ use struo_frontend::GraphTarget;
+ 
+-use super::{analysis_memo::AnalysisMemo, BuildOutcome};
++use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
++use super::{analysis_memo::current_executable_identity, BuildOutcome};
+ 
+ mod reader;
+ pub(crate) use reader::replay;
+ pub(super) use reader::settled;
+ 
+-const SCHEMA: &str = "struo.deferred-graph.v3";
+-const MAX_BYTES: u64 = 16 * 1024 * 1024;
+-const MEMORY_BYTES: u64 = MAX_BYTES * 8;
++const SCHEMA: &str = "struo.deferred-graph.v4";
+ 
+ #[derive(Default)]
+ pub(super) struct ReplayState {
+@@ -44,12 +44,14 @@ struct Snapshot {
+     key: String,
+     #[serde(default)]
+     loading: Option<struo_frontend::LoadingInputs>,
+-    graph: Vec<GraphTarget>,
++    graph: CachedGraph,
+     evidence: Evidence,
+ }
+ 
+ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Option<String> {
+-    let memo = AnalysisMemo::open(workspace, engine.transitive_sets());
++    let resources = struo_frontend::analysis::analysis_resource_pool();
++    let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
++    let identity = current_executable_identity()?;
+     let mut graph = graph.iter().collect::<Vec<_>>();
+     graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
+     let first = engine.analysis_key(
+@@ -57,12 +59,15 @@ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Opti
+         workspace,
+         &[],
+         &BTreeMap::new(),
+-        "deferred-replay.v1",
+-        memo.executable_identity()?,
++        "deferred-replay.v2",
++        &identity,
+     )?;
+     let mut hasher = blake3::Hasher::new();
+     hasher.update(first.as_bytes());
+-    serde_json::to_writer(&mut hasher, &graph).ok()?;
++    let mut writer = BufWriter::new(&mut hasher);
++    serde_json::to_writer(&mut writer, &CachedGraph::encode(graph)).ok()?;
++    writer.flush().ok()?;
++    drop(writer);
+     Some(hasher.finalize().to_hex().to_string())
+ }
+ 
+@@ -200,7 +205,7 @@ impl ReplayState {
+             schema: &'static str,
+             key: &'a str,
+             loading: &'a struo_frontend::LoadingInputs,
+-            graph: Vec<&'a GraphTarget>,
++            graph: CachedGraph,
+             evidence: &'a Evidence,
+         }
+ 
+@@ -231,7 +236,7 @@ impl ReplayState {
+             schema: SCHEMA,
+             key: &self.key,
+             loading,
+-            graph,
++            graph: CachedGraph::encode(graph),
+             evidence,
+         };
+         let result = (|| -> anyhow::Result<()> {
+diff --git a/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs b/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs
+index a6d2787d..738f2310 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/deferred_replay/reader.rs
+@@ -35,13 +35,11 @@ pub(in crate::commands::graph::analysis) fn settled(
+         }
+         let snapshot: Snapshot =
+             serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
+-        if snapshot.schema != SCHEMA
+-            || snapshot.key != key(engine, workspace, seed)?
+-            || snapshot
+-                .graph
+-                .iter()
+-                .any(|target| target.deferred.is_some())
+-        {
++        if snapshot.schema != SCHEMA || snapshot.key != key(engine, workspace, seed)? {
++            return None;
++        }
++        let graph = snapshot.graph.decode()?;
++        if graph.iter().any(|target| target.deferred.is_some()) {
+             return None;
+         }
+         snapshot.loading.as_ref()?.validate_current().ok()?;
+@@ -89,9 +87,9 @@ pub(in crate::commands::graph::analysis) fn settled(
+                 return None;
+             }
+         }
+-        if !engine.validate_graph(workspace, &snapshot.graph).is_empty() {
++        if !engine.validate_graph(workspace, &graph).is_empty() {
+             return None;
+         }
+-        Some(snapshot.graph)
++        Some(graph)
+     }
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs b/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs
+index 974a29fa..52c2ab57 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/resolution_cache.rs
+@@ -20,6 +20,7 @@
+ //! deliberate: the alternative would be looking at every manifest in the
+ //! workspace, which is most of what derivation costs anyway.
+ 
++use std::io::{BufReader, Read};
+ use std::path::{Path, PathBuf};
+ 
+ use serde::{Deserialize, Serialize};
+@@ -27,10 +28,11 @@ use struo_cas::Digest;
+ use struo_frontend::analysis::{AnalysisEngine, CommandPolicy};
+ use struo_frontend::{GraphTarget, ResolutionRecord};
+ 
++use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
+ use super::source_digest_cache::KnownChanges;
+ use crate::commands::change_tracker::ChangePosition;
+ 
+-const SCHEMA: &str = "struo.resolution.v1";
++const SCHEMA: &str = "struo.resolution.v2";
+ 
+ #[derive(Deserialize, Serialize)]
+ struct Stored {
+@@ -39,7 +41,7 @@ struct Stored {
+     key: String,
+     /// Watcher position the recorded inputs describe.
+     position: ChangePosition,
+-    graph: Vec<GraphTarget>,
++    graph: CachedGraph,
+     record: ResolutionRecord,
+ }
+ 
+@@ -48,7 +50,7 @@ struct StoredRef<'a> {
+     schema: &'static str,
+     key: &'a str,
+     position: &'a ChangePosition,
+-    graph: &'a [GraphTarget],
++    graph: CachedGraph,
+     record: &'a ResolutionRecord,
+ }
+ 
+@@ -93,7 +95,14 @@ impl ResolutionCache {
+             tracing::debug!("source history is unavailable; deriving the graph again");
+             return None;
+         };
+-        let stored = serde_json::from_slice::<Stored>(&std::fs::read(&self.path).ok()?).ok()?;
++        let resources = struo_frontend::analysis::analysis_resource_pool();
++        let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
++        let file = std::fs::File::open(&self.path).ok()?;
++        if file.metadata().ok()?.len() > MAX_BYTES {
++            return None;
++        }
++        let stored: Stored =
++            serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
+         if stored.schema != SCHEMA || stored.key != key {
+             return None;
+         }
+@@ -115,8 +124,9 @@ impl ResolutionCache {
+             );
+             return None;
+         }
+-        tracing::debug!(targets = stored.graph.len(), "reused the derived graph");
+-        Some((stored.graph, stored.record))
++        let graph = stored.graph.decode()?;
++        tracing::debug!(targets = graph.len(), "reused the derived graph");
++        Some((graph, stored.record))
+     }
+ 
+     /// Remember a derivation against the watcher position it describes.
+@@ -136,18 +146,28 @@ impl ResolutionCache {
+         if !record.observations.is_complete() {
+             return;
+         }
++        let resources = struo_frontend::analysis::analysis_resource_pool();
++        let Some(_permit) = resources.try_reserve_memory(MEMORY_BYTES) else {
++            return;
++        };
+         let stored = StoredRef {
+             schema: SCHEMA,
+             key,
+             position,
+-            graph,
++            graph: CachedGraph::encode(graph),
+             record,
+         };
+         let Some(parent) = self.path.parent() else {
+             return;
+         };
+         if let Ok(temporary) = super::cache_record::stage_json(parent, &stored) {
+-            let _ = temporary.persist(&self.path);
++            if temporary
++                .as_file()
++                .metadata()
++                .is_ok_and(|metadata| metadata.len() <= MAX_BYTES)
++            {
++                let _ = temporary.persist(&self.path);
++            }
+         }
+     }
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
+index 6a49c395..7caddffe 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred.rs
+@@ -35,6 +35,8 @@ struct DeferredState {
+     active: HashSet<String>,
+     expanded: HashMap<String, Digest>,
+     expanding: HashSet<String>,
++    /// Whether every reachable target has passed validation against `targets`.
++    validated: bool,
+ }
+ 
+ impl BuildScheduler<'_> {
+@@ -44,6 +46,7 @@ impl BuildScheduler<'_> {
+         extend_reachable(
+             &targets,
+             &mut reachable,
++            self.reachable.iter().cloned().collect(),
+             &self.context.analyzer,
+             !self.resolve_only,
+         )?;
+@@ -68,6 +71,7 @@ impl BuildScheduler<'_> {
+                 .expect("completed expansions lock")
+                 .clone(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         validate_keys(&state.targets)?;
+         loop {
+@@ -278,47 +282,49 @@ impl DeferredState {
+         let mut candidate = self.targets.clone();
+         let additions =
+             self.expansion_additions(target, result.targets, producers, &mut candidate)?;
++        // A target becomes reachable only through a target this expansion
++        // added or replaced: every other reachable target already had each of
++        // its dependencies resolved, and a replaced target was a reachable
++        // deferred promise.
+         let mut next_reachable = self.reachable.clone();
+         extend_reachable(
+             &candidate,
+             &mut next_reachable,
++            additions
++                .keys()
++                .filter(|id| self.reachable.contains(*id))
++                .cloned()
++                .collect(),
+             &scheduler.context.analyzer,
+             !scheduler.resolve_only,
+         )?;
+-        let graph = candidate
+-            .values()
+-            .map(|target| target.as_ref().clone())
+-            .collect::<Vec<_>>();
+-        if let Some(diagnostic) = scheduler
+-            .context
+-            .analyzer
+-            .validate_graph(&scheduler.context.workspace, &graph)
+-            .into_iter()
+-            .find(|diagnostic| {
+-                diagnostic
+-                    .target
+-                    .as_ref()
+-                    .is_none_or(|id| next_reachable.contains(id) || additions.contains_key(id))
+-            })
+-        {
+-            return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
+-        }
+-        self.targets = candidate;
++        self.validate_expansion(scheduler, &candidate, &additions, &next_reachable)?;
++        self.validated = true;
++        let previous_targets = std::mem::replace(&mut self.targets, candidate);
+         self.expanded.insert(key.clone(), fingerprint);
+         anyhow::ensure!(
+             self.targets.len() <= 100_000,
+             "deferred graph exceeds 100000 targets"
+         );
+         validate_keys(&self.targets)?;
+-        self.reachable = next_reachable;
+-        let previous = std::mem::take(&mut self.builds.outcomes);
+-        self.builds = BuildState::new(
++        let changed = next_reachable
++            .iter()
++            .filter(|id| additions.contains_key(*id) || !self.reachable.contains(*id))
++            .cloned()
++            .collect::<Vec<_>>();
++        let replaced = additions
++            .keys()
++            .filter(|id| self.reachable.contains(*id))
++            .filter_map(|id| previous_targets.get(id).cloned())
++            .collect::<Vec<_>>();
++        self.builds.apply_expansion(
+             &self.targets,
++            &next_reachable,
+             &self.reachable,
+-            &self.reachable,
+-            previous,
+-            Arc::clone(&self.builds.resources),
++            &changed,
++            &replaced,
+         )?;
++        self.reachable = next_reachable;
+         self.partial_requests =
+             PartialReadiness::new(&self.targets, &self.reachable, &self.builds.outcomes);
+         scheduler
+@@ -336,6 +342,51 @@ impl DeferredState {
+         Ok(())
+     }
+ 
++    fn validate_expansion(
++        &self,
++        scheduler: &BuildScheduler<'_>,
++        candidate: &HashMap<String, Arc<GraphTarget>>,
++        additions: &HashMap<String, Arc<GraphTarget>>,
++        next_reachable: &HashSet<String>,
++    ) -> Result<()> {
++        let graph = candidate
++            .values()
++            .map(|target| (target.label.id.as_str(), target.as_ref()))
++            .collect::<BTreeMap<_, _>>();
++        // Once the reachable graph holds, an expansion can change the
++        // diagnostics only of the targets it adds or replaces, of the targets
++        // that depend on those, and of the targets it makes reachable; any
++        // cycle it closes passes through one of the targets it adds.
++        let checked = graph
++            .values()
++            .copied()
++            .filter(|target| {
++                let id = &target.label.id;
++                !self.validated
++                    || additions.contains_key(id)
++                    || (next_reachable.contains(id) && !self.reachable.contains(id))
++                    || target
++                        .dependency_ids()
++                        .any(|dependency| additions.contains_key(dependency))
++            })
++            .collect::<Vec<_>>();
++        if let Some(diagnostic) = scheduler
++            .context
++            .analyzer
++            .validate_targets(&scheduler.context.workspace, &graph, &checked)
++            .into_iter()
++            .find(|diagnostic| {
++                diagnostic
++                    .target
++                    .as_ref()
++                    .is_none_or(|id| next_reachable.contains(id) || additions.contains_key(id))
++            })
++        {
++            return Err(struo_frontend::analysis::AnalysisFailure { diagnostic }.into());
++        }
++        Ok(())
++    }
++
+     fn expansion_additions(
+         &self,
+         target: &GraphTarget,
+@@ -390,11 +441,20 @@ impl DeferredState {
+                     "deferred expansion `{key}` cannot change started target `{id}`"
+                 );
+             }
+-            for dependency in target.definition_deps.iter().chain(producers) {
+-                if !emitted.dependency_ids().any(|id| id == dependency) {
+-                    emitted.definition_deps.push(dependency.clone());
+-                }
+-            }
++            let direct = emitted
++                .deps
++                .iter()
++                .chain(emitted.dependency_edges.values().flatten())
++                .map(String::as_str)
++                .collect::<HashSet<_>>();
++            let inherited = target
++                .definition_deps
++                .iter()
++                .chain(producers)
++                .filter(|dependency| !direct.contains(dependency.as_str()))
++                .cloned()
++                .collect::<Vec<_>>();
++            emitted.definition_deps.extend(inherited);
+             emitted.definition_deps.sort();
+             emitted.definition_deps.dedup();
+             let emitted = Arc::new(emitted);
+@@ -496,13 +556,14 @@ fn validate_keys(targets: &HashMap<String, Arc<GraphTarget>>) -> Result<()> {
+     Ok(())
+ }
+ 
++/// Add to `reachable` every target reachable from `pending` that has work.
+ fn extend_reachable(
+     targets: &HashMap<String, Arc<GraphTarget>>,
+     reachable: &mut HashSet<String>,
++    mut pending: Vec<String>,
+     analyzer: &struo_frontend::analysis::AnalysisEngine,
+     include_build_deps: bool,
+ ) -> Result<()> {
+-    let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
+     while let Some(id) = pending.pop() {
+         let target = targets
+             .get(&id)
+@@ -602,6 +663,7 @@ project = target_kind(resolver = _seed)
+             active: HashSet::from(["right".into()]),
+             expanded: HashMap::new(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         let mut scheduler = BuildScheduler::new(
+             "first",
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs
+index 44804f5d..5997a8b9 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/publication_tests.rs
+@@ -73,6 +73,7 @@ project = target_kind(resolver = _seed)
+             active: HashSet::from(["right".into()]),
+             expanded: HashMap::new(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         let mut scheduler = BuildScheduler::new(
+             "product",
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs
+index 5cbd6c4d..8b5f50b0 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/deferred/readiness_tests.rs
+@@ -63,6 +63,7 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
+             active: HashSet::new(),
+             expanded: HashMap::new(),
+             expanding: HashSet::new(),
++            validated: false,
+         };
+         let mut scheduler = BuildScheduler::new(
+             "dependencies",
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs
+index 23878673..b3a8bd11 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/ranking.rs
+@@ -1,23 +1,28 @@
+-use std::collections::{HashMap, HashSet};
++use std::collections::HashSet;
++use std::sync::Arc;
+ 
+ use anyhow::Result;
++use rustc_hash::FxHashMap;
+ 
+ pub(super) fn critical_depths(
+     reachable: &HashSet<String>,
+-    dependents: &HashMap<String, Vec<String>>,
+-) -> Result<HashMap<String, usize>> {
+-    let mut remaining = HashMap::with_capacity(reachable.len());
+-    let mut predecessors: HashMap<&str, Vec<&str>> = HashMap::new();
++    dependents: &FxHashMap<String, Vec<Arc<str>>>,
++) -> Result<FxHashMap<String, usize>> {
++    let mut remaining = FxHashMap::default();
++    let mut predecessors: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+     let mut ready = Vec::new();
+     for target_id in reachable {
+         let mut count = 0;
+-        if let Some(next_targets) = dependents.get(target_id) {
++        if let Some(next_targets) = dependents.get(target_id.as_str()) {
+             for next_id in next_targets
+                 .iter()
+-                .filter(|next_id| reachable.contains(*next_id))
++                .filter(|next_id| reachable.contains(next_id.as_ref()))
+             {
+                 count += 1;
+-                predecessors.entry(next_id).or_default().push(target_id);
++                predecessors
++                    .entry(next_id.as_ref())
++                    .or_default()
++                    .push(target_id);
+             }
+         }
+         remaining.insert(target_id.as_str(), count);
+@@ -26,8 +31,8 @@ pub(super) fn critical_depths(
+         }
+     }
+ 
+-    let mut depths = HashMap::with_capacity(reachable.len());
+-    let mut pending_depths: HashMap<&str, usize> = HashMap::new();
++    let mut depths = FxHashMap::default();
++    let mut pending_depths: FxHashMap<&str, usize> = FxHashMap::default();
+     while let Some(target_id) = ready.pop() {
+         let depth = pending_depths.remove(target_id).unwrap_or(1);
+         depths.insert(target_id.to_string(), depth);
+@@ -48,7 +53,7 @@ pub(super) fn critical_depths(
+     if depths.len() != reachable.len() {
+         let target_id = reachable
+             .iter()
+-            .filter(|target| !depths.contains_key(*target))
++            .filter(|target| !depths.contains_key(target.as_str()))
+             .min()
+             .expect("an unranked target remains");
+         anyhow::bail!("cycle detected while ranking graph target `{target_id}`");
+@@ -66,11 +71,14 @@ mod tests {
+             .into_iter()
+             .map(str::to_string)
+             .collect();
+-        let dependents = HashMap::from([
+-            ("short".to_string(), vec!["root".to_string()]),
+-            ("long-a".to_string(), vec!["long-b".to_string()]),
+-            ("long-b".to_string(), vec!["root".to_string()]),
+-        ]);
++        let dependents = [
++            ("short", vec!["root"]),
++            ("long-a", vec!["long-b"]),
++            ("long-b", vec!["root"]),
++        ]
++        .into_iter()
++        .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
++        .collect();
+ 
+         let depths = critical_depths(&reachable, &dependents).unwrap();
+ 
+@@ -83,10 +91,10 @@ mod tests {
+     #[test]
+     fn critical_depth_rejects_cycles() {
+         let reachable = ["a", "b", "leaf"].into_iter().map(str::to_string).collect();
+-        let dependents = HashMap::from([
+-            ("a".to_string(), vec!["b".to_string()]),
+-            ("b".to_string(), vec!["a".to_string()]),
+-        ]);
++        let dependents = [("a", vec!["b"]), ("b", vec!["a"])]
++            .into_iter()
++            .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
++            .collect();
+         let error = critical_depths(&reachable, &dependents).unwrap_err();
+         assert_eq!(
+             error.to_string(),
+@@ -100,13 +108,10 @@ mod tests {
+             .into_iter()
+             .map(str::to_string)
+             .collect();
+-        let dependents = HashMap::from([
+-            (
+-                "a".to_string(),
+-                vec!["b".to_string(), "b".to_string(), "outside".to_string()],
+-            ),
+-            ("outside".to_string(), vec!["a".to_string()]),
+-        ]);
++        let dependents = [("a", vec!["b", "b", "outside"]), ("outside", vec!["a"])]
++            .into_iter()
++            .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
++            .collect();
+         let depths = critical_depths(&reachable, &dependents).unwrap();
+         assert_eq!(depths["a"], 2);
+         assert_eq!(depths["b"], 1);
+@@ -119,11 +124,11 @@ mod tests {
+         let reachable = labels.iter().cloned().collect();
+         let dependents = labels
+             .windows(2)
+-            .map(|pair| (pair[0].clone(), vec![pair[1].clone()]))
++            .map(|pair| (pair[0].clone(), vec![Arc::from(pair[1].as_str())]))
+             .collect();
+         let depths = critical_depths(&reachable, &dependents).unwrap();
+         for (index, label) in labels.iter().enumerate() {
+-            assert_eq!(depths[label], labels.len() - index);
++            assert_eq!(depths[label.as_str()], labels.len() - index);
+         }
+     }
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+index 41620da5..2ec28e25 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state.rs
+@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+ use std::sync::Arc;
+ 
+ use anyhow::{Context, Result};
+-use rustc_hash::FxHashMap;
++use rustc_hash::{FxHashMap, FxHashSet};
+ use struo_cas::Digest;
+ use struo_frontend::analysis::SharedProvider;
+ use struo_frontend::GraphTarget;
+@@ -12,6 +12,7 @@ use super::ranking::critical_depths;
+ use super::{AvailableInput, BuildOutcome};
+ 
+ mod definition_inputs;
++mod inputs;
+ 
+ pub(in super::super) struct DependencyInputs {
+     pub providers: Vec<SharedProvider>,
+@@ -22,13 +23,13 @@ pub(in super::super) struct DependencyInputs {
+ }
+ 
+ pub(super) struct BuildState {
+-    remaining_deps: HashMap<String, usize>,
+-    dependents: HashMap<String, Vec<String>>,
+-    critical_depths: HashMap<String, usize>,
+-    remaining_readers: HashMap<String, usize>,
+-    early: HashMap<String, super::super::pipeline::EarlyTarget>,
+-    incomplete_dependencies: HashSet<String>,
+-    released: HashMap<String, HashSet<String>>,
++    remaining_deps: FxHashMap<String, usize>,
++    dependents: FxHashMap<String, Vec<Arc<str>>>,
++    critical_depths: FxHashMap<String, usize>,
++    remaining_readers: FxHashMap<String, usize>,
++    early: FxHashMap<String, super::super::pipeline::EarlyTarget>,
++    incomplete_dependencies: FxHashSet<String>,
++    released: FxHashMap<String, FxHashSet<Arc<str>>>,
+     definition_inputs: Arc<definition_inputs::DefinitionInputs>,
+     pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
+     pub(super) outcomes: HashMap<String, BuildOutcome>,
+@@ -44,12 +45,16 @@ impl BuildState {
+         outcomes: HashMap<String, BuildOutcome>,
+         resources: Arc<struo_core::ResourcePool>,
+     ) -> Result<Self> {
+-        let mut remaining_deps = HashMap::new();
+-        let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
++        let mut dependents: FxHashMap<String, Vec<Arc<str>>> = reachable
++            .iter()
++            .map(|id| (id.clone(), Vec::new()))
++            .collect();
++        let mut remaining_deps = FxHashMap::default();
+         for target_id in reachable {
+             let target = targets
+                 .get(target_id)
+                 .with_context(|| format!("target `{target_id}` vanished from graph"))?;
++            let label: Arc<str> = Arc::from(target_id.as_str());
+             let mut dep_count = 0;
+             for dep_id in target
+                 .dependency_ids()
+@@ -57,9 +62,9 @@ impl BuildState {
+             {
+                 dep_count += usize::from(!outcomes.contains_key(dep_id));
+                 dependents
+-                    .entry(dep_id.clone())
+-                    .or_default()
+-                    .push(target_id.clone());
++                    .get_mut(dep_id)
++                    .expect("dependency is reachable")
++                    .push(Arc::clone(&label));
+             }
+             remaining_deps.insert(target_id.clone(), dep_count);
+         }
+@@ -67,7 +72,7 @@ impl BuildState {
+         let mut remaining_readers = dependents
+             .iter()
+             .map(|(target_id, deps)| (target_id.clone(), deps.len()))
+-            .collect::<HashMap<_, _>>();
++            .collect::<FxHashMap<_, _>>();
+         for target_id in retained {
+             *remaining_readers.entry(target_id.clone()).or_default() += 1;
+         }
+@@ -89,9 +94,9 @@ impl BuildState {
+             dependents,
+             critical_depths,
+             remaining_readers,
+-            early: HashMap::new(),
+-            incomplete_dependencies: HashSet::new(),
+-            released: HashMap::new(),
++            early: FxHashMap::default(),
++            incomplete_dependencies: FxHashSet::default(),
++            released: FxHashMap::default(),
+             definition_inputs: definition_inputs::DefinitionInputs::new(
+                 targets.keys(),
+                 Arc::clone(&resources),
+@@ -103,6 +108,123 @@ impl BuildState {
+         })
+     }
+ 
++    /// Bring the state up to date after a deferred expansion, instead of
++    /// rebuilding it for the whole graph. `changed` names the targets the
++    /// expansion added or replaced that are now reachable, and the targets it
++    /// made reachable; every new edge into a newly reachable target starts at
++    /// one of them. `replaced` holds the earlier declarations of the changed
++    /// targets that were already reachable. Critical depths only grow here,
++    /// so an edge a replacement drops can leave a producer ranked higher than a
++    /// rebuild would; ranking orders work and does not gate it.
++    pub(super) fn apply_expansion(
++        &mut self,
++        targets: &HashMap<String, Arc<GraphTarget>>,
++        reachable: &HashSet<String>,
++        previously_reachable: &HashSet<String>,
++        changed: &[String],
++        replaced: &[Arc<GraphTarget>],
++    ) -> Result<()> {
++        let replaced_ids = replaced
++            .iter()
++            .map(|target| target.label.id.as_str())
++            .collect::<HashSet<_>>();
++        let mut stale = HashSet::new();
++        for previous in replaced {
++            anyhow::ensure!(
++                !self.outcomes.contains_key(&previous.label.id),
++                "replaced target `{}` already completed",
++                previous.label.id
++            );
++            self.remaining_deps.remove(&previous.label.id);
++            stale.extend(previous.dependency_ids().map(String::as_str));
++        }
++        for dep_id in stale {
++            let Some(dependents) = self.dependents.get_mut(dep_id) else {
++                continue;
++            };
++            let before = dependents.len();
++            dependents.retain(|id| !replaced_ids.contains(&**id));
++            let removed = before - dependents.len();
++            if removed > 0 {
++                let readers = self
++                    .remaining_readers
++                    .get_mut(dep_id)
++                    .with_context(|| format!("missing reader count for `{dep_id}`"))?;
++                *readers = readers
++                    .checked_sub(removed)
++                    .with_context(|| format!("dependency `{dep_id}` was already read"))?;
++            }
++        }
++
++        for target_id in changed {
++            let target = targets
++                .get(target_id)
++                .with_context(|| format!("target `{target_id}` vanished from graph"))?;
++            let label: Arc<str> = Arc::from(target_id.as_str());
++            self.dependents.entry(target_id.clone()).or_default();
++            self.remaining_readers.entry(target_id.clone()).or_default();
++            let mut dep_count = 0;
++            for dep_id in target
++                .dependency_ids()
++                .filter(|dep_id| reachable.contains(*dep_id))
++            {
++                dep_count += usize::from(!self.outcomes.contains_key(dep_id));
++                self.dependents
++                    .entry(dep_id.clone())
++                    .or_default()
++                    .push(Arc::clone(&label));
++                *self.remaining_readers.entry(dep_id.clone()).or_default() += 1;
++            }
++            self.remaining_deps.insert(target_id.clone(), dep_count);
++            if !previously_reachable.contains(target_id) {
++                *self.remaining_readers.entry(target_id.clone()).or_default() += 1;
++            }
++        }
++
++        let mut pending = Vec::with_capacity(changed.len());
++        for target_id in changed {
++            let from_dependents = self
++                .dependents
++                .get(target_id)
++                .into_iter()
++                .flatten()
++                .filter_map(|id| self.critical_depths.get(&**id))
++                .max()
++                .map_or(1, |depth| depth.saturating_add(1));
++            let depth = self.critical_depths.entry(target_id.clone()).or_insert(1);
++            *depth = (*depth).max(from_dependents);
++            pending.push(target_id.as_str());
++        }
++        while let Some(target_id) = pending.pop() {
++            let next = self.critical_depths[target_id].saturating_add(1);
++            for dep_id in targets[target_id]
++                .dependency_ids()
++                .filter(|dep_id| reachable.contains(*dep_id))
++            {
++                let depth = self.critical_depths.entry(dep_id.clone()).or_insert(0);
++                if *depth < next {
++                    *depth = next;
++                    pending.push(dep_id);
++                }
++            }
++        }
++
++        self.ready = self
++            .remaining_deps
++            .iter()
++            .filter(|(id, count)| **count == 0 && !self.outcomes.contains_key(*id))
++            .map(|(target_id, _)| {
++                (
++                    self.critical_depths.get(target_id).copied().unwrap_or(1),
++                    Reverse(target_id.clone()),
++                )
++            })
++            .collect();
++        self.definition_inputs =
++            definition_inputs::DefinitionInputs::new(targets.keys(), Arc::clone(&self.resources));
++        Ok(())
++    }
++
+     pub(super) fn record_completion(
+         &mut self,
+         target_id: &str,
+@@ -135,7 +257,7 @@ impl BuildState {
+         let mut released = Vec::new();
+         if let Some(next_targets) = self.dependents.get(target_id) {
+             for next_id in next_targets {
+-                if eligible.is_some_and(|eligible| !eligible.contains(next_id))
++                if eligible.is_some_and(|eligible| !eligible.contains(next_id.as_ref()))
+                     || self
+                         .released
+                         .get(target_id)
+@@ -143,16 +265,19 @@ impl BuildState {
+                 {
+                     continue;
+                 }
+-                released.push(next_id.clone());
++                released.push(Arc::clone(next_id));
+                 let remaining = self
+                     .remaining_deps
+-                    .get_mut(next_id)
++                    .get_mut(next_id.as_ref())
+                     .with_context(|| format!("missing dependency count for `{next_id}`"))?;
+                 *remaining -= 1;
+                 if *remaining == 0 {
+                     self.ready.push((
+-                        self.critical_depths.get(next_id).copied().unwrap_or(1),
+-                        Reverse(next_id.clone()),
++                        self.critical_depths
++                            .get(next_id.as_ref())
++                            .copied()
++                            .unwrap_or(1),
++                        Reverse(next_id.to_string()),
+                     ));
+                 }
+             }
+@@ -166,145 +291,6 @@ impl BuildState {
+ 
+         Ok(())
+     }
+-
+-    pub(super) fn dependency_inputs(
+-        &mut self,
+-        target: &GraphTarget,
+-        reachable: &HashSet<String>,
+-    ) -> Result<DependencyInputs> {
+-        let early_dependencies = target
+-            .dependency_ids()
+-            .any(|id| self.early.contains_key(id) || self.incomplete_dependencies.contains(id));
+-        if early_dependencies {
+-            self.incomplete_dependencies.insert(target.label.id.clone());
+-        }
+-        let mut providers = Vec::new();
+-        let mut providers_by_role = BTreeMap::new();
+-        let mut action_digests = Vec::new();
+-        let mut available_inputs = FxHashMap::default();
+-        for dep_id in target
+-            .deps
+-            .iter()
+-            .filter(|dep_id| reachable.contains(*dep_id))
+-        {
+-            let (provider, action_digest) =
+-                self.read_dependency(dep_id, Some(&mut available_inputs))?;
+-            providers.push(provider);
+-            action_digests.push((dep_id.clone(), action_digest));
+-        }
+-        for (role, dep_ids) in &target.dependency_edges {
+-            let mut role_providers = Vec::new();
+-            for dep_id in dep_ids.iter().filter(|dep_id| reachable.contains(*dep_id)) {
+-                let (provider, action_digest) =
+-                    self.read_dependency(dep_id, Some(&mut available_inputs))?;
+-                role_providers.push(provider);
+-                action_digests.push((dep_id.clone(), action_digest));
+-            }
+-            providers_by_role.insert(role.clone(), role_providers);
+-        }
+-        let cache = Arc::clone(&self.definition_inputs);
+-        for ids in cache.groups(
+-            target
+-                .definition_deps
+-                .iter()
+-                .filter(|id| reachable.contains(*id)),
+-        ) {
+-            if early_dependencies {
+-                for id in ids {
+-                    let (_, digest) = self.read_dependency(&id, Some(&mut available_inputs))?;
+-                    action_digests.push((id, digest));
+-                }
+-            } else if let Some(entry) = cache.get(&ids) {
+-                for id in ids {
+-                    let (_, digest) = self.read_dependency(&id, None)?;
+-                    action_digests.push((id, digest));
+-                }
+-                for (path, input) in &entry.inputs {
+-                    if let Some(previous) = available_inputs.get_mut(path) {
+-                        *previous = *input;
+-                    } else {
+-                        available_inputs.insert(path.clone(), *input);
+-                    }
+-                }
+-            } else {
+-                let mut inputs = FxHashMap::default();
+-                for id in &ids {
+-                    let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
+-                    action_digests.push((id.clone(), digest));
+-                }
+-                cache.store(ids, &inputs);
+-                available_inputs.extend(inputs);
+-            }
+-        }
+-        Ok(DependencyInputs {
+-            providers,
+-            providers_by_role,
+-            action_digests,
+-            available_inputs: available_inputs.into_iter().collect(),
+-            early_dependencies,
+-        })
+-    }
+-
+-    fn read_dependency(
+-        &mut self,
+-        dep_id: &str,
+-        available_inputs: Option<&mut FxHashMap<String, AvailableInput>>,
+-    ) -> Result<(SharedProvider, Digest)> {
+-        let remaining = self
+-            .remaining_readers
+-            .get_mut(dep_id)
+-            .with_context(|| format!("missing reader count for `{dep_id}`"))?;
+-        *remaining = remaining
+-            .checked_sub(1)
+-            .with_context(|| format!("dependency `{dep_id}` had no remaining readers"))?;
+-
+-        let (provider, action_digest, inputs) = if let Some(event) = self.early.get(dep_id) {
+-            (
+-                &event.provider,
+-                Digest::of_bytes(dep_id.as_bytes()),
+-                &event.available_inputs,
+-            )
+-        } else if *remaining == 0 {
+-            let outcome = self
+-                .outcomes
+-                .remove(dep_id)
+-                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
+-            if let Some(available_inputs) = available_inputs {
+-                available_inputs.extend(outcome.available_inputs.into_iter().map(
+-                    |(path, mut input)| {
+-                        input.same_target = false;
+-                        (path, input)
+-                    },
+-                ));
+-            }
+-            return Ok((outcome.provider, outcome.action_digest));
+-        } else {
+-            let outcome = self
+-                .outcomes
+-                .get(dep_id)
+-                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
+-            (
+-                &outcome.provider,
+-                outcome.action_digest,
+-                &outcome.available_inputs,
+-            )
+-        };
+-        let Some(available_inputs) = available_inputs else {
+-            return Ok((provider.clone(), action_digest));
+-        };
+-        for (path, input) in inputs {
+-            let input = AvailableInput {
+-                same_target: false,
+-                ..*input
+-            };
+-            if let Some(previous) = available_inputs.get_mut(path) {
+-                *previous = input;
+-            } else {
+-                available_inputs.insert(path.clone(), input);
+-            }
+-        }
+-        Ok((provider.clone(), action_digest))
+-    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+index fc558f29..b57a0fea 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/definition_inputs.rs
+@@ -1,4 +1,4 @@
+-use std::collections::HashMap;
++use std::collections::BTreeMap;
+ use std::sync::{Arc, Mutex, PoisonError};
+ 
+ use rustc_hash::FxHashMap;
+@@ -8,15 +8,15 @@ use super::AvailableInput;
+ 
+ #[derive(Debug)]
+ pub(super) struct Entry {
+-    pub inputs: FxHashMap<String, AvailableInput>,
++    pub inputs: Vec<(String, AvailableInput)>,
+     _permit: ResourcePermit,
+ }
+ 
+ #[derive(Debug)]
+ pub(super) struct DefinitionInputs {
+     resources: Arc<ResourcePool>,
+-    groups: HashMap<String, usize>,
+-    entries: Mutex<HashMap<Vec<String>, Arc<Entry>>>,
++    groups: FxHashMap<String, usize>,
++    entries: Mutex<FxHashMap<Vec<String>, Arc<Entry>>>,
+ }
+ 
+ impl DefinitionInputs {
+@@ -33,7 +33,7 @@ impl DefinitionInputs {
+                 .enumerate()
+                 .map(|(i, id)| (id, i / 32))
+                 .collect(),
+-            entries: Mutex::new(HashMap::new()),
++            entries: Mutex::new(FxHashMap::default()),
+         });
+         cache
+             .resources
+@@ -63,20 +63,26 @@ impl DefinitionInputs {
+             .cloned()
+     }
+ 
+-    pub fn store(&self, ids: Vec<String>, inputs: &FxHashMap<String, AvailableInput>) {
++    pub fn store(&self, ids: Vec<String>, inputs: &BTreeMap<String, AvailableInput>) {
+         let bytes = size_of::<Entry>()
+             + 2 * size_of::<(Vec<String>, Arc<Entry>)>()
+             + 4 * size_of::<usize>()
+             + ids.capacity() * size_of::<String>()
+             + ids.iter().map(String::capacity).sum::<usize>()
+-            + 2 * inputs.capacity() * (size_of::<(String, AvailableInput)>() + size_of::<usize>())
++            + inputs.len() * size_of::<(String, AvailableInput)>()
+             + inputs.keys().map(String::len).sum::<usize>();
+         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
++        if entries.contains_key(&ids) {
++            return;
++        }
+         if let Some(permit) = self.resources.try_reserve_memory(bytes as u64) {
+             entries.insert(
+                 ids,
+                 Arc::new(Entry {
+-                    inputs: inputs.clone(),
++                    inputs: inputs
++                        .iter()
++                        .map(|(path, input)| (path.clone(), *input))
++                        .collect(),
+                     _permit: permit,
+                 }),
+             );
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/inputs.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/inputs.rs
+new file mode 100644
+index 00000000..88b7c2e9
+--- /dev/null
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/inputs.rs
+@@ -0,0 +1,185 @@
++use std::collections::{BTreeMap, HashSet};
++use std::sync::Arc;
++
++use anyhow::{Context, Result};
++use rustc_hash::FxHashMap;
++use struo_cas::Digest;
++use struo_frontend::analysis::SharedProvider;
++use struo_frontend::GraphTarget;
++
++use super::{AvailableInput, BuildState, DependencyInputs};
++
++impl BuildState {
++    pub(in super::super) fn dependency_inputs(
++        &mut self,
++        target: &GraphTarget,
++        reachable: &HashSet<String>,
++    ) -> Result<DependencyInputs> {
++        let early_dependencies = target
++            .dependency_ids()
++            .any(|id| self.early.contains_key(id) || self.incomplete_dependencies.contains(id));
++        if early_dependencies {
++            self.incomplete_dependencies.insert(target.label.id.clone());
++        }
++        let mut providers = Vec::new();
++        let mut providers_by_role = BTreeMap::new();
++        let mut action_digests = Vec::new();
++        let mut available_inputs = FxHashMap::default();
++        for dep_id in target
++            .deps
++            .iter()
++            .filter(|dep_id| reachable.contains(*dep_id))
++        {
++            let (provider, digest) = self.read_dependency(dep_id, Some(&mut available_inputs))?;
++            providers.push(provider);
++            action_digests.push((dep_id.clone(), digest));
++        }
++        for (role, dep_ids) in &target.dependency_edges {
++            let mut role_providers = Vec::new();
++            for dep_id in dep_ids.iter().filter(|dep_id| reachable.contains(*dep_id)) {
++                let (provider, digest) =
++                    self.read_dependency(dep_id, Some(&mut available_inputs))?;
++                role_providers.push(provider);
++                action_digests.push((dep_id.clone(), digest));
++            }
++            providers_by_role.insert(role.clone(), role_providers);
++        }
++        let cache = Arc::clone(&self.definition_inputs);
++        let definition_ids: Vec<_> = target
++            .definition_deps
++            .iter()
++            .filter(|id| reachable.contains(*id))
++            .cloned()
++            .collect();
++        let cached = (!early_dependencies && !definition_ids.is_empty())
++            .then(|| cache.get(&definition_ids))
++            .flatten();
++        let mut definition_inputs: BTreeMap<_, _> = if let Some(entry) = cached {
++            for id in definition_ids {
++                let (_, digest) = self.read_dependency(&id, None)?;
++                action_digests.push((id, digest));
++            }
++            entry.inputs.iter().cloned().collect()
++        } else {
++            let mut definition_inputs = FxHashMap::default();
++            for ids in cache.groups(definition_ids.iter()) {
++                if early_dependencies {
++                    for id in ids {
++                        let (_, digest) =
++                            self.read_dependency(&id, Some(&mut definition_inputs))?;
++                        action_digests.push((id, digest));
++                    }
++                } else if let Some(entry) = cache.get(&ids) {
++                    for id in ids {
++                        let (_, digest) = self.read_dependency(&id, None)?;
++                        action_digests.push((id, digest));
++                    }
++                    definition_inputs
++                        .reserve(entry.inputs.len().saturating_sub(definition_inputs.len()));
++                    for (path, input) in &entry.inputs {
++                        if let Some(previous) = definition_inputs.get_mut(path) {
++                            *previous = *input;
++                        } else {
++                            definition_inputs.insert(path.clone(), *input);
++                        }
++                    }
++                } else {
++                    let mut inputs = FxHashMap::default();
++                    for id in &ids {
++                        let (_, digest) = self.read_dependency(id, Some(&mut inputs))?;
++                        action_digests.push((id.clone(), digest));
++                    }
++                    let inputs = inputs.into_iter().collect();
++                    cache.store(ids, &inputs);
++                    definition_inputs.extend(inputs);
++                }
++            }
++            let definition_inputs = definition_inputs.into_iter().collect();
++            if !early_dependencies && !definition_ids.is_empty() {
++                cache.store(definition_ids, &definition_inputs);
++            }
++            definition_inputs
++        };
++        let available_inputs = if definition_inputs.is_empty() {
++            available_inputs.into_iter().collect()
++        } else {
++            for (path, input) in available_inputs {
++                definition_inputs.entry(path).or_insert(input);
++            }
++            definition_inputs
++        };
++        Ok(DependencyInputs {
++            providers,
++            providers_by_role,
++            action_digests,
++            available_inputs,
++            early_dependencies,
++        })
++    }
++
++    fn read_dependency(
++        &mut self,
++        dep_id: &str,
++        available_inputs: Option<&mut FxHashMap<String, AvailableInput>>,
++    ) -> Result<(SharedProvider, Digest)> {
++        let remaining = self
++            .remaining_readers
++            .get_mut(dep_id)
++            .with_context(|| format!("missing reader count for `{dep_id}`"))?;
++        *remaining = remaining
++            .checked_sub(1)
++            .with_context(|| format!("dependency `{dep_id}` had no remaining readers"))?;
++
++        let (provider, action_digest, inputs) = if let Some(event) = self.early.get(dep_id) {
++            (
++                &event.provider,
++                Digest::of_bytes(dep_id.as_bytes()),
++                &event.available_inputs,
++            )
++        } else if *remaining == 0 {
++            let outcome = self
++                .outcomes
++                .remove(dep_id)
++                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
++            if let Some(available_inputs) = available_inputs {
++                available_inputs.reserve(
++                    outcome
++                        .available_inputs
++                        .len()
++                        .saturating_sub(available_inputs.len()),
++                );
++                for (path, mut input) in outcome.available_inputs {
++                    input.same_target = false;
++                    available_inputs.insert(path, input);
++                }
++            }
++            return Ok((outcome.provider, outcome.action_digest));
++        } else {
++            let outcome = self
++                .outcomes
++                .get(dep_id)
++                .with_context(|| format!("missing build outcome for dependency `{dep_id}`"))?;
++            (
++                &outcome.provider,
++                outcome.action_digest,
++                &outcome.available_inputs,
++            )
++        };
++        let Some(available_inputs) = available_inputs else {
++            return Ok((provider.clone(), action_digest));
++        };
++        available_inputs.reserve(inputs.len().saturating_sub(available_inputs.len()));
++        for (path, input) in inputs {
++            let input = AvailableInput {
++                same_target: false,
++                ..*input
++            };
++            if let Some(previous) = available_inputs.get_mut(path) {
++                *previous = input;
++            } else {
++                available_inputs.insert(path.clone(), input);
++            }
++        }
++        Ok((provider.clone(), action_digest))
++    }
++}
+diff --git a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+index 94f3a5ed..db9223a7 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/scheduler/state/tests.rs
+@@ -300,27 +300,150 @@ fn incomplete_dependency_identity_survives_intermediate_target_completion() {
+ }
+ 
+ #[tokio::test]
+-async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure() {
+-    for budget in [1, 1024 * 1024] {
+-        let resources = Arc::new(struo_core::ResourcePool::new(
+-            struo_core::ResourceLimits::new(1, budget),
+-        ));
+-        let definitions: Vec<_> = (0..70).map(|i| format!("definition-{i:02}")).collect();
+-        let mut targets: HashMap<_, _> = definitions
+-            .iter()
+-            .map(|id| (id.clone(), target(id, &[], &[])))
+-            .collect();
+-        targets.insert("normal".into(), target("normal", &[], &[]));
+-        for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+-            let mut root = target(name, &["normal"], &[("tools", vec!["normal"])]);
+-            let ids = &mut Arc::make_mut(&mut root).definition_deps;
+-            *ids = definitions.clone();
+-            if name == "subset" {
+-                ids.remove(69);
+-                ids.remove(7);
++#[allow(clippy::too_many_lines)]
++async fn repeated_input_sets_preserve_order_subsets_and_memory_pressure() {
++    for ordinary in [false, true] {
++        for budget in [1, 1024 * 1024] {
++            let resources = Arc::new(struo_core::ResourcePool::new(
++                struo_core::ResourceLimits::new(1, budget),
++            ));
++            let definitions: Vec<_> = (0..70).map(|i| format!("definition-{i:02}")).collect();
++            let mut targets: HashMap<_, _> = definitions
++                .iter()
++                .map(|id| (id.clone(), target(id, &[], &[])))
++                .collect();
++            for name in ["first", "subset", "reverse", "repeat", "evicted"] {
++                let normal = "normal".to_string();
++                targets.insert(normal.clone(), target(&normal, &[], &[]));
++                let mut root = target(name, &[&normal], &[("tools", vec![&normal])]);
++                let ids = &mut Arc::make_mut(&mut root).definition_deps;
++                *ids = definitions.clone();
++                if name == "subset" {
++                    ids.remove(69);
++                    ids.remove(7);
++                }
++                if name == "reverse" {
++                    ids.reverse();
++                }
++                if ordinary {
++                    let root = Arc::make_mut(&mut root);
++                    root.deps.append(&mut root.definition_deps);
++                }
++                targets.insert(name.into(), root);
+             }
+-            if name == "reverse" {
+-                ids.reverse();
++            let reachable = targets.keys().cloned().collect();
++            let mut state = BuildState::new(
++                &targets,
++                &reachable,
++                &HashSet::new(),
++                HashMap::new(),
++                Arc::clone(&resources),
++            )
++            .unwrap();
++            let normal_ids = ["normal".to_string()];
++            for id in definitions.iter().chain(&normal_ids) {
++                let mut result = outcome();
++                result.action_digest = Digest::of_bytes(id.as_bytes());
++                result.provider = serde_json::json!({"id": id}).into();
++                let input = AvailableInput {
++                    blob_digest: result.action_digest,
++                    same_target: true,
++                    materialized: id.ends_with('9'),
++                };
++                result.available_inputs =
++                    BTreeMap::from([("shared".into(), input), (id.clone(), input)]);
++                state.record_completion(id, result).unwrap();
++            }
++            for name in ["first", "subset", "reverse", "repeat", "evicted"] {
++                if name == "evicted" {
++                    let permit = tokio::time::timeout(
++                        std::time::Duration::from_secs(2),
++                        resources.acquire(struo_core::ResourceRequest {
++                            cpu_slots: 0,
++                            memory_bytes: budget,
++                            slots: BTreeMap::new(),
++                        }),
++                    )
++                    .await
++                    .expect("optional merged inputs must yield memory to actions");
++                    drop(permit);
++                }
++                let root = &targets[name];
++                let inputs = state.dependency_inputs(root, &reachable).unwrap();
++                let selected = if ordinary {
++                    &root.deps[1..]
++                } else {
++                    &root.definition_deps
++                };
++                let expected = if ordinary {
++                    "normal"
++                } else {
++                    selected.last().unwrap()
++                };
++                assert_eq!(
++                    inputs.available_inputs["shared"].blob_digest,
++                    Digest::of_bytes(expected.as_bytes())
++                );
++                assert_eq!(
++                    inputs.available_inputs["shared"].materialized,
++                    expected.ends_with('9')
++                );
++                assert_eq!(inputs.available_inputs.len(), selected.len() + 2);
++                assert_eq!(
++                    inputs.providers.len(),
++                    if ordinary { selected.len() + 1 } else { 1 }
++                );
++                assert_eq!(inputs.providers[0]["id"], "normal");
++                if ordinary {
++                    for (provider, id) in inputs.providers[1..].iter().zip(selected) {
++                        assert_eq!(provider["id"], *id);
++                    }
++                }
++                assert_eq!(inputs.providers_by_role["tools"].len(), 1);
++                assert_eq!(inputs.providers_by_role["tools"][0]["id"], "normal");
++                let normal = "normal".to_string();
++                assert_eq!(
++                    inputs.available_inputs[&normal].blob_digest,
++                    Digest::of_bytes(normal.as_bytes())
++                );
++                let ids: Vec<_> = if ordinary {
++                    std::iter::once(normal.as_str())
++                        .chain(selected.iter().map(String::as_str))
++                        .chain(std::iter::once(normal.as_str()))
++                        .collect()
++                } else {
++                    [normal.as_str(), normal.as_str()]
++                        .into_iter()
++                        .chain(selected.iter().map(String::as_str))
++                        .collect()
++                };
++                let expected_digests: Vec<_> = ids
++                    .into_iter()
++                    .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
++                    .collect();
++                assert_eq!(inputs.action_digests, expected_digests);
++                for id in selected {
++                    let input = &inputs.available_inputs[id];
++                    assert_eq!(input.blob_digest, Digest::of_bytes(id.as_bytes()));
++                    assert_eq!(input.materialized, id.ends_with('9'));
++                    assert!(!input.same_target);
++                }
++            }
++            assert!(state.outcomes.is_empty());
++        }
++    }
++}
++
++#[test]
++fn partial_definition_inputs_do_not_replace_completed_outputs() {
++    for ordinary in [false, true] {
++        let mut targets = HashMap::from([("producer".into(), target("producer", &[], &[]))]);
++        for name in ["partial", "complete", "repeated"] {
++            let mut root = target(name, &[], &[]);
++            if ordinary {
++                Arc::make_mut(&mut root).deps = vec!["producer".into()];
++            } else {
++                Arc::make_mut(&mut root).definition_deps = vec!["producer".into()];
+             }
+             targets.insert(name.into(), root);
+         }
+@@ -330,110 +453,107 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
+             &reachable,
+             &HashSet::new(),
+             HashMap::new(),
+-            Arc::clone(&resources),
++            struo_frontend::analysis::analysis_resource_pool(),
+         )
+         .unwrap();
+-        for id in definitions.iter().map(String::as_str).chain(["normal"]) {
+-            let mut result = outcome();
+-            result.action_digest = Digest::of_bytes(id.as_bytes());
+-            let input = AvailableInput {
+-                blob_digest: result.action_digest,
+-                same_target: true,
+-                materialized: id.ends_with('9'),
+-            };
+-            result.available_inputs =
+-                BTreeMap::from([("shared".into(), input), (id.into(), input)]);
+-            state.record_completion(id, result).unwrap();
+-        }
+-        for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+-            if name == "evicted" {
+-                let permit = tokio::time::timeout(
+-                    std::time::Duration::from_secs(2),
+-                    resources.acquire(struo_core::ResourceRequest {
+-                        cpu_slots: 0,
+-                        memory_bytes: budget,
+-                        slots: BTreeMap::new(),
+-                    }),
+-                )
+-                .await
+-                .expect("optional merged inputs must yield memory to actions");
+-                drop(permit);
+-            }
+-            let root = &targets[name];
+-            let inputs = state.dependency_inputs(root, &reachable).unwrap();
+-            let expected = root.definition_deps.last().unwrap();
+-            assert_eq!(
+-                inputs.available_inputs["shared"].blob_digest,
+-                Digest::of_bytes(expected.as_bytes())
+-            );
+-            assert_eq!(
+-                inputs.available_inputs["shared"].materialized,
+-                expected.ends_with('9')
+-            );
++        state
++            .record_early(
++                super::super::super::pipeline::EarlyTarget {
++                    target_id: "producer".into(),
++                    provider: serde_json::json!({}).into(),
++                    available_inputs: BTreeMap::new(),
++                },
++                &HashSet::from(["partial".into()]),
++            )
++            .unwrap();
++        let partial = state
++            .dependency_inputs(&targets["partial"], &reachable)
++            .unwrap();
++        assert!(partial.early_dependencies);
++        assert!(partial.available_inputs.is_empty());
++        state.record_completion("producer", outcome()).unwrap();
++        for name in ["complete", "repeated"] {
++            let inputs = state.dependency_inputs(&targets[name], &reachable).unwrap();
++            assert!(!inputs.early_dependencies);
+             assert_eq!(
+-                inputs.available_inputs.len(),
+-                root.definition_deps.len() + 2
++                inputs.available_inputs["out"].blob_digest,
++                Digest::of_bytes(b"output")
+             );
+-            assert_eq!(inputs.providers.len(), 1);
+-            assert_eq!(inputs.providers_by_role["tools"].len(), 1);
+-            let expected_digests: Vec<_> = ["normal", "normal"]
+-                .into_iter()
+-                .chain(root.definition_deps.iter().map(String::as_str))
+-                .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
+-                .collect();
+-            assert_eq!(inputs.action_digests, expected_digests);
+-            for id in &root.definition_deps {
+-                let input = &inputs.available_inputs[id];
+-                assert_eq!(input.blob_digest, Digest::of_bytes(id.as_bytes()));
+-                assert_eq!(input.materialized, id.ends_with('9'));
+-                assert!(!input.same_target);
+-            }
++            assert!(!inputs.available_inputs["out"].same_target);
+         }
+         assert!(state.outcomes.is_empty());
+     }
+ }
+ 
+ #[test]
+-fn partial_definition_inputs_do_not_replace_completed_outputs() {
+-    let mut targets = HashMap::from([("producer".into(), target("producer", &[], &[]))]);
+-    for name in ["partial", "complete", "repeated"] {
+-        let mut root = target(name, &[], &[]);
+-        Arc::make_mut(&mut root).definition_deps = vec!["producer".into()];
+-        targets.insert(name.into(), root);
+-    }
+-    let reachable = targets.keys().cloned().collect();
++fn an_expansion_updates_state_as_a_rebuild_would() {
++    let before = HashMap::from([
++        (
++            "root".to_string(),
++            target("root", &["promised", "base"], &[]),
++        ),
++        ("promised".to_string(), target("promised", &["base"], &[])),
++        ("base".to_string(), target("base", &[], &[])),
++    ]);
++    let reachable_before = before.keys().cloned().collect::<HashSet<_>>();
+     let mut state = BuildState::new(
+-        &targets,
+-        &reachable,
+-        &HashSet::new(),
++        &before,
++        &reachable_before,
++        &reachable_before,
+         HashMap::new(),
+         struo_frontend::analysis::analysis_resource_pool(),
+     )
+     .unwrap();
++    state.record_completion("base", outcome()).unwrap();
++
++    // The expansion replaces a ready promise with a target that waits on a
++    // new one, which lengthens the chain above the completed `base`.
++    let mut after = before.clone();
++    after.insert(
++        "promised".to_string(),
++        target("promised", &["fresh"], &[("tools", vec!["base"])]),
++    );
++    after.insert("fresh".to_string(), target("fresh", &["base"], &[]));
++    let reachable_after = after.keys().cloned().collect::<HashSet<_>>();
+     state
+-        .record_early(
+-            super::super::super::pipeline::EarlyTarget {
+-                target_id: "producer".into(),
+-                provider: serde_json::json!({}).into(),
+-                available_inputs: BTreeMap::new(),
+-            },
+-            &HashSet::from(["partial".into()]),
++        .apply_expansion(
++            &after,
++            &reachable_after,
++            &reachable_before,
++            &["promised".to_string(), "fresh".to_string()],
++            &[Arc::clone(&before["promised"])],
+         )
+         .unwrap();
+-    let partial = state
+-        .dependency_inputs(&targets["partial"], &reachable)
+-        .unwrap();
+-    assert!(partial.early_dependencies);
+-    assert!(partial.available_inputs.is_empty());
+-    state.record_completion("producer", outcome()).unwrap();
+-    for name in ["complete", "repeated"] {
+-        let inputs = state.dependency_inputs(&targets[name], &reachable).unwrap();
+-        assert!(!inputs.early_dependencies);
+-        assert_eq!(
+-            inputs.available_inputs["out"].blob_digest,
+-            Digest::of_bytes(b"output")
+-        );
+-        assert!(!inputs.available_inputs["out"].same_target);
+-    }
+-    assert!(state.outcomes.is_empty());
++
++    let rebuilt = BuildState::new(
++        &after,
++        &reachable_after,
++        &reachable_after,
++        HashMap::from([("base".to_string(), outcome())]),
++        struo_frontend::analysis::analysis_resource_pool(),
++    )
++    .unwrap();
++    let sorted = |dependents: &FxHashMap<String, Vec<Arc<str>>>| {
++        dependents
++            .iter()
++            .map(|(id, ids)| {
++                let mut ids = ids.clone();
++                ids.sort();
++                (id.clone(), ids)
++            })
++            .collect::<BTreeMap<_, _>>()
++    };
++    let ready = |state: &BuildState| {
++        state
++            .ready
++            .iter()
++            .map(|(depth, Reverse(id))| (*depth, id.clone()))
++            .collect::<BTreeSet<_>>()
++    };
++    assert_eq!(state.remaining_deps, rebuilt.remaining_deps);
++    assert_eq!(sorted(&state.dependents), sorted(&rebuilt.dependents));
++    assert_eq!(state.remaining_readers, rebuilt.remaining_readers);
++    assert_eq!(state.critical_depths, rebuilt.critical_depths);
++    assert_eq!(ready(&state), BTreeSet::from([(3, "fresh".to_string())]));
++    assert_eq!(ready(&state), ready(&rebuilt));
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+index f4514c76..3f26d040 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache.rs
+@@ -462,7 +462,7 @@ impl SourceDigestCache {
+                         || described.fingerprint.unsettled.is_some(),
+                 )
+             });
+-        if matches || (!verify_changed && (!unsettled || described.tree.is_some())) {
++        if matches || (!verify_changed && !unsettled) {
+             return matches;
+         }
+         let path = workspace.join(relative);
+diff --git a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+index c4381765..29ef3070 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/source_digest_cache/tests.rs
+@@ -299,6 +299,32 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
+     assert!(!cache.verify_output(workspace.path(), relative, expected));
+ }
+ 
++#[tokio::test]
++async fn freshly_recorded_directory_outputs_are_verified_before_restoring() {
++    let workspace = tempfile::tempdir().unwrap();
++    let relative = ".struo/out/response";
++    let directory = workspace.path().join(relative);
++    std::fs::create_dir_all(&directory).unwrap();
++    std::fs::write(directory.join("body"), "original").unwrap();
++    let provider = struo_cas::CacheProvider::open_local(workspace.path().join("cache"));
++    let outputs = struo_core::capture_outputs_admitted(
++        &[struo_core::WorkspacePath::try_from(relative).unwrap()],
++        workspace.path(),
++        &provider,
++        struo_core::OutputSymlinkMode::Preserve,
++        None,
++    )
++    .await
++    .unwrap();
++    let expected = outputs[relative];
++    let cache = SourceDigestCache::open(workspace.path());
++    cache.record_output(workspace.path(), relative, expected);
++
++    assert!(cache.output_matches(workspace.path(), relative, expected));
++    std::fs::write(directory.join("body"), "modified").unwrap();
++    assert!(!cache.output_matches(workspace.path(), relative, expected));
++}
++
+ #[tokio::test]
+ async fn verifies_directory_outputs_with_separately_declared_children() {
+     let workspace = tempfile::tempdir().unwrap();
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs
+index 0139b9b9..10368bf2 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes.rs
+@@ -260,13 +260,15 @@ impl TargetOutcomes {
+ 
+     /// The outcome recorded for `target`, when the build it describes would
+     /// arrive at the same place.
+-    pub(super) fn reuse_with_inputs(
++    #[allow(clippy::too_many_arguments)]
++    pub(super) async fn reuse_with_inputs(
+         &self,
+         target: &GraphTarget,
+         key: &str,
+         changes: &KnownChanges,
+-        dependency_inputs: &BTreeMap<String, AvailableInput>,
++        dependency_inputs: &mut BTreeMap<String, AvailableInput>,
+         producers: &super::actions::Producers,
++        cache: &struo_cas::CacheProvider,
+         observations_hold: impl FnOnce(&AnalysisObservations) -> bool,
+     ) -> Option<BuildOutcome> {
+         if dependency_inputs
+@@ -281,6 +283,16 @@ impl TargetOutcomes {
+             tracing::debug!(target = %target.label.id, "host observations prevent target-outcome reuse");
+             return None;
+         }
++        if !super::intermediate_outputs_cached(
++            &record.intermediate_outputs,
++            &record.result,
++            &self.workspace,
++            cache,
++        )
++        .await
++        {
++            return None;
++        }
+         let outcome = record.into_outcome(&self.fingerprints, dependency_inputs)?;
+         self.note_used(&outcome);
+         Some(outcome)
+@@ -318,7 +330,7 @@ impl TargetOutcomes {
+         changes: &KnownChanges,
+     ) -> Option<BuildOutcome> {
+         self.reusable(target, key, changes)
+-            .and_then(|record| record.into_outcome(&self.fingerprints, &BTreeMap::new()))
++            .and_then(|record| record.into_outcome(&self.fingerprints, &mut BTreeMap::new()))
+     }
+ 
+     fn reusable(&self, target: &GraphTarget, key: &str, changes: &KnownChanges) -> Option<Record> {
+@@ -589,14 +601,14 @@ impl Record {
+     fn into_outcome(
+         self,
+         fingerprints: &FingerprintStore,
+-        dependency_inputs: &BTreeMap<String, AvailableInput>,
++        dependency_inputs: &mut BTreeMap<String, AvailableInput>,
+     ) -> Option<BuildOutcome> {
+         let input_fingerprint = self
+             .input_fingerprint
+             .map(|stored| fingerprints.decode(stored))
+             .transpose()
+             .ok()?;
+-        let mut available_inputs = dependency_inputs.clone();
++        let mut available_inputs = std::mem::take(dependency_inputs);
+         for path in &self.removed_inputs {
+             available_inputs.remove(path);
+         }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs
+index 0c04f968..8b842a65 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/content_keys.rs
+@@ -48,9 +48,10 @@ fn local_outcome_key_canonicalizes_dependency_order_and_component_boundaries() {
+     );
+ }
+ 
+-#[test]
+-fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_reuse() {
++#[tokio::test]
++async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_reuse() {
+     let workspace = TempDir::new().unwrap();
++    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+     let target = target("apps/consumer", "consumer");
+     let output = ".struo/out/consumer/result";
+     std::fs::create_dir_all(workspace.path().join(".struo/out/consumer")).unwrap();
+@@ -59,7 +60,7 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
+         "transform".to_string(),
+         Digest::of_bytes(b"unchanged transform action"),
+     )];
+-    let poisoned = BTreeMap::from([(
++    let mut poisoned = BTreeMap::from([(
+         "gen".to_string(),
+         available(b"old transformed manifest text"),
+     )]);
+@@ -90,12 +91,14 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
+             &target,
+             &old_key,
+             &changed(&[], &[]),
+-            &poisoned,
++            &mut poisoned,
+             &producers,
++            &cache,
+             |_| true
+         )
++        .await
+         .is_some());
+-    let corrected = BTreeMap::from([(
++    let mut corrected = BTreeMap::from([(
+         "gen".to_string(),
+         available(b"correct transformed tree contents"),
+     )]);
+@@ -107,25 +110,29 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
+             &target,
+             &new_key,
+             &changed(&[], &[]),
+-            &corrected,
++            &mut corrected,
+             &producers,
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_none());
+ }
+ 
+ /// A record keeps only what the target changed on top of its dependencies,
+ /// so it does not grow with everything beneath it, and reusing it on the same
+ /// dependencies gives back exactly what the build left available.
+-#[test]
+-fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
++#[tokio::test]
++#[allow(clippy::too_many_lines)]
++async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+     let workspace = TempDir::new().unwrap();
++    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+     let target = target("apps/tool", "tool");
+     let own = |bytes: &[u8]| AvailableInput {
+         same_target: true,
+         ..available(bytes)
+     };
+-    let dependencies = BTreeMap::from([
++    let mut dependencies = BTreeMap::from([
+         ("deps/untouched".to_string(), available(b"untouched")),
+         ("deps/replaced".to_string(), available(b"replaced before")),
+         ("deps/tree".to_string(), available(b"tree")),
+@@ -142,6 +149,12 @@ fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+         ("deps/tree".to_string(), own(b"rewritten tree")),
+         ("apps/tool/out".to_string(), own(b"out")),
+     ]);
++    let snapshot = "apps/tool/intermediate".to_string();
++    built.intermediate_outputs.insert(snapshot.clone());
++    built
++        .result
++        .outputs
++        .insert(snapshot, Digest::of_bytes(b"snapshot"));
+     let key = super::super::key("analysis", &[], &dependencies);
+     let reopened = round_trip(&workspace, |outcomes| {
+         outcomes.record_with_inputs(
+@@ -164,15 +177,35 @@ fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+         Digest::of_bytes(&legacy_bytes).to_hex()
+     );
+ 
++    let original_dependencies = dependencies.clone();
++    assert!(reopened
++        .reuse_with_inputs(
++            &target,
++            &key,
++            &changed(&[], &[]),
++            &mut dependencies,
++            &Producers::default(),
++            &cache,
++            |_| true,
++        )
++        .await
++        .is_none());
++    assert_eq!(
++        serde_json::to_value(&dependencies).unwrap(),
++        serde_json::to_value(&original_dependencies).unwrap()
++    );
++    cache.put_blob(b"snapshot").await.unwrap();
+     let reused = reopened
+         .reuse_with_inputs(
+             &target,
+             &key,
+             &changed(&[], &[]),
+-            &dependencies,
++            &mut dependencies,
+             &Producers::default(),
++            &cache,
+             |_| true,
+         )
++        .await
+         .expect("an untouched target is reused");
+     let engine = struo_frontend::analysis::AnalysisEngine::from_source("").unwrap();
+     let consumer_key = |provider| {
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs
+index 0e81a6b4..6ca439c4 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/fingerprint_inputs.rs
+@@ -2,9 +2,10 @@ use super::*;
+ use crate::commands::graph::analysis::actions::{legacy_outputs::FingerprintKind, Producers};
+ use crate::commands::graph::analysis::AvailableInput;
+ 
+-#[test]
+-fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
++#[tokio::test]
++async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+     let workspace = TempDir::new().unwrap();
++    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+     let target = target("apps/tool", "tool");
+     let output = ".struo/out/tool/tool";
+     std::fs::create_dir_all(workspace.path().join(".struo/out/tool")).unwrap();
+@@ -25,7 +26,7 @@ fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+     });
+     assert!(reopened.reuse(&target, "key", &changed(&[], &[])).is_some());
+     let digest = Digest::of_bytes(b"struo.directory_output.v1\n");
+-    let dependency_inputs = BTreeMap::from([(
++    let mut dependency_inputs = BTreeMap::from([(
+         "gen".to_string(),
+         AvailableInput {
+             blob_digest: digest,
+@@ -40,29 +41,35 @@ fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+             &target,
+             "key",
+             &changed(&[], &[]),
+-            &dependency_inputs,
++            &mut dependency_inputs,
+             &producers,
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_none());
+     assert!(reopened
+         .reuse_with_inputs(
+             &target,
+             "key",
+             &changed(&[], &[]),
+-            &dependency_inputs,
++            &mut dependency_inputs,
+             &Producers::default(),
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_some());
+     assert!(reopened
+         .reuse_with_inputs(
+             &target,
+             "key",
+             &changed(&[], &[]),
+-            &BTreeMap::new(),
++            &mut BTreeMap::new(),
+             &producers,
++            &cache,
+             |_| true,
+         )
++        .await
+         .is_some());
+ }
+diff --git a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs
+index 334b6a04..2a549da3 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/target_outcomes/tests/host_observations.rs
+@@ -3,8 +3,8 @@ use crate::commands::graph::analysis::actions::Producers;
+ use sha2::{Digest as _, Sha256};
+ use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
+ 
+-#[test]
+-fn persisted_host_content_observations_invalidate_without_workspace_changes() {
++#[tokio::test]
++async fn persisted_host_content_observations_invalidate_without_workspace_changes() {
+     for (external, tree) in [(false, false), (true, false), (false, true), (true, true)] {
+         let workspace = TempDir::new().unwrap();
+         let host = TempDir::new().unwrap();
+@@ -43,34 +43,39 @@ fn persisted_host_content_observations_invalidate_without_workspace_changes() {
+                 &outcome(&[]),
+             );
+         });
+-        let reuse = || {
++        let cache =
++            struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
++        let reuse = || async {
+             let analyzer = AnalysisEngine::new().unwrap();
+-            let outcome = reopened.reuse_with_inputs(
+-                &target,
+-                "key",
+-                &changed(&[], &[]),
+-                &BTreeMap::new(),
+-                &Producers::default(),
+-                |recorded| {
+-                    assert_eq!(recorded, &observations);
+-                    analyzer.observations_hold(
+-                        workspace.path(),
+-                        recorded,
+-                        CommandPolicy::Rerun,
+-                        &UnchangedWorkspace::Except(BTreeSet::new()),
+-                    )
+-                },
+-            );
++            let outcome = reopened
++                .reuse_with_inputs(
++                    &target,
++                    "key",
++                    &changed(&[], &[]),
++                    &mut BTreeMap::new(),
++                    &Producers::default(),
++                    &cache,
++                    |recorded| {
++                        assert_eq!(recorded, &observations);
++                        analyzer.observations_hold(
++                            workspace.path(),
++                            recorded,
++                            CommandPolicy::Rerun,
++                            &UnchangedWorkspace::Except(BTreeSet::new()),
++                        )
++                    },
++                )
++                .await;
+             assert!(analyzer
+                 .observed_host_paths()
+                 .contains(observed_path.as_os_str()));
+             outcome
+         };
+-        assert!(reuse().is_some());
++        assert!(reuse().await.is_some());
+         std::fs::write(&source, "after").unwrap();
+-        assert!(reuse().is_none());
++        assert!(reuse().await.is_none());
+         std::fs::remove_file(&source).unwrap();
+-        assert!(reuse().is_none());
++        assert!(reuse().await.is_none());
+     }
+ }
+ 
+diff --git a/crates/struo-cli/src/commands/graph/analysis/tests.rs b/crates/struo-cli/src/commands/graph/analysis/tests.rs
+index 91420fe6..67fe555b 100644
+--- a/crates/struo-cli/src/commands/graph/analysis/tests.rs
++++ b/crates/struo-cli/src/commands/graph/analysis/tests.rs
+@@ -1053,9 +1053,25 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
+         cache_keys: Vec::new(),
+     };
+ 
+-    assert!(!intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
++    assert!(
++        !intermediate_outputs_cached(
++            &outcome.intermediate_outputs,
++            &outcome.result,
++            workspace.path(),
++            &cache
++        )
++        .await
++    );
+     assert_eq!(cache.put_blob(b"snapshot").await.unwrap(), digest);
+-    assert!(intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
++    assert!(
++        intermediate_outputs_cached(
++            &outcome.intermediate_outputs,
++            &outcome.result,
++            workspace.path(),
++            &cache
++        )
++        .await
++    );
+ }
+ 
+ #[tokio::test]
+diff --git a/crates/struo-cli/src/reporter.rs b/crates/struo-cli/src/reporter.rs
+index c4798a53..bed3db71 100644
+--- a/crates/struo-cli/src/reporter.rs
++++ b/crates/struo-cli/src/reporter.rs
+@@ -207,7 +207,8 @@ struct Totals {
+ }
+ 
+ impl RenderState {
+-    fn new(multi: Arc<MultiProgress>, options: ReporterOptions) -> Self {
++    fn new(multi: Arc<MultiProgress>, mut options: ReporterOptions) -> Self {
++        options.suppress_panel |= !options.terminal.panel;
+         let status = options.initial_status.clone();
+         Self {
+             multi,
+@@ -704,7 +705,10 @@ mod tests {
+                 color: ColorMode::Never,
+                 verbosity: Verbosity::Normal,
+                 suppress_panel: false,
+-                terminal: Policy::default(),
++                terminal: Policy {
++                    panel: true,
++                    ..Policy::default()
++                },
+             },
+         );
+ 
+diff --git a/crates/struo-cli/tests/deferred_graph.rs b/crates/struo-cli/tests/deferred_graph.rs
+index e3e8a920..4dbfd719 100644
+--- a/crates/struo-cli/tests/deferred_graph.rs
++++ b/crates/struo-cli/tests/deferred_graph.rs
+@@ -1151,6 +1151,24 @@ fn an_expansion_must_fulfill_every_typed_promise() {
+         .contains("did not fulfill promised target `shared`"));
+ }
+ 
++#[test]
++fn a_later_expansion_validates_the_targets_it_makes_reachable() {
++    let workspace = Workspace::new(&CONVERGENCE.replace(
++        "\"kind\": \"product\", \"deps\": ctx[\"after\"]",
++        "\"kind\": \"product\", \"deps\": ctx[\"after\"] + [\"unrelated\"]",
++    ));
++    let manifest = workspace.text("struo.toml")
++        + "\n[[target]]\nname = \"unrelated\"\nkind = \"record\"\nsrcs = [\"missing.json\"]\nattrs = { source = \"missing.json\" }\n";
++    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
++    let output = workspace.invoke(&["build", "app"]);
++    assert!(!output.status.success());
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    assert!(
++        stderr.contains("for target `unrelated`: source pattern matches no files"),
++        "{stderr}"
++    );
++}
++
+ #[test]
+ fn queries_never_present_unresolved_promises_as_a_complete_graph() {
+     let workspace = Workspace::new(CONVERGENCE);
+@@ -1906,10 +1924,16 @@ fn settled_replay_requires_original_loading_evidence() {
+     succeeds(workspace.invoke(&["build", "app"]));
+     let path = workspace.root.path().join(".struo/deferred-graph.json");
+     let original = workspace.text(".struo/deferred-graph.json");
+-    let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
+-    assert!(legacy.as_object_mut().unwrap().remove("loading").is_some());
+-    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+-    assert!(!workspace.invoke(&["query", "targets"]).status.success());
++    for invalid in ["loading", "reference", "schema"] {
++        let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
++        match invalid {
++            "loading" => assert!(legacy.as_object_mut().unwrap().remove("loading").is_some()),
++            "reference" => legacy["graph"]["targets"][0]["definition"] = usize::MAX.into(),
++            _ => legacy["schema"] = "struo.deferred-graph.v3".into(),
++        }
++        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
++        assert!(!workspace.invoke(&["query", "targets"]).status.success());
++    }
+     std::fs::write(&path, original).unwrap();
+     let manifest = workspace.text("struo.toml");
+     std::fs::write(
+diff --git a/crates/struo-frontend/prelude/cargo_graph.star b/crates/struo-frontend/prelude/cargo_graph.star
+index 28a09adf..1ae87027 100644
+--- a/crates/struo-frontend/prelude/cargo_graph.star
++++ b/crates/struo-frontend/prelude/cargo_graph.star
+@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
+         requests = {key: dict(request, git = True, key = key)}
+     else:
+         requests = {}
+-        for name in ["", request["name"]]:
++        for name in [""] + [item["name"] for item in answer["requests"]]:
+             key = _json_encode([source, name])
+             if key not in seen:
+                 requests[key] = {"source": source, "name": name}
+@@ -325,8 +325,12 @@ def cargo_graph_lower(ctx):
+     metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None if package["source"].startswith("path+") else package["source"], _graph_host_source_root = _cargo_package_root(package) if package["source"].startswith("path+") else "", _graph_share_host = not args["split_host"] and _cargo_solver_identity(package) not in variants, _graph_member_host = (args["split_host"] or _cargo_solver_identity(package) in variants) and (_cargo_solver_identity(package), "host") in units and not package.get("proc_macro", False)) for package in packages], "_struo_workspace_inputs": args["local"]["manifest_inputs"], "workspace_root": args["local"]["root"], "workspace_members": members, "workspace_default_members": [ids[_cargo_solver_identity(package)] for package in packages if package.get("workspace_member", False) and _parent_dir(package["manifest_path"]) in args["local"]["default_members"]], "resolve": {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "target")}}
+     host_metadata = dict(metadata, resolve = {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "host")})
+     original = args["ctx"]
+-    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata)
+-    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host)
++    emit_package_ids = None
++    if args.get("emit") != None:
++        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
++        emit_package_ids = {package["id"]: True for package in metadata["packages"] if (package["id"] in emitted_ids and package["id"] not in members) or (package["id"] in members and package["name"] == args["consumer"])}
++    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata, emit_package_ids = emit_package_ids)
++    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host, emit_package_ids = emit_package_ids)
+     emitted = _cargo_workspace_emit(original, resolved)
+     duplicate_counts = _cargo_duplicate_counts(metadata["packages"], {member: True for member in members})
+     by_name = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): producers.get(_cargo_solver_identity(package)) for package in metadata["packages"] if package.get("source") != None}
+@@ -335,7 +339,6 @@ def cargo_graph_lower(ctx):
+         if producer:
+             target.setdefault("dependencies", {})["source_deps"] = ["./" + producer]
+     if args.get("emit") != None:
+-        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
+         names = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): True for package in metadata["packages"] if package["id"] in emitted_ids and package["id"] not in members}
+         targets = [target for target in emitted["targets"] if target["attrs"].get("cargo_package") == args["consumer"] or target["name"].removesuffix("-host") in names]
+         for target in targets:
+diff --git a/crates/struo-frontend/prelude/cargo_solver.star b/crates/struo-frontend/prelude/cargo_solver.star
+index 8926530e..8052d223 100644
+--- a/crates/struo-frontend/prelude/cargo_solver.star
++++ b/crates/struo-frontend/prelude/cargo_solver.star
+@@ -81,7 +81,12 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
+     return "activated"
+ 
+ def _cargo_solver_state(initial):
+-    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
++    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}, "metadata": {}}
++
++def _cargo_solver_metadata_request(state):
++    requests = state["metadata"].values()
++    first = requests[0]
++    return {"status": "needs_metadata", "request": first, "requests": [request for request in requests if request["source"] == first["source"]]}
+ 
+ def _cargo_solver_result(state, budget):
+     if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
+@@ -203,6 +208,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+             state = _cargo_solver_state(initial)
+             continue
+         if not state["pending"]:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             result = _cargo_solver_result(state, budget)
+             if budget[0] < 0:
+                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -213,7 +220,13 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         request = state["pending"].pop()
+         last_request = request[2]
+         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
+-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
++            missing = {"name": last_request["name"], "source": last_request["source"]}
++            if not last_request["source"].startswith(("registry+", "sparse+")):
++                return _cargo_solver_metadata_request(state) if state["metadata"] else {"status": "needs_metadata", "request": missing, "requests": [missing]}
++            if not _cargo_solver_spend(budget, 1 + len(missing["name"]) + len(missing["source"])):
++                return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
++            state["metadata"].setdefault((missing["name"], missing["source"]), missing)
++            continue
+         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
+         if candidates == None:
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+@@ -221,6 +234,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if key in bindings:
+             candidates = [p for p in candidates if p["identity"] == bindings[key]]
+         if not candidates:
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+             continue
+         package = candidates.pop(0)
+@@ -244,5 +259,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
+         if activation == "limit":
+             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
+         if activation == "conflict":
++            if state["metadata"]:
++                return _cargo_solver_metadata_request(state)
+             state = None
+     return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")
+diff --git a/crates/struo-frontend/prelude/rust.star b/crates/struo-frontend/prelude/rust.star
+index 666698bf..2f61be99 100644
+--- a/crates/struo-frontend/prelude/rust.star
++++ b/crates/struo-frontend/prelude/rust.star
+@@ -4236,7 +4236,7 @@ def _cargo_build_script_source_files(ctx, packages, workspace_member_ids, materi
+         result[consumer["id"]] = files
+     return result
+ 
+-def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False):
++def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False, emit_package_ids = None):
+     ctx = dict(ctx, _cargo_path_memo = {})
+     target_packages = metadata.get("packages") or []
+     host_packages = host_metadata.get("packages") if host_metadata != None else []
+@@ -4272,6 +4272,8 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
+     for package in packages:
+         if workspace_member_ids.get(package.get("id")):
+             continue
++        if emit_package_ids != None and package.get("id") not in emit_package_ids:
++            continue
+         target = _cargo_library_target(package)
+         if target == None:
+             continue
+@@ -4817,6 +4819,8 @@ def _cargo_workspace_emit(ctx, resolved):
+     test_roots = []
+ 
+     for package in workspace_packages:
++        if resolved.get("emit_package_ids") != None and package.get("id") not in resolved["emit_package_ids"]:
++            continue
+         source_root = _cargo_workspace_source_root(ctx, package)
+         node = nodes.get(package.get("id")) or {}
+         local_library = library_names.get(package.get("id")) or ""
+diff --git a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+index 768a27ac..00c385c1 100644
+--- a/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
++++ b/crates/struo-frontend/src/analysis/engine/deferred_graph.rs
+@@ -15,6 +15,23 @@ impl AnalysisEngine {
+         )
+     }
+ 
++    /// Validate only `checked`, resolving its references against `targets`,
++    /// so a caller that knows the rest of a graph already holds pays for what
++    /// changed rather than for the whole graph.
++    pub fn validate_targets(
++        &self,
++        workspace: &Path,
++        targets: &std::collections::BTreeMap<&str, &GraphTarget>,
++        checked: &[&GraphTarget],
++    ) -> Vec<Diagnostic> {
++        crate::workspace_validator::validate_targets(
++            workspace,
++            targets,
++            checked,
++            &self.compiled.target_kind_schemas,
++        )
++    }
++
+     pub fn expand_graph(
+         &self,
+         workspace: &Path,
+diff --git a/crates/struo-frontend/src/workspace_validator.rs b/crates/struo-frontend/src/workspace_validator.rs
+index cfd3d3d9..b05a4802 100644
+--- a/crates/struo-frontend/src/workspace_validator.rs
++++ b/crates/struo-frontend/src/workspace_validator.rs
+@@ -24,22 +24,35 @@ pub(crate) fn validate_graph(
+     graph: &[GraphTarget],
+     schemas: &[TargetKindSchema],
+ ) -> Vec<Diagnostic> {
+-    let mut diagnostics = graph
+-        .iter()
+-        .flat_map(|target| target.diagnostics.clone())
+-        .collect::<Vec<_>>();
+     let targets = graph
+         .iter()
+         .map(|target| (target.label.id.as_str(), target))
+         .collect::<BTreeMap<_, _>>();
++    let checked = graph.iter().collect::<Vec<_>>();
++    validate_targets(workspace, &targets, &checked, schemas)
++}
+ 
+-    validate_unique_ids(graph, &mut diagnostics);
+-    validate_target_schemas(graph, schemas, &mut diagnostics);
+-    validate_target_attributes(graph, schemas, &targets, &mut diagnostics);
+-    validate_dependencies(graph, schemas, &targets, &mut diagnostics);
+-    validate_visibility(graph, &targets, &mut diagnostics);
+-    validate_sources(workspace, graph, &mut diagnostics);
+-    validate_cycles(graph, &targets, &mut diagnostics);
++/// The diagnostics of the `checked` targets, resolving every reference they
++/// make against `targets`. Cycles are reported when one passes through a
++/// checked target.
++pub(crate) fn validate_targets(
++    workspace: &Path,
++    targets: &BTreeMap<&str, &GraphTarget>,
++    checked: &[&GraphTarget],
++    schemas: &[TargetKindSchema],
++) -> Vec<Diagnostic> {
++    let mut diagnostics = checked
++        .iter()
++        .flat_map(|target| target.diagnostics.clone())
++        .collect::<Vec<_>>();
++
++    validate_unique_ids(checked, &mut diagnostics);
++    validate_target_schemas(checked, schemas, &mut diagnostics);
++    validate_target_attributes(checked, schemas, targets, &mut diagnostics);
++    validate_dependencies(checked, schemas, targets, &mut diagnostics);
++    validate_visibility(checked, targets, &mut diagnostics);
++    validate_sources(workspace, checked, &mut diagnostics);
++    validate_cycles(checked, targets, &mut diagnostics);
+     diagnostics.sort_by(|left, right| {
+         (&left.target, &left.attribute, &left.code, &left.message).cmp(&(
+             &right.target,
+@@ -53,7 +66,7 @@ pub(crate) fn validate_graph(
+ }
+ 
+ fn validate_target_attributes(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+@@ -134,7 +147,7 @@ fn target_attribute_values(value: &AttrValue) -> Vec<&str> {
+ }
+ 
+ fn validate_target_schemas(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+@@ -172,7 +185,7 @@ fn validate_target_schemas(
+     }
+ }
+ 
+-fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
++fn validate_unique_ids(graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+     let mut seen = BTreeSet::new();
+     for target in graph {
+         if !seen.insert(target.label.id.as_str()) {
+@@ -190,7 +203,7 @@ fn validate_unique_ids(graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>)
+ }
+ 
+ fn validate_dependencies(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     schemas: &[TargetKindSchema],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+@@ -414,7 +427,7 @@ fn validate_dependency_role(
+ }
+ 
+ fn validate_visibility(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+@@ -549,7 +562,7 @@ fn visibility_repair_for(consumer: &GraphTarget) -> String {
+     }
+ }
+ 
+-fn validate_sources(workspace: &Path, graph: &[GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
++fn validate_sources(workspace: &Path, graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
+     for target in graph {
+         for source in &target.srcs {
+             let package = if source.starts_with(".struo/") {
+@@ -600,7 +613,7 @@ fn source_diagnostic(target: &GraphTarget, source: &str, message: &str) -> Diagn
+ }
+ 
+ fn validate_cycles(
+-    graph: &[GraphTarget],
++    graph: &[&GraphTarget],
+     targets: &BTreeMap<&str, &GraphTarget>,
+     diagnostics: &mut Vec<Diagnostic>,
+ ) {
+diff --git a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+index 75f53abb..41160d2c 100644
+--- a/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
++++ b/crates/struo-frontend/tests/prelude/cargo_solver/registry.rs
+@@ -1,6 +1,57 @@
+ use super::*;
+ use serde_json::json;
+ 
++#[test]
++fn cargo_registry_discovers_metadata_beyond_known_active_branches() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": "known", "source": source}, {"name": "missing", "source": source}]
++packages = [
++    {"name": "known", "version": "1.0.0", "source": source, "dependencies": [{"name": "transit", "source": source}, {"name": "disabled", "source": source, "optional": True}]},
++    {"name": "known", "version": "1.1.0", "source": source, "dependencies": [{"name": "unselected", "source": source}]},
++    {"name": "transit", "version": "1.0.0", "source": source, "dependencies": [{"name": "leaf", "source": source}]},
++]
++locked = [{"name": "known", "version": "1.0.0", "source": source}]
++available = {(name, source): True for name in ["known", "transit"]}
++before = repr((roots, packages, locked, available))
++answer = _cargo_resolve_versions(roots, packages, locked = locked, metadata_available = available, activate_features = True)
++unchanged = before == repr((roots, packages, locked, available))
++observed = [dict(request, version = "1.0.0") for request in answer["requests"]]
++next_available = dict(available)
++next_available.update({(request["name"], request["source"]): True for request in answer["requests"]})
++complete = _cargo_resolve_versions(roots, packages + observed, locked = locked, metadata_available = next_available, activate_features = True)
++result = repr((answer["status"], [request["name"] for request in answer["requests"]], complete["status"], [(package["name"], package["version"]) for package in complete.get("packages", [])], unchanged))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", ["missing", "leaf"], "resolved", [("known", "1.0.0"), ("leaf", "1.0.0"), ("missing", "1.0.0"), ("transit", "1.0.0")], True)"#
++    );
++}
++
++#[test]
++fn cargo_registry_discovers_active_siblings_in_one_metadata_round() {
++    let fixture = r#"
++source = "registry+https://example.com/index"
++roots = [{"name": name, "source": origin} for name, origin in [
++    ("git", "git+https://example.com/repo"),
++    ("other", "registry+https://other.example.com/index"),
++    ("known", source), ("right", source), ("left", source), ("left", source),
++]]
++available = {("known", source): True}
++before = repr((roots, available))
++answer = _cargo_resolve_versions(roots, [], metadata_available = available)
++result = repr((answer["status"], answer["request"], answer["requests"], before == repr((roots, available))))
++"#;
++    let answer =
++        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
++    assert_eq!(
++        answer,
++        r#"("needs_metadata", {"name": "left", "source": "registry+https://example.com/index"}, [{"name": "left", "source": "registry+https://example.com/index"}, {"name": "right", "source": "registry+https://example.com/index"}], True)"#
++    );
++}
++
+ #[test]
+ fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
+     let fixture = r#"

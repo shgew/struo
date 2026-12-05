@@ -1,0 +1,18 @@
+[1m[92m   Compiling[0m helix-loader v25.7.1 (/home/user/fresh-cache-bench/work/helix-loader)
+[1m[92m   Compiling[0m helix-stdx v25.7.1 (/home/user/fresh-cache-bench/work/helix-stdx)
+[1m[92m   Compiling[0m helix-parsec v25.7.1 (/home/user/fresh-cache-bench/work/helix-parsec)
+[1m[92m   Compiling[0m helix-event v25.7.1 (/home/user/fresh-cache-bench/work/helix-event)
+[1m[92m   Compiling[0m helix-dap-types v25.7.1 (/home/user/fresh-cache-bench/work/helix-dap-types)
+[1m[92m   Compiling[0m helix-lsp-types v0.95.1 (/home/user/fresh-cache-bench/work/helix-lsp-types)
+[1m[92m   Compiling[0m helix-core v25.7.1 (/home/user/fresh-cache-bench/work/helix-core)
+[1m[92m   Compiling[0m helix-term v25.7.1 (/home/user/fresh-cache-bench/work/helix-term)
+[1m[92m   Compiling[0m helix-vcs v25.7.1 (/home/user/fresh-cache-bench/work/helix-vcs)
+[1m[92m   Compiling[0m helix-dap v25.7.1 (/home/user/fresh-cache-bench/work/helix-dap)
+[1m[92m   Compiling[0m helix-lsp v25.7.1 (/home/user/fresh-cache-bench/work/helix-lsp)
+[1m[92m   Compiling[0m helix-view v25.7.1 (/home/user/fresh-cache-bench/work/helix-view)
+[1m[92m   Compiling[0m helix-tui v25.7.1 (/home/user/fresh-cache-bench/work/helix-tui)
+[1m[92m    Finished[0m `dev` profile [unoptimized] target(s) in 0.25s
+mbx[cache]: object cache: 20 hits, 0 misses; 0 B downloaded, 0 B uploaded, 0 B stored locally
+mbx[cache]: 325.9ms session; 34.36s estimated compiler time avoided (summed across compilations)
+mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above
+mbx[savings]: 20 compilations you did not wait for. the 34s is yours now. spend it wisely.

@@ -1,0 +1,462 @@
+{
+  "scope": "Unpublished combined integration, fresh same-path local-cache consumers",
+  "metric": "unpack plus build seconds",
+  "cases": {
+    "no-change": {
+      "before": {
+        "total_seconds": {
+          "n": 5,
+          "median": 7.92,
+          "min": 5.3020000000000005,
+          "max": 8.153
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 7.574,
+          "min": 5.118,
+          "max": 7.817
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 0.283,
+          "min": 0.184,
+          "max": 0.346
+        }
+      },
+      "after": {
+        "total_seconds": {
+          "n": 5,
+          "median": 3.768,
+          "min": 3.286,
+          "max": 5.106
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 3.415,
+          "min": 3.089,
+          "max": 4.792
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 0.314,
+          "min": 0.195,
+          "max": 0.353
+        }
+      },
+      "mbx": {
+        "total_seconds": {
+          "n": 5,
+          "median": 2.511,
+          "min": 2.324,
+          "max": 3.73
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 0.763,
+          "min": 0.486,
+          "max": 0.991
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 1.873,
+          "min": 1.561,
+          "max": 2.739
+        }
+      },
+      "after_vs_before": {
+        "median_paired_ratio": 0.6197661259901923,
+        "ratio_of_medians": 0.4757575757575757,
+        "wins": 5,
+        "pairs": 5
+      },
+      "after_vs_mbx": {
+        "median_paired_ratio": 1.434082238236541,
+        "ratio_of_medians": 1.5005973715651133,
+        "wins": 0,
+        "pairs": 5
+      }
+    },
+    "commit-term": {
+      "before": {
+        "total_seconds": {
+          "n": 5,
+          "median": 14.116999999999999,
+          "min": 13.987,
+          "max": 26.203
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 13.924,
+          "min": 13.789,
+          "max": 25.851
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 0.198,
+          "min": 0.183,
+          "max": 0.352
+        }
+      },
+      "after": {
+        "total_seconds": {
+          "n": 5,
+          "median": 12.472,
+          "min": 12.348,
+          "max": 15.543
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 12.236,
+          "min": 12.154,
+          "max": 15.36
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 0.194,
+          "min": 0.183,
+          "max": 0.245
+        }
+      },
+      "mbx": {
+        "total_seconds": {
+          "n": 5,
+          "median": 5.396,
+          "min": 4.992,
+          "max": 9.421
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 3.948,
+          "min": 3.581,
+          "max": 7.215
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 1.649,
+          "min": 1.323,
+          "max": 2.486
+        }
+      },
+      "after_vs_before": {
+        "median_paired_ratio": 0.8834738258836864,
+        "ratio_of_medians": 0.8834738258836864,
+        "wins": 4,
+        "pairs": 5
+      },
+      "after_vs_mbx": {
+        "median_paired_ratio": 2.3113417346182357,
+        "ratio_of_medians": 2.3113417346182357,
+        "wins": 0,
+        "pairs": 5
+      }
+    },
+    "commit-core": {
+      "before": {
+        "total_seconds": {
+          "n": 5,
+          "median": 14.421999999999999,
+          "min": 13.996,
+          "max": 25.304000000000002
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 14.251,
+          "min": 13.818,
+          "max": 24.972
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 0.183,
+          "min": 0.171,
+          "max": 0.335
+        }
+      },
+      "after": {
+        "total_seconds": {
+          "n": 5,
+          "median": 15.427,
+          "min": 12.206,
+          "max": 22.904
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 15.099,
+          "min": 12.023,
+          "max": 22.582
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 0.188,
+          "min": 0.183,
+          "max": 0.328
+        }
+      },
+      "mbx": {
+        "total_seconds": {
+          "n": 5,
+          "median": 5.604,
+          "min": 5.129,
+          "max": 9.646
+        },
+        "build_seconds": {
+          "n": 5,
+          "median": 3.959,
+          "min": 3.798,
+          "max": 7.711
+        },
+        "restore_seconds": {
+          "n": 5,
+          "median": 1.684,
+          "min": 1.331,
+          "max": 2.054
+        }
+      },
+      "after_vs_before": {
+        "median_paired_ratio": 0.8750357244927122,
+        "ratio_of_medians": 1.0696852031618362,
+        "wins": 4,
+        "pairs": 5
+      },
+      "after_vs_mbx": {
+        "median_paired_ratio": 2.374455732946299,
+        "ratio_of_medians": 2.7528551034975015,
+        "wins": 0,
+        "pairs": 5
+      }
+    }
+  },
+  "seeds": [
+    {
+      "variant": "before",
+      "tool": "struo",
+      "kind": "seed",
+      "case": "no-change",
+      "round": 0,
+      "started": 1796475531.0560324,
+      "build_seconds": 37.748,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix 25.07.1 (d19f4436)",
+      "expected_commit": "d19f4436",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8648384512,
+      "disk_free_min_after": 7019839488,
+      "work_bytes": 1254378529,
+      "cache_bytes": 331732848,
+      "total_bytes": 1586111377,
+      "actions": 845,
+      "actions_not_hit": 845,
+      "archive_zstd3_bytes": 286411270,
+      "archive_seconds": 0.543,
+      "snapshot_bytes": 331732848
+    },
+    {
+      "variant": "after",
+      "tool": "struo",
+      "kind": "seed",
+      "case": "no-change",
+      "round": 0,
+      "started": 1796475570.552362,
+      "build_seconds": 34.834,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix 25.07.1 (d19f4436)",
+      "expected_commit": "d19f4436",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8648376320,
+      "disk_free_min_after": 7043207168,
+      "work_bytes": 1230717018,
+      "cache_bytes": 331678387,
+      "total_bytes": 1562395405,
+      "actions": 845,
+      "actions_not_hit": 845,
+      "archive_zstd3_bytes": 286336172,
+      "archive_seconds": 0.511,
+      "snapshot_bytes": 331678387
+    },
+    {
+      "variant": "after",
+      "tool": "mbx",
+      "kind": "seed",
+      "case": "no-change",
+      "round": 0,
+      "started": 1796475607.133865,
+      "build_seconds": 29.294,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix 25.07.1 (d19f4436)",
+      "expected_commit": "d19f4436",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8648368128,
+      "disk_free_min_after": 6704541696,
+      "work_bytes": 33147956,
+      "cache_bytes": 1914538105,
+      "total_bytes": 1947686061,
+      "mbx_summary": [
+        "mbx[progress]: 15s elapsed; 0 hits, 0 misses, 10 bypassed, 328 not looked up; ~0s compiler work saved",
+        "mbx[cache]: object cache: 0 hits, 0 misses, 331 not looked up, 10 bypassed; 0 B downloaded, 0 B uploaded, 1.0 GiB stored locally",
+        "mbx[cache]: 29.24s session; 0s estimated compiler time avoided (summed across compilations)",
+        "mbx[cache]: 331 compilations had no usable prior inputs or matching prediction for a lookup",
+        "mbx[cache]: bypass reasons: 6 cc-missing-output, 3 build-script-declarations-pending, 1 no-cacheable-output",
+        "mbx[cache]: incremental state: 0 compilations started from fetched state (0 B fetched in 0s, 0 B unpacked in 0s); 18 units packed (220.5 MiB in 942.2ms)",
+        "mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above"
+      ],
+      "archive_zstd3_bytes": 674317349,
+      "archive_seconds": 2.451,
+      "snapshot_bytes": 1914538105
+    }
+  ],
+  "controls": [
+    {
+      "tool": "cargo",
+      "kind": "no-cache",
+      "case": "semantic",
+      "round": 0,
+      "started": 1796476143.4586775,
+      "build_seconds": 24.006,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix semantic-replay-check 25.07.1 (e62315c6)",
+      "expected_commit": "e62315c6",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8648011776,
+      "disk_free_min_after": 7769128960,
+      "work_bytes": 900189229,
+      "cache_bytes": 0,
+      "total_bytes": 900189229,
+      "restore_seconds": 0.0
+    },
+    {
+      "tool": "struo",
+      "kind": "consumer",
+      "case": "semantic",
+      "round": 0,
+      "started": 1796476168.2352486,
+      "build_seconds": 21.499,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix semantic-replay-check 25.07.1 (e62315c6)",
+      "expected_commit": "e62315c6",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8300691456,
+      "disk_free_min_after": 6998876160,
+      "work_bytes": 1229898459,
+      "cache_bytes": 376936478,
+      "total_bytes": 1606834937,
+      "actions": 845,
+      "actions_not_hit": 16,
+      "restore_seconds": 0.29
+    },
+    {
+      "tool": "mbx",
+      "kind": "consumer",
+      "case": "semantic",
+      "round": 0,
+      "started": 1796476192.5658975,
+      "build_seconds": 6.697,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix semantic-replay-check 25.07.1 (e62315c6)",
+      "expected_commit": "e62315c6",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 6702997504,
+      "disk_free_min_after": 6222909440,
+      "work_bytes": 33147990,
+      "cache_bytes": 2395303578,
+      "total_bytes": 2428451568,
+      "mbx_summary": [
+        "mbx[cache]: object cache: 7 hits, 11 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 462.9 MiB stored locally",
+        "mbx[cache]: 6.31s session; 9.82s estimated compiler time avoided (summed across compilations)",
+        "mbx[cache]: 2 compilations had no usable prior inputs or matching prediction for a lookup",
+        "mbx[cache]: incremental state: 0 compilations started from fetched state (0 B fetched in 0s, 0 B unpacked in 0s); 11 units packed (166.8 MiB in 638.2ms)",
+        "mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above"
+      ],
+      "restore_seconds": 1.718
+    },
+    {
+      "tool": "cargo",
+      "kind": "no-cache",
+      "case": "semantic-revert",
+      "round": 0,
+      "started": 1796476199.7012537,
+      "build_seconds": 14.507,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix 25.07.1 (0a586df8)",
+      "expected_commit": "0a586df8",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8647979008,
+      "disk_free_min_after": 7769092096,
+      "work_bytes": 900189239,
+      "cache_bytes": 0,
+      "total_bytes": 900189239,
+      "restore_seconds": 0.0
+    },
+    {
+      "tool": "struo",
+      "kind": "consumer",
+      "case": "semantic-revert",
+      "round": 0,
+      "started": 1796476214.7505183,
+      "build_seconds": 12.151,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix 25.07.1 (0a586df8)",
+      "expected_commit": "0a586df8",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 8300654592,
+      "disk_free_min_after": 6998892544,
+      "work_bytes": 1229898249,
+      "cache_bytes": 376936513,
+      "total_bytes": 1606834762,
+      "actions": 845,
+      "actions_not_hit": 16,
+      "restore_seconds": 0.198
+    },
+    {
+      "tool": "mbx",
+      "kind": "consumer",
+      "case": "semantic-revert",
+      "round": 0,
+      "started": 1796476229.0228944,
+      "build_seconds": 3.851,
+      "exit": 0,
+      "artifact_ok": true,
+      "artifact_version": "helix 25.07.1 (0a586df8)",
+      "expected_commit": "0a586df8",
+      "commit_ok": true,
+      "semantic_ok": true,
+      "help_ok": true,
+      "disk_free_before": 6702985216,
+      "disk_free_min_after": 6222925824,
+      "work_bytes": 33147989,
+      "cache_bytes": 2395280613,
+      "total_bytes": 2428428602,
+      "mbx_summary": [
+        "mbx[cache]: object cache: 7 hits, 11 misses, 2 not looked up; 0 B downloaded, 0 B uploaded, 463.0 MiB stored locally",
+        "mbx[cache]: 3.38s session; 9.82s estimated compiler time avoided (summed across compilations)",
+        "mbx[cache]: 2 compilations had no usable prior inputs or matching prediction for a lookup",
+        "mbx[cache]: incremental state: 0 compilations started from fetched state (0 B fetched in 0s, 0 B unpacked in 0s); 11 units packed (166.9 MiB in 426.3ms)",
+        "mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above"
+      ],
+      "restore_seconds": 1.374
+    }
+  ],
+  "verified_builds": 54
+}
