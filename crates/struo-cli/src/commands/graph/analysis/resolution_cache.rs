@@ -20,6 +20,7 @@
 //! deliberate: the alternative would be looking at every manifest in the
 //! workspace, which is most of what derivation costs anyway.
 
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -27,10 +28,11 @@ use struo_cas::Digest;
 use struo_frontend::analysis::{AnalysisEngine, CommandPolicy};
 use struo_frontend::{GraphTarget, ResolutionRecord};
 
+use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
 use super::source_digest_cache::KnownChanges;
 use crate::commands::change_tracker::ChangePosition;
 
-const SCHEMA: &str = "struo.resolution.v1";
+const SCHEMA: &str = "struo.resolution.v2";
 
 #[derive(Deserialize, Serialize)]
 struct Stored {
@@ -39,7 +41,7 @@ struct Stored {
     key: String,
     /// Watcher position the recorded inputs describe.
     position: ChangePosition,
-    graph: Vec<GraphTarget>,
+    graph: CachedGraph,
     record: ResolutionRecord,
 }
 
@@ -48,7 +50,7 @@ struct StoredRef<'a> {
     schema: &'static str,
     key: &'a str,
     position: &'a ChangePosition,
-    graph: &'a [GraphTarget],
+    graph: CachedGraph,
     record: &'a ResolutionRecord,
 }
 
@@ -93,7 +95,14 @@ impl ResolutionCache {
             tracing::debug!("source history is unavailable; deriving the graph again");
             return None;
         };
-        let stored = serde_json::from_slice::<Stored>(&std::fs::read(&self.path).ok()?).ok()?;
+        let resources = struo_frontend::analysis::analysis_resource_pool();
+        let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
+        let file = std::fs::File::open(&self.path).ok()?;
+        if file.metadata().ok()?.len() > MAX_BYTES {
+            return None;
+        }
+        let stored: Stored =
+            serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
         if stored.schema != SCHEMA || stored.key != key {
             return None;
         }
@@ -115,8 +124,9 @@ impl ResolutionCache {
             );
             return None;
         }
-        tracing::debug!(targets = stored.graph.len(), "reused the derived graph");
-        Some((stored.graph, stored.record))
+        let graph = stored.graph.decode()?;
+        tracing::debug!(targets = graph.len(), "reused the derived graph");
+        Some((graph, stored.record))
     }
 
     /// Remember a derivation against the watcher position it describes.
@@ -136,18 +146,28 @@ impl ResolutionCache {
         if !record.observations.is_complete() {
             return;
         }
+        let resources = struo_frontend::analysis::analysis_resource_pool();
+        let Some(_permit) = resources.try_reserve_memory(MEMORY_BYTES) else {
+            return;
+        };
         let stored = StoredRef {
             schema: SCHEMA,
             key,
             position,
-            graph,
+            graph: CachedGraph::encode(graph),
             record,
         };
         let Some(parent) = self.path.parent() else {
             return;
         };
         if let Ok(temporary) = super::cache_record::stage_json(parent, &stored) {
-            let _ = temporary.persist(&self.path);
+            if temporary
+                .as_file()
+                .metadata()
+                .is_ok_and(|metadata| metadata.len() <= MAX_BYTES)
+            {
+                let _ = temporary.persist(&self.path);
+            }
         }
     }
 }

@@ -3,8 +3,8 @@ use crate::commands::graph::analysis::actions::Producers;
 use sha2::{Digest as _, Sha256};
 use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
 
-#[test]
-fn persisted_host_content_observations_invalidate_without_workspace_changes() {
+#[tokio::test]
+async fn persisted_host_content_observations_invalidate_without_workspace_changes() {
     for (external, tree) in [(false, false), (true, false), (false, true), (true, true)] {
         let workspace = TempDir::new().unwrap();
         let host = TempDir::new().unwrap();
@@ -43,34 +43,39 @@ fn persisted_host_content_observations_invalidate_without_workspace_changes() {
                 &outcome(&[]),
             );
         });
-        let reuse = || {
+        let cache =
+            struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+        let reuse = || async {
             let analyzer = AnalysisEngine::new().unwrap();
-            let outcome = reopened.reuse_with_inputs(
-                &target,
-                "key",
-                &changed(&[], &[]),
-                &BTreeMap::new(),
-                &Producers::default(),
-                |recorded| {
-                    assert_eq!(recorded, &observations);
-                    analyzer.observations_hold(
-                        workspace.path(),
-                        recorded,
-                        CommandPolicy::Rerun,
-                        &UnchangedWorkspace::Except(BTreeSet::new()),
-                    )
-                },
-            );
+            let outcome = reopened
+                .reuse_with_inputs(
+                    &target,
+                    "key",
+                    &changed(&[], &[]),
+                    &mut BTreeMap::new(),
+                    &Producers::default(),
+                    &cache,
+                    |recorded| {
+                        assert_eq!(recorded, &observations);
+                        analyzer.observations_hold(
+                            workspace.path(),
+                            recorded,
+                            CommandPolicy::Rerun,
+                            &UnchangedWorkspace::Except(BTreeSet::new()),
+                        )
+                    },
+                )
+                .await;
             assert!(analyzer
                 .observed_host_paths()
                 .contains(observed_path.as_os_str()));
             outcome
         };
-        assert!(reuse().is_some());
+        assert!(reuse().await.is_some());
         std::fs::write(&source, "after").unwrap();
-        assert!(reuse().is_none());
+        assert!(reuse().await.is_none());
         std::fs::remove_file(&source).unwrap();
-        assert!(reuse().is_none());
+        assert!(reuse().await.is_none());
     }
 }
 

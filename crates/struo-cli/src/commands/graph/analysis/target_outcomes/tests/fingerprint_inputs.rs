@@ -2,9 +2,10 @@ use super::*;
 use crate::commands::graph::analysis::actions::{legacy_outputs::FingerprintKind, Producers};
 use crate::commands::graph::analysis::AvailableInput;
 
-#[test]
-fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
+#[tokio::test]
+async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
     let workspace = TempDir::new().unwrap();
+    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = target("apps/tool", "tool");
     let output = ".struo/out/tool/tool";
     std::fs::create_dir_all(workspace.path().join(".struo/out/tool")).unwrap();
@@ -25,7 +26,7 @@ fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
     });
     assert!(reopened.reuse(&target, "key", &changed(&[], &[])).is_some());
     let digest = Digest::of_bytes(b"struo.directory_output.v1\n");
-    let dependency_inputs = BTreeMap::from([(
+    let mut dependency_inputs = BTreeMap::from([(
         "gen".to_string(),
         AvailableInput {
             blob_digest: digest,
@@ -40,29 +41,35 @@ fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks() {
             &target,
             "key",
             &changed(&[], &[]),
-            &dependency_inputs,
+            &mut dependency_inputs,
             &producers,
+            &cache,
             |_| true,
         )
+        .await
         .is_none());
     assert!(reopened
         .reuse_with_inputs(
             &target,
             "key",
             &changed(&[], &[]),
-            &dependency_inputs,
+            &mut dependency_inputs,
             &Producers::default(),
+            &cache,
             |_| true,
         )
+        .await
         .is_some());
     assert!(reopened
         .reuse_with_inputs(
             &target,
             "key",
             &changed(&[], &[]),
-            &BTreeMap::new(),
+            &mut BTreeMap::new(),
             &producers,
+            &cache,
             |_| true,
         )
+        .await
         .is_some());
 }

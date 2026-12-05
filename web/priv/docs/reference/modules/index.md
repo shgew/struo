@@ -1502,6 +1502,8 @@ Generated Rust targets retain their acquisition
 producer through the `source_deps` dependency role. Registry metadata discovery
 follows the solver's current candidate branch, including workspace-wide lock
 selection and feature requests, before acquiring the selected archives. It
+walks already-known active branches to batch metadata requests from the same
+registry, without prefetching disabled optional dependencies. It
 requests alternative candidates' dependency metadata only when backtracking
 needs them; unselected historical candidates do not require their registries
 to be available.

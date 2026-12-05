@@ -300,27 +300,150 @@ fn incomplete_dependency_identity_survives_intermediate_target_completion() {
 }
 
 #[tokio::test]
-async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure() {
-    for budget in [1, 1024 * 1024] {
-        let resources = Arc::new(struo_core::ResourcePool::new(
-            struo_core::ResourceLimits::new(1, budget),
-        ));
-        let definitions: Vec<_> = (0..70).map(|i| format!("definition-{i:02}")).collect();
-        let mut targets: HashMap<_, _> = definitions
-            .iter()
-            .map(|id| (id.clone(), target(id, &[], &[])))
-            .collect();
-        targets.insert("normal".into(), target("normal", &[], &[]));
-        for name in ["first", "subset", "reverse", "repeat", "evicted"] {
-            let mut root = target(name, &["normal"], &[("tools", vec!["normal"])]);
-            let ids = &mut Arc::make_mut(&mut root).definition_deps;
-            *ids = definitions.clone();
-            if name == "subset" {
-                ids.remove(69);
-                ids.remove(7);
+#[allow(clippy::too_many_lines)]
+async fn repeated_input_sets_preserve_order_subsets_and_memory_pressure() {
+    for ordinary in [false, true] {
+        for budget in [1, 1024 * 1024] {
+            let resources = Arc::new(struo_core::ResourcePool::new(
+                struo_core::ResourceLimits::new(1, budget),
+            ));
+            let definitions: Vec<_> = (0..70).map(|i| format!("definition-{i:02}")).collect();
+            let mut targets: HashMap<_, _> = definitions
+                .iter()
+                .map(|id| (id.clone(), target(id, &[], &[])))
+                .collect();
+            for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+                let normal = "normal".to_string();
+                targets.insert(normal.clone(), target(&normal, &[], &[]));
+                let mut root = target(name, &[&normal], &[("tools", vec![&normal])]);
+                let ids = &mut Arc::make_mut(&mut root).definition_deps;
+                *ids = definitions.clone();
+                if name == "subset" {
+                    ids.remove(69);
+                    ids.remove(7);
+                }
+                if name == "reverse" {
+                    ids.reverse();
+                }
+                if ordinary {
+                    let root = Arc::make_mut(&mut root);
+                    root.deps.append(&mut root.definition_deps);
+                }
+                targets.insert(name.into(), root);
             }
-            if name == "reverse" {
-                ids.reverse();
+            let reachable = targets.keys().cloned().collect();
+            let mut state = BuildState::new(
+                &targets,
+                &reachable,
+                &HashSet::new(),
+                HashMap::new(),
+                Arc::clone(&resources),
+            )
+            .unwrap();
+            let normal_ids = ["normal".to_string()];
+            for id in definitions.iter().chain(&normal_ids) {
+                let mut result = outcome();
+                result.action_digest = Digest::of_bytes(id.as_bytes());
+                result.provider = serde_json::json!({"id": id}).into();
+                let input = AvailableInput {
+                    blob_digest: result.action_digest,
+                    same_target: true,
+                    materialized: id.ends_with('9'),
+                };
+                result.available_inputs =
+                    BTreeMap::from([("shared".into(), input), (id.clone(), input)]);
+                state.record_completion(id, result).unwrap();
+            }
+            for name in ["first", "subset", "reverse", "repeat", "evicted"] {
+                if name == "evicted" {
+                    let permit = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        resources.acquire(struo_core::ResourceRequest {
+                            cpu_slots: 0,
+                            memory_bytes: budget,
+                            slots: BTreeMap::new(),
+                        }),
+                    )
+                    .await
+                    .expect("optional merged inputs must yield memory to actions");
+                    drop(permit);
+                }
+                let root = &targets[name];
+                let inputs = state.dependency_inputs(root, &reachable).unwrap();
+                let selected = if ordinary {
+                    &root.deps[1..]
+                } else {
+                    &root.definition_deps
+                };
+                let expected = if ordinary {
+                    "normal"
+                } else {
+                    selected.last().unwrap()
+                };
+                assert_eq!(
+                    inputs.available_inputs["shared"].blob_digest,
+                    Digest::of_bytes(expected.as_bytes())
+                );
+                assert_eq!(
+                    inputs.available_inputs["shared"].materialized,
+                    expected.ends_with('9')
+                );
+                assert_eq!(inputs.available_inputs.len(), selected.len() + 2);
+                assert_eq!(
+                    inputs.providers.len(),
+                    if ordinary { selected.len() + 1 } else { 1 }
+                );
+                assert_eq!(inputs.providers[0]["id"], "normal");
+                if ordinary {
+                    for (provider, id) in inputs.providers[1..].iter().zip(selected) {
+                        assert_eq!(provider["id"], *id);
+                    }
+                }
+                assert_eq!(inputs.providers_by_role["tools"].len(), 1);
+                assert_eq!(inputs.providers_by_role["tools"][0]["id"], "normal");
+                let normal = "normal".to_string();
+                assert_eq!(
+                    inputs.available_inputs[&normal].blob_digest,
+                    Digest::of_bytes(normal.as_bytes())
+                );
+                let ids: Vec<_> = if ordinary {
+                    std::iter::once(normal.as_str())
+                        .chain(selected.iter().map(String::as_str))
+                        .chain(std::iter::once(normal.as_str()))
+                        .collect()
+                } else {
+                    [normal.as_str(), normal.as_str()]
+                        .into_iter()
+                        .chain(selected.iter().map(String::as_str))
+                        .collect()
+                };
+                let expected_digests: Vec<_> = ids
+                    .into_iter()
+                    .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
+                    .collect();
+                assert_eq!(inputs.action_digests, expected_digests);
+                for id in selected {
+                    let input = &inputs.available_inputs[id];
+                    assert_eq!(input.blob_digest, Digest::of_bytes(id.as_bytes()));
+                    assert_eq!(input.materialized, id.ends_with('9'));
+                    assert!(!input.same_target);
+                }
+            }
+            assert!(state.outcomes.is_empty());
+        }
+    }
+}
+
+#[test]
+fn partial_definition_inputs_do_not_replace_completed_outputs() {
+    for ordinary in [false, true] {
+        let mut targets = HashMap::from([("producer".into(), target("producer", &[], &[]))]);
+        for name in ["partial", "complete", "repeated"] {
+            let mut root = target(name, &[], &[]);
+            if ordinary {
+                Arc::make_mut(&mut root).deps = vec!["producer".into()];
+            } else {
+                Arc::make_mut(&mut root).definition_deps = vec!["producer".into()];
             }
             targets.insert(name.into(), root);
         }
@@ -330,110 +453,34 @@ async fn repeated_definition_inputs_preserve_order_subsets_and_memory_pressure()
             &reachable,
             &HashSet::new(),
             HashMap::new(),
-            Arc::clone(&resources),
+            struo_frontend::analysis::analysis_resource_pool(),
         )
         .unwrap();
-        for id in definitions.iter().map(String::as_str).chain(["normal"]) {
-            let mut result = outcome();
-            result.action_digest = Digest::of_bytes(id.as_bytes());
-            let input = AvailableInput {
-                blob_digest: result.action_digest,
-                same_target: true,
-                materialized: id.ends_with('9'),
-            };
-            result.available_inputs =
-                BTreeMap::from([("shared".into(), input), (id.into(), input)]);
-            state.record_completion(id, result).unwrap();
-        }
-        for name in ["first", "subset", "reverse", "repeat", "evicted"] {
-            if name == "evicted" {
-                let permit = tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    resources.acquire(struo_core::ResourceRequest {
-                        cpu_slots: 0,
-                        memory_bytes: budget,
-                        slots: BTreeMap::new(),
-                    }),
-                )
-                .await
-                .expect("optional merged inputs must yield memory to actions");
-                drop(permit);
-            }
-            let root = &targets[name];
-            let inputs = state.dependency_inputs(root, &reachable).unwrap();
-            let expected = root.definition_deps.last().unwrap();
+        state
+            .record_early(
+                super::super::super::pipeline::EarlyTarget {
+                    target_id: "producer".into(),
+                    provider: serde_json::json!({}).into(),
+                    available_inputs: BTreeMap::new(),
+                },
+                &HashSet::from(["partial".into()]),
+            )
+            .unwrap();
+        let partial = state
+            .dependency_inputs(&targets["partial"], &reachable)
+            .unwrap();
+        assert!(partial.early_dependencies);
+        assert!(partial.available_inputs.is_empty());
+        state.record_completion("producer", outcome()).unwrap();
+        for name in ["complete", "repeated"] {
+            let inputs = state.dependency_inputs(&targets[name], &reachable).unwrap();
+            assert!(!inputs.early_dependencies);
             assert_eq!(
-                inputs.available_inputs["shared"].blob_digest,
-                Digest::of_bytes(expected.as_bytes())
+                inputs.available_inputs["out"].blob_digest,
+                Digest::of_bytes(b"output")
             );
-            assert_eq!(
-                inputs.available_inputs["shared"].materialized,
-                expected.ends_with('9')
-            );
-            assert_eq!(
-                inputs.available_inputs.len(),
-                root.definition_deps.len() + 2
-            );
-            assert_eq!(inputs.providers.len(), 1);
-            assert_eq!(inputs.providers_by_role["tools"].len(), 1);
-            let expected_digests: Vec<_> = ["normal", "normal"]
-                .into_iter()
-                .chain(root.definition_deps.iter().map(String::as_str))
-                .map(|id| (id.to_string(), Digest::of_bytes(id.as_bytes())))
-                .collect();
-            assert_eq!(inputs.action_digests, expected_digests);
-            for id in &root.definition_deps {
-                let input = &inputs.available_inputs[id];
-                assert_eq!(input.blob_digest, Digest::of_bytes(id.as_bytes()));
-                assert_eq!(input.materialized, id.ends_with('9'));
-                assert!(!input.same_target);
-            }
+            assert!(!inputs.available_inputs["out"].same_target);
         }
         assert!(state.outcomes.is_empty());
     }
-}
-
-#[test]
-fn partial_definition_inputs_do_not_replace_completed_outputs() {
-    let mut targets = HashMap::from([("producer".into(), target("producer", &[], &[]))]);
-    for name in ["partial", "complete", "repeated"] {
-        let mut root = target(name, &[], &[]);
-        Arc::make_mut(&mut root).definition_deps = vec!["producer".into()];
-        targets.insert(name.into(), root);
-    }
-    let reachable = targets.keys().cloned().collect();
-    let mut state = BuildState::new(
-        &targets,
-        &reachable,
-        &HashSet::new(),
-        HashMap::new(),
-        struo_frontend::analysis::analysis_resource_pool(),
-    )
-    .unwrap();
-    state
-        .record_early(
-            super::super::super::pipeline::EarlyTarget {
-                target_id: "producer".into(),
-                provider: serde_json::json!({}).into(),
-                available_inputs: BTreeMap::new(),
-            },
-            &HashSet::from(["partial".into()]),
-        )
-        .unwrap();
-    let partial = state
-        .dependency_inputs(&targets["partial"], &reachable)
-        .unwrap();
-    assert!(partial.early_dependencies);
-    assert!(partial.available_inputs.is_empty());
-    state.record_completion("producer", outcome()).unwrap();
-    for name in ["complete", "repeated"] {
-        let inputs = state.dependency_inputs(&targets[name], &reachable).unwrap();
-        assert!(!inputs.early_dependencies);
-        assert_eq!(
-            inputs.available_inputs["out"].blob_digest,
-            Digest::of_bytes(b"output")
-        );
-        assert!(!inputs.available_inputs["out"].same_target);
-    }
-    assert!(state.outcomes.is_empty());
 }

@@ -1053,9 +1053,25 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
         cache_keys: Vec::new(),
     };
 
-    assert!(!intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
+    assert!(
+        !intermediate_outputs_cached(
+            &outcome.intermediate_outputs,
+            &outcome.result,
+            workspace.path(),
+            &cache
+        )
+        .await
+    );
     assert_eq!(cache.put_blob(b"snapshot").await.unwrap(), digest);
-    assert!(intermediate_outputs_cached(&outcome, workspace.path(), &cache).await);
+    assert!(
+        intermediate_outputs_cached(
+            &outcome.intermediate_outputs,
+            &outcome.result,
+            workspace.path(),
+            &cache
+        )
+        .await
+    );
 }
 
 #[tokio::test]

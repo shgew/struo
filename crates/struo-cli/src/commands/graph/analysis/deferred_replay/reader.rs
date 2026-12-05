@@ -35,13 +35,11 @@ pub(in crate::commands::graph::analysis) fn settled(
         }
         let snapshot: Snapshot =
             serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
-        if snapshot.schema != SCHEMA
-            || snapshot.key != key(engine, workspace, seed)?
-            || snapshot
-                .graph
-                .iter()
-                .any(|target| target.deferred.is_some())
-        {
+        if snapshot.schema != SCHEMA || snapshot.key != key(engine, workspace, seed)? {
+            return None;
+        }
+        let graph = snapshot.graph.decode()?;
+        if graph.iter().any(|target| target.deferred.is_some()) {
             return None;
         }
         snapshot.loading.as_ref()?.validate_current().ok()?;
@@ -89,9 +87,9 @@ pub(in crate::commands::graph::analysis) fn settled(
                 return None;
             }
         }
-        if !engine.validate_graph(workspace, &snapshot.graph).is_empty() {
+        if !engine.validate_graph(workspace, &graph).is_empty() {
             return None;
         }
-        Some(snapshot.graph)
+        Some(graph)
     }
 }

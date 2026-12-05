@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -9,15 +10,14 @@ use struo_frontend::analysis::{
 };
 use struo_frontend::GraphTarget;
 
+use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
 use super::{analysis_memo::AnalysisMemo, BuildOutcome};
 
 mod reader;
 pub(crate) use reader::replay;
 pub(super) use reader::settled;
 
-const SCHEMA: &str = "struo.deferred-graph.v3";
-const MAX_BYTES: u64 = 16 * 1024 * 1024;
-const MEMORY_BYTES: u64 = MAX_BYTES * 8;
+const SCHEMA: &str = "struo.deferred-graph.v4";
 
 #[derive(Default)]
 pub(super) struct ReplayState {
@@ -44,11 +44,13 @@ struct Snapshot {
     key: String,
     #[serde(default)]
     loading: Option<struo_frontend::LoadingInputs>,
-    graph: Vec<GraphTarget>,
+    graph: CachedGraph,
     evidence: Evidence,
 }
 
 fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Option<String> {
+    let resources = struo_frontend::analysis::analysis_resource_pool();
+    let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
     let memo = AnalysisMemo::open(workspace, engine.transitive_sets());
     let mut graph = graph.iter().collect::<Vec<_>>();
     graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
@@ -57,12 +59,15 @@ fn key(engine: &AnalysisEngine, workspace: &Path, graph: &[GraphTarget]) -> Opti
         workspace,
         &[],
         &BTreeMap::new(),
-        "deferred-replay.v1",
+        "deferred-replay.v2",
         memo.executable_identity()?,
     )?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(first.as_bytes());
-    serde_json::to_writer(&mut hasher, &graph).ok()?;
+    let mut writer = BufWriter::new(&mut hasher);
+    serde_json::to_writer(&mut writer, &CachedGraph::encode(graph)).ok()?;
+    writer.flush().ok()?;
+    drop(writer);
     Some(hasher.finalize().to_hex().to_string())
 }
 
@@ -200,7 +205,7 @@ impl ReplayState {
             schema: &'static str,
             key: &'a str,
             loading: &'a struo_frontend::LoadingInputs,
-            graph: Vec<&'a GraphTarget>,
+            graph: CachedGraph,
             evidence: &'a Evidence,
         }
 
@@ -231,7 +236,7 @@ impl ReplayState {
             schema: SCHEMA,
             key: &self.key,
             loading,
-            graph,
+            graph: CachedGraph::encode(graph),
             evidence,
         };
         let result = (|| -> anyhow::Result<()> {

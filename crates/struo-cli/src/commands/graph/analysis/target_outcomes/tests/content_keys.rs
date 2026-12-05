@@ -48,9 +48,10 @@ fn local_outcome_key_canonicalizes_dependency_order_and_component_boundaries() {
     );
 }
 
-#[test]
-fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_reuse() {
+#[tokio::test]
+async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_reuse() {
     let workspace = TempDir::new().unwrap();
+    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = target("apps/consumer", "consumer");
     let output = ".struo/out/consumer/result";
     std::fs::create_dir_all(workspace.path().join(".struo/out/consumer")).unwrap();
@@ -59,7 +60,7 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
         "transform".to_string(),
         Digest::of_bytes(b"unchanged transform action"),
     )];
-    let poisoned = BTreeMap::from([(
+    let mut poisoned = BTreeMap::from([(
         "gen".to_string(),
         available(b"old transformed manifest text"),
     )]);
@@ -90,12 +91,14 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
             &target,
             &old_key,
             &changed(&[], &[]),
-            &poisoned,
+            &mut poisoned,
             &producers,
+            &cache,
             |_| true
         )
+        .await
         .is_some());
-    let corrected = BTreeMap::from([(
+    let mut corrected = BTreeMap::from([(
         "gen".to_string(),
         available(b"correct transformed tree contents"),
     )]);
@@ -107,25 +110,29 @@ fn intermediate_replacement_cannot_hide_changed_contents_from_historical_target_
             &target,
             &new_key,
             &changed(&[], &[]),
-            &corrected,
+            &mut corrected,
             &producers,
+            &cache,
             |_| true,
         )
+        .await
         .is_none());
 }
 
 /// A record keeps only what the target changed on top of its dependencies,
 /// so it does not grow with everything beneath it, and reusing it on the same
 /// dependencies gives back exactly what the build left available.
-#[test]
-fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
     let workspace = TempDir::new().unwrap();
+    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
     let target = target("apps/tool", "tool");
     let own = |bytes: &[u8]| AvailableInput {
         same_target: true,
         ..available(bytes)
     };
-    let dependencies = BTreeMap::from([
+    let mut dependencies = BTreeMap::from([
         ("deps/untouched".to_string(), available(b"untouched")),
         ("deps/replaced".to_string(), available(b"replaced before")),
         ("deps/tree".to_string(), available(b"tree")),
@@ -142,6 +149,12 @@ fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
         ("deps/tree".to_string(), own(b"rewritten tree")),
         ("apps/tool/out".to_string(), own(b"out")),
     ]);
+    let snapshot = "apps/tool/intermediate".to_string();
+    built.intermediate_outputs.insert(snapshot.clone());
+    built
+        .result
+        .outputs
+        .insert(snapshot, Digest::of_bytes(b"snapshot"));
     let key = super::super::key("analysis", &[], &dependencies);
     let reopened = round_trip(&workspace, |outcomes| {
         outcomes.record_with_inputs(
@@ -164,15 +177,35 @@ fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies() {
         Digest::of_bytes(&legacy_bytes).to_hex()
     );
 
+    let original_dependencies = dependencies.clone();
+    assert!(reopened
+        .reuse_with_inputs(
+            &target,
+            &key,
+            &changed(&[], &[]),
+            &mut dependencies,
+            &Producers::default(),
+            &cache,
+            |_| true,
+        )
+        .await
+        .is_none());
+    assert_eq!(
+        serde_json::to_value(&dependencies).unwrap(),
+        serde_json::to_value(&original_dependencies).unwrap()
+    );
+    cache.put_blob(b"snapshot").await.unwrap();
     let reused = reopened
         .reuse_with_inputs(
             &target,
             &key,
             &changed(&[], &[]),
-            &dependencies,
+            &mut dependencies,
             &Producers::default(),
+            &cache,
             |_| true,
         )
+        .await
         .expect("an untouched target is reused");
     let engine = struo_frontend::analysis::AnalysisEngine::from_source("").unwrap();
     let consumer_key = |provider| {

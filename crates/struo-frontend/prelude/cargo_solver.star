@@ -81,7 +81,12 @@ def _cargo_solver_activate(state, request, package, budget, activate_features):
     return "activated"
 
 def _cargo_solver_state(initial):
-    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}}
+    return {"selected": {}, "pending": list(initial), "edges": [], "compatible": {}, "links": {}, "features": {}, "metadata": {}}
+
+def _cargo_solver_metadata_request(state):
+    requests = state["metadata"].values()
+    first = requests[0]
+    return {"status": "needs_metadata", "request": first, "requests": [request for request in requests if request["source"] == first["source"]]}
 
 def _cargo_solver_result(state, budget):
     if not _cargo_solver_spend(budget, len(state["selected"]) + len(state["edges"])):
@@ -203,6 +208,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
             state = _cargo_solver_state(initial)
             continue
         if not state["pending"]:
+            if state["metadata"]:
+                return _cargo_solver_metadata_request(state)
             result = _cargo_solver_result(state, budget)
             if budget[0] < 0:
                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
@@ -213,7 +220,13 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
         request = state["pending"].pop()
         last_request = request[2]
         if metadata_available != None and not last_request["source"].startswith("path+") and (last_request["name"], last_request["source"]) not in metadata_available and (None, last_request["source"]) not in metadata_available:
-            return {"status": "needs_metadata", "request": {"name": last_request["name"], "source": last_request["source"]}}
+            missing = {"name": last_request["name"], "source": last_request["source"]}
+            if not last_request["source"].startswith(("registry+", "sparse+")):
+                return _cargo_solver_metadata_request(state) if state["metadata"] else {"status": "needs_metadata", "request": missing, "requests": [missing]}
+            if not _cargo_solver_spend(budget, 1 + len(missing["name"]) + len(missing["source"])):
+                return _cargo_solver_failure("limit", last_request, "Cargo metadata discovery exhausted its work budget")
+            state["metadata"].setdefault((missing["name"], missing["source"]), missing)
+            continue
         candidates = _cargo_solver_candidates(last_request, request[0], indexed, state, locks, budget)
         if candidates == None:
             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
@@ -221,6 +234,8 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
         if key in bindings:
             candidates = [p for p in candidates if p["identity"] == bindings[key]]
         if not candidates:
+            if state["metadata"]:
+                return _cargo_solver_metadata_request(state)
             state = None
             continue
         package = candidates.pop(0)
@@ -244,5 +259,7 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
         if activation == "limit":
             return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
         if activation == "conflict":
+            if state["metadata"]:
+                return _cargo_solver_metadata_request(state)
             state = None
     return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_steps=" + str(max_steps) + "; increase the explicit search budget")

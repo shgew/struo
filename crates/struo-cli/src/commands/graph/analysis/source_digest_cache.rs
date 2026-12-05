@@ -462,7 +462,7 @@ impl SourceDigestCache {
                         || described.fingerprint.unsettled.is_some(),
                 )
             });
-        if matches || (!verify_changed && (!unsettled || described.tree.is_some())) {
+        if matches || (!verify_changed && !unsettled) {
             return matches;
         }
         let path = workspace.join(relative);

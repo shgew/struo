@@ -1,23 +1,28 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use anyhow::Result;
+use rustc_hash::FxHashMap;
 
 pub(super) fn critical_depths(
     reachable: &HashSet<String>,
-    dependents: &HashMap<String, Vec<String>>,
-) -> Result<HashMap<String, usize>> {
-    let mut remaining = HashMap::with_capacity(reachable.len());
-    let mut predecessors: HashMap<&str, Vec<&str>> = HashMap::new();
+    dependents: &FxHashMap<String, Vec<Arc<str>>>,
+) -> Result<FxHashMap<String, usize>> {
+    let mut remaining = FxHashMap::default();
+    let mut predecessors: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
     let mut ready = Vec::new();
     for target_id in reachable {
         let mut count = 0;
-        if let Some(next_targets) = dependents.get(target_id) {
+        if let Some(next_targets) = dependents.get(target_id.as_str()) {
             for next_id in next_targets
                 .iter()
-                .filter(|next_id| reachable.contains(*next_id))
+                .filter(|next_id| reachable.contains(next_id.as_ref()))
             {
                 count += 1;
-                predecessors.entry(next_id).or_default().push(target_id);
+                predecessors
+                    .entry(next_id.as_ref())
+                    .or_default()
+                    .push(target_id);
             }
         }
         remaining.insert(target_id.as_str(), count);
@@ -26,8 +31,8 @@ pub(super) fn critical_depths(
         }
     }
 
-    let mut depths = HashMap::with_capacity(reachable.len());
-    let mut pending_depths: HashMap<&str, usize> = HashMap::new();
+    let mut depths = FxHashMap::default();
+    let mut pending_depths: FxHashMap<&str, usize> = FxHashMap::default();
     while let Some(target_id) = ready.pop() {
         let depth = pending_depths.remove(target_id).unwrap_or(1);
         depths.insert(target_id.to_string(), depth);
@@ -48,7 +53,7 @@ pub(super) fn critical_depths(
     if depths.len() != reachable.len() {
         let target_id = reachable
             .iter()
-            .filter(|target| !depths.contains_key(*target))
+            .filter(|target| !depths.contains_key(target.as_str()))
             .min()
             .expect("an unranked target remains");
         anyhow::bail!("cycle detected while ranking graph target `{target_id}`");
@@ -66,11 +71,14 @@ mod tests {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let dependents = HashMap::from([
-            ("short".to_string(), vec!["root".to_string()]),
-            ("long-a".to_string(), vec!["long-b".to_string()]),
-            ("long-b".to_string(), vec!["root".to_string()]),
-        ]);
+        let dependents = [
+            ("short", vec!["root"]),
+            ("long-a", vec!["long-b"]),
+            ("long-b", vec!["root"]),
+        ]
+        .into_iter()
+        .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
+        .collect();
 
         let depths = critical_depths(&reachable, &dependents).unwrap();
 
@@ -83,10 +91,10 @@ mod tests {
     #[test]
     fn critical_depth_rejects_cycles() {
         let reachable = ["a", "b", "leaf"].into_iter().map(str::to_string).collect();
-        let dependents = HashMap::from([
-            ("a".to_string(), vec!["b".to_string()]),
-            ("b".to_string(), vec!["a".to_string()]),
-        ]);
+        let dependents = [("a", vec!["b"]), ("b", vec!["a"])]
+            .into_iter()
+            .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
+            .collect();
         let error = critical_depths(&reachable, &dependents).unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -100,13 +108,10 @@ mod tests {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let dependents = HashMap::from([
-            (
-                "a".to_string(),
-                vec!["b".to_string(), "b".to_string(), "outside".to_string()],
-            ),
-            ("outside".to_string(), vec!["a".to_string()]),
-        ]);
+        let dependents = [("a", vec!["b", "b", "outside"]), ("outside", vec!["a"])]
+            .into_iter()
+            .map(|(id, deps)| (id.to_string(), deps.into_iter().map(Arc::from).collect()))
+            .collect();
         let depths = critical_depths(&reachable, &dependents).unwrap();
         assert_eq!(depths["a"], 2);
         assert_eq!(depths["b"], 1);
@@ -119,11 +124,11 @@ mod tests {
         let reachable = labels.iter().cloned().collect();
         let dependents = labels
             .windows(2)
-            .map(|pair| (pair[0].clone(), vec![pair[1].clone()]))
+            .map(|pair| (pair[0].clone(), vec![Arc::from(pair[1].as_str())]))
             .collect();
         let depths = critical_depths(&reachable, &dependents).unwrap();
         for (index, label) in labels.iter().enumerate() {
-            assert_eq!(depths[label], labels.len() - index);
+            assert_eq!(depths[label.as_str()], labels.len() - index);
         }
     }
 }

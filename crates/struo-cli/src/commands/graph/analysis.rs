@@ -18,6 +18,7 @@
 mod actions;
 mod analysis_memo;
 mod cache_record;
+mod cached_graph;
 mod deferred_replay;
 mod definitions;
 mod graph_tools;
@@ -1476,15 +1477,16 @@ impl BuildSession {
 /// disk, so it is only usable while the local cache still holds the ones that
 /// aren't on disk.
 async fn intermediate_outputs_cached(
-    outcome: &BuildOutcome,
+    outputs: &BTreeSet<String>,
+    result: &ActionResult,
     workspace: &Path,
     cache: &CacheProvider,
 ) -> bool {
-    for path in &outcome.intermediate_outputs {
+    for path in outputs {
         if workspace.join(path).symlink_metadata().is_ok() {
             continue;
         }
-        let Some(digest) = outcome.result.outputs.get(path) else {
+        let Some(digest) = result.outputs.get(path) else {
             return false;
         };
         if !cache.has_local_blob(digest).await.unwrap_or(false) {
@@ -1677,7 +1679,7 @@ async fn build_one(
         providers,
         providers_by_role,
         action_digests,
-        available_inputs,
+        mut available_inputs,
         early_dependencies,
     } = inputs;
 
@@ -1716,29 +1718,27 @@ async fn build_one(
         .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
         .filter(|_| reuse_target_outcomes && !early_dependencies)
     {
-        let reused = match target_outcomes.reuse_with_inputs(
-            &target,
-            &key,
-            &changes,
-            &available_inputs,
-            &producers,
-            |observations| {
-                if let Some(replay) = &replay {
-                    replay.observe(&target_id, observations, &[]);
-                }
-                analyzer.observations_hold(
-                    &workspace,
-                    observations,
-                    CommandPolicy::Rerun,
-                    &unchanged,
-                )
-            },
-        ) {
-            Some(outcome) if intermediate_outputs_cached(&outcome, &workspace, &cache).await => {
-                Some(outcome)
-            }
-            _ => None,
-        };
+        let reused = target_outcomes
+            .reuse_with_inputs(
+                &target,
+                &key,
+                &changes,
+                &mut available_inputs,
+                &producers,
+                &cache,
+                |observations| {
+                    if let Some(replay) = &replay {
+                        replay.observe(&target_id, observations, &[]);
+                    }
+                    analyzer.observations_hold(
+                        &workspace,
+                        observations,
+                        CommandPolicy::Rerun,
+                        &unchanged,
+                    )
+                },
+            )
+            .await;
         if let Some(outcome) = reused {
             if outcome.workspace_local {
                 producers.mark_workspace_target(&target_id);

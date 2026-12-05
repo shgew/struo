@@ -126,7 +126,7 @@ def _cargo_graph_round(args):
         requests = {key: dict(request, git = True, key = key)}
     else:
         requests = {}
-        for name in ["", request["name"]]:
+        for name in [""] + [item["name"] for item in answer["requests"]]:
             key = _json_encode([source, name])
             if key not in seen:
                 requests[key] = {"source": source, "name": name}
@@ -325,8 +325,12 @@ def cargo_graph_lower(ctx):
     metadata = {"packages": [dict(package, id = ids[_cargo_solver_identity(package)], source = None if package["source"].startswith("path+") else package["source"], _graph_host_source_root = _cargo_package_root(package) if package["source"].startswith("path+") else "", _graph_share_host = not args["split_host"] and _cargo_solver_identity(package) not in variants, _graph_member_host = (args["split_host"] or _cargo_solver_identity(package) in variants) and (_cargo_solver_identity(package), "host") in units and not package.get("proc_macro", False)) for package in packages], "_struo_workspace_inputs": args["local"]["manifest_inputs"], "workspace_root": args["local"]["root"], "workspace_members": members, "workspace_default_members": [ids[_cargo_solver_identity(package)] for package in packages if package.get("workspace_member", False) and _parent_dir(package["manifest_path"]) in args["local"]["default_members"]], "resolve": {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "target")}}
     host_metadata = dict(metadata, resolve = {"nodes": _cargo_local_nodes(answer["packages"], units, ids, "host")})
     original = args["ctx"]
-    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata)
-    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host)
+    emit_package_ids = None
+    if args.get("emit") != None:
+        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
+        emit_package_ids = {package["id"]: True for package in metadata["packages"] if (package["id"] in emitted_ids and package["id"] not in members) or (package["id"] in members and package["name"] == args["consumer"])}
+    resolution = _cargo_metadata_resolution(dict(original, attrs = dict(original["attrs"], split_host_variants = split_host)), metadata, host_metadata, emit_package_ids = emit_package_ids)
+    resolved = dict(resolution, metadata = metadata, host_metadata = host_metadata, split_host = split_host, emit_package_ids = emit_package_ids)
     emitted = _cargo_workspace_emit(original, resolved)
     duplicate_counts = _cargo_duplicate_counts(metadata["packages"], {member: True for member in members})
     by_name = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): producers.get(_cargo_solver_identity(package)) for package in metadata["packages"] if package.get("source") != None}
@@ -335,7 +339,6 @@ def cargo_graph_lower(ctx):
         if producer:
             target.setdefault("dependencies", {})["source_deps"] = ["./" + producer]
     if args.get("emit") != None:
-        emitted_ids = {ids[tuple(identity)]: True for identity in args["emit"] if tuple(identity) in ids}
         names = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): True for package in metadata["packages"] if package["id"] in emitted_ids and package["id"] not in members}
         targets = [target for target in emitted["targets"] if target["attrs"].get("cargo_package") == args["consumer"] or target["name"].removesuffix("-host") in names]
         for target in targets:

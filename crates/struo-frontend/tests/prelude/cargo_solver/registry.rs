@@ -2,6 +2,57 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn cargo_registry_discovers_metadata_beyond_known_active_branches() {
+    let fixture = r#"
+source = "registry+https://example.com/index"
+roots = [{"name": "known", "source": source}, {"name": "missing", "source": source}]
+packages = [
+    {"name": "known", "version": "1.0.0", "source": source, "dependencies": [{"name": "transit", "source": source}, {"name": "disabled", "source": source, "optional": True}]},
+    {"name": "known", "version": "1.1.0", "source": source, "dependencies": [{"name": "unselected", "source": source}]},
+    {"name": "transit", "version": "1.0.0", "source": source, "dependencies": [{"name": "leaf", "source": source}]},
+]
+locked = [{"name": "known", "version": "1.0.0", "source": source}]
+available = {(name, source): True for name in ["known", "transit"]}
+before = repr((roots, packages, locked, available))
+answer = _cargo_resolve_versions(roots, packages, locked = locked, metadata_available = available, activate_features = True)
+unchanged = before == repr((roots, packages, locked, available))
+observed = [dict(request, version = "1.0.0") for request in answer["requests"]]
+next_available = dict(available)
+next_available.update({(request["name"], request["source"]): True for request in answer["requests"]})
+complete = _cargo_resolve_versions(roots, packages + observed, locked = locked, metadata_available = next_available, activate_features = True)
+result = repr((answer["status"], [request["name"] for request in answer["requests"]], complete["status"], [(package["name"], package["version"]) for package in complete.get("packages", [])], unchanged))
+"#;
+    let answer =
+        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
+    assert_eq!(
+        answer,
+        r#"("needs_metadata", ["missing", "leaf"], "resolved", [("known", "1.0.0"), ("leaf", "1.0.0"), ("missing", "1.0.0"), ("transit", "1.0.0")], True)"#
+    );
+}
+
+#[test]
+fn cargo_registry_discovers_active_siblings_in_one_metadata_round() {
+    let fixture = r#"
+source = "registry+https://example.com/index"
+roots = [{"name": name, "source": origin} for name, origin in [
+    ("git", "git+https://example.com/repo"),
+    ("other", "registry+https://other.example.com/index"),
+    ("known", source), ("right", source), ("left", source), ("left", source),
+]]
+available = {("known", source): True}
+before = repr((roots, available))
+answer = _cargo_resolve_versions(roots, [], metadata_available = available)
+result = repr((answer["status"], answer["request"], answer["requests"], before == repr((roots, available))))
+"#;
+    let answer =
+        eval_prelude_source_to_repr(format!("{}\n{fixture}", all_prelude_source())).unwrap();
+    assert_eq!(
+        answer,
+        r#"("needs_metadata", {"name": "left", "source": "registry+https://example.com/index"}, [{"name": "left", "source": "registry+https://example.com/index"}, {"name": "right", "source": "registry+https://example.com/index"}], True)"#
+    );
+}
+
+#[test]
 fn cargo_registry_lazy_versions_replay_features_without_mutating_inputs() {
     let fixture = r#"
 source = _CARGO_CRATES_IO_SOURCES[0]

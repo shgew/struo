@@ -260,13 +260,15 @@ impl TargetOutcomes {
 
     /// The outcome recorded for `target`, when the build it describes would
     /// arrive at the same place.
-    pub(super) fn reuse_with_inputs(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn reuse_with_inputs(
         &self,
         target: &GraphTarget,
         key: &str,
         changes: &KnownChanges,
-        dependency_inputs: &BTreeMap<String, AvailableInput>,
+        dependency_inputs: &mut BTreeMap<String, AvailableInput>,
         producers: &super::actions::Producers,
+        cache: &struo_cas::CacheProvider,
         observations_hold: impl FnOnce(&AnalysisObservations) -> bool,
     ) -> Option<BuildOutcome> {
         if dependency_inputs
@@ -279,6 +281,16 @@ impl TargetOutcomes {
         let record = self.reusable(target, key, changes)?;
         if !observations_hold(&record.observations) {
             tracing::debug!(target = %target.label.id, "host observations prevent target-outcome reuse");
+            return None;
+        }
+        if !super::intermediate_outputs_cached(
+            &record.intermediate_outputs,
+            &record.result,
+            &self.workspace,
+            cache,
+        )
+        .await
+        {
             return None;
         }
         let outcome = record.into_outcome(&self.fingerprints, dependency_inputs)?;
@@ -318,7 +330,7 @@ impl TargetOutcomes {
         changes: &KnownChanges,
     ) -> Option<BuildOutcome> {
         self.reusable(target, key, changes)
-            .and_then(|record| record.into_outcome(&self.fingerprints, &BTreeMap::new()))
+            .and_then(|record| record.into_outcome(&self.fingerprints, &mut BTreeMap::new()))
     }
 
     fn reusable(&self, target: &GraphTarget, key: &str, changes: &KnownChanges) -> Option<Record> {
@@ -589,14 +601,14 @@ impl Record {
     fn into_outcome(
         self,
         fingerprints: &FingerprintStore,
-        dependency_inputs: &BTreeMap<String, AvailableInput>,
+        dependency_inputs: &mut BTreeMap<String, AvailableInput>,
     ) -> Option<BuildOutcome> {
         let input_fingerprint = self
             .input_fingerprint
             .map(|stored| fingerprints.decode(stored))
             .transpose()
             .ok()?;
-        let mut available_inputs = dependency_inputs.clone();
+        let mut available_inputs = std::mem::take(dependency_inputs);
         for path in &self.removed_inputs {
             available_inputs.remove(path);
         }

@@ -4236,7 +4236,7 @@ def _cargo_build_script_source_files(ctx, packages, workspace_member_ids, materi
         result[consumer["id"]] = files
     return result
 
-def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False):
+def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_sources = False, emit_package_ids = None):
     ctx = dict(ctx, _cargo_path_memo = {})
     target_packages = metadata.get("packages") or []
     host_packages = host_metadata.get("packages") if host_metadata != None else []
@@ -4271,6 +4271,8 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
     targets = []
     for package in packages:
         if workspace_member_ids.get(package.get("id")):
+            continue
+        if emit_package_ids != None and package.get("id") not in emit_package_ids:
             continue
         target = _cargo_library_target(package)
         if target == None:
@@ -4817,6 +4819,8 @@ def _cargo_workspace_emit(ctx, resolved):
     test_roots = []
 
     for package in workspace_packages:
+        if resolved.get("emit_package_ids") != None and package.get("id") not in resolved["emit_package_ids"]:
+            continue
         source_root = _cargo_workspace_source_root(ctx, package)
         node = nodes.get(package.get("id")) or {}
         local_library = library_names.get(package.get("id")) or ""

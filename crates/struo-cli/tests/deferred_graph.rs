@@ -1906,10 +1906,16 @@ fn settled_replay_requires_original_loading_evidence() {
     succeeds(workspace.invoke(&["build", "app"]));
     let path = workspace.root.path().join(".struo/deferred-graph.json");
     let original = workspace.text(".struo/deferred-graph.json");
-    let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
-    assert!(legacy.as_object_mut().unwrap().remove("loading").is_some());
-    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
-    assert!(!workspace.invoke(&["query", "targets"]).status.success());
+    for invalid in ["loading", "reference", "schema"] {
+        let mut legacy: serde_json::Value = serde_json::from_str(&original).unwrap();
+        match invalid {
+            "loading" => assert!(legacy.as_object_mut().unwrap().remove("loading").is_some()),
+            "reference" => legacy["graph"]["targets"][0]["definition"] = usize::MAX.into(),
+            _ => legacy["schema"] = "struo.deferred-graph.v3".into(),
+        }
+        std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(!workspace.invoke(&["query", "targets"]).status.success());
+    }
     std::fs::write(&path, original).unwrap();
     let manifest = workspace.text("struo.toml");
     std::fs::write(
