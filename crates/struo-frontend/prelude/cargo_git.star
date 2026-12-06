@@ -27,7 +27,7 @@ def _cargo_git_round(args, request, repository):
         if expression != None:
             target["attrs"]["git_revision"] = expression
             target["attrs"]["git_object_prefix"] = _cargo_git_is_object_prefix(expression)
-        return {"targets": [target], "deferred": [defer_graph(key = name + "_ready", after = ["./" + name], read = {"./" + name: ["body"]}, implementation = "cargo_git_revision" if expression != None else "cargo_git_refs", promises = args["promises"], args = dict(args, git_request = request, git_repository = repository, git_producer = name))]}
+        return {"targets": [target], "deferred": [defer_graph(key = name + "_ready", after = ["./" + name], read = {"./" + name: ["body"]}, implementation = "cargo_git_revision" if expression != None else "cargo_git_refs", promises = args["promises"], build_deps = _cargo_graph_committed(args), args = dict(args, git_request = request, git_repository = repository, git_producer = name))]}
     name = _cargo_graph_name(args["ctx"], ["git-source", url, revision])
     targets = []
     emitted = dict(args.get("git_emitted") or {})
@@ -35,7 +35,7 @@ def _cargo_git_round(args, request, repository):
         targets.append({"name": name, "kind": "cargo_source", "attrs": {"url": url, "revision": revision, "checksum": ""}})
         emitted[name] = True
     paths = ["**/Cargo.toml", "Cargo.toml"] if request.get("git", False) else ([_cargo_graph_index_path(request["name"])] if request["name"] else ["config.json"])
-    return {"targets": targets, "deferred": [defer_graph(key = _cargo_graph_name(args["ctx"], ["git-read", request["key"]]), after = ["./" + name], read = {"./" + name: paths}, implementation = "cargo_git_metadata", promises = args["promises"], args = dict(args, git_request = request, git_repository = repository, git_revision = revision, git_producer = name, git_emitted = emitted))]}
+    return {"targets": targets, "deferred": [defer_graph(key = _cargo_graph_name(args["ctx"], ["git-read", request["key"]]), after = ["./" + name], read = {"./" + name: paths}, implementation = "cargo_git_metadata", promises = args["promises"], build_deps = _cargo_graph_committed(args), args = dict(args, git_request = request, git_repository = repository, git_revision = revision, git_producer = name, git_emitted = emitted))]}
 
 def _cargo_git_is_object_prefix(reference):
     base = reference.partition("~")[0].partition("^")[0].partition("@{")[0]

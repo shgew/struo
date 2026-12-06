@@ -167,7 +167,32 @@ def _cargo_graph_round(args):
         pending.append(dict(request, producer = name))
         seen[key] = True
     next_args = dict(args, pending = pending, round = args["round"] + 1)
-    return {"targets": targets, "deferred": [defer_graph(key = _cargo_graph_name(original, ["metadata", args["round"]]), after = sorted(read), read = read, implementation = "cargo_graph_metadata", promises = args["promises"], args = next_args)]}
+    deferred = []
+    if args["round"] == 0 and args.get("pinned") != None and args.get("publication") == None:
+        next_args["source_sets"] = {consumer["name"]: _cargo_graph_name(original, ["sources", consumer["name"]]) for consumer in args["consumers"]}
+        deferred.append(_cargo_locked_sources_request(next_args, read))
+    deferred.append(defer_graph(key = _cargo_graph_name(original, ["metadata", args["round"]]), after = sorted(read), read = read, implementation = "cargo_graph_metadata", promises = args["promises"], build_deps = _cargo_graph_committed(next_args), args = next_args))
+    return {"targets": targets, "deferred": deferred}
+
+# Each promised target of a workspace package demands that package's locked
+# source set, so those sources are acquired while selection is still being
+# solved. Every continuation and final definition keeps the edge.
+def _cargo_graph_committed(args):
+    sets = args.get("source_sets")
+    if sets == None:
+        return {}
+    return {name: ["./" + sets[consumer["name"]]] for consumer in args["consumers"] for name in consumer["promises"]}
+
+def _cargo_graph_source_target(ctx, registry, package):
+    url = registry["dl"]
+    if "{" not in url:
+        url = url.rstrip("/") + "/{crate}/{version}/download"
+    prefix = _cargo_graph_index_path(package["name"]).rsplit("/", 1)[0]
+    for field, value in [("crate", package["name"]), ("version", package["version"]), ("sha256-checksum", package["checksum"]), ("prefix", prefix), ("lowerprefix", prefix.lower())]:
+        url = url.replace("{" + field + "}", value)
+    if "{" in url or "}" in url:
+        fail("unsupported Cargo registry download placeholder")
+    return {"name": _cargo_graph_name(ctx, ["source", list(_cargo_solver_identity(package)), package["checksum"]]), "kind": "cargo_source", "attrs": {"url": url, "checksum": package["checksum"]}}
 
 def cargo_graph_metadata(ctx):
     args = ctx["args"]
@@ -210,7 +235,7 @@ def _cargo_graph_widen(args):
     if not observed:
         return _cargo_graph_round(next_args)
     read = {"./" + request["producer"]: ["body", "response.json"] for request in observed}
-    return {"targets": [], "deferred": [defer_graph(key = _cargo_graph_name(args["ctx"], ["metadata", args["round"]]), after = sorted(read), read = read, implementation = "cargo_graph_metadata", promises = args["promises"], args = next_args)]}
+    return {"targets": [], "deferred": [defer_graph(key = _cargo_graph_name(args["ctx"], ["metadata", args["round"]]), after = sorted(read), read = read, implementation = "cargo_graph_metadata", promises = args["promises"], build_deps = _cargo_graph_committed(args), args = next_args)]}
 
 def _cargo_graph_closure(seeds, edges, budget):
     result = {}
@@ -240,6 +265,7 @@ def _cargo_graph_consumer_lowering(args, answer):
     consumers = []
     selected_units = {(tuple(unit["package"]), unit["context"]): unit for unit in answer["units"]}
     variants = _cargo_host_variants(selected_units, budget)
+    committed = _cargo_graph_committed(args)
     for consumer in args["consumers"]:
         identity = tuple(consumer["identity"])
         host = selected_units.get((identity, "host"))
@@ -284,7 +310,7 @@ def _cargo_graph_consumer_lowering(args, answer):
                 if boundary != None and dependency.get("cargo_kind") in [None, "normal"]:
                     demands.append(boundary)
         build_deps = {name: sorted(_unique(demands)) for name in consumer["promises"]} if demands else {}
-        deferred.append(defer_graph(key = gate, after = sorted(read), read = read, implementation = "cargo_graph_lower", promises = promises, build_deps = build_deps, args = dict(args, acquisitions = acquisitions, emit = [list(identity) for identity in sorted(descendants)], consumer = consumer["name"], gate = gate, ready = consumer.get("ready"), unit_identity = consumer["identity"], demands = build_deps)))
+        deferred.append(defer_graph(key = gate, after = sorted(read), read = read, implementation = "cargo_graph_lower", promises = promises, build_deps = {name: build_deps.get(name, []) + committed.get(name, []) for name in consumer["promises"] if name in build_deps or name in committed}, args = dict(args, acquisitions = acquisitions, emit = [list(identity) for identity in sorted(descendants)], consumer = consumer["name"], gate = gate, ready = consumer.get("ready"), unit_identity = consumer["identity"], demands = build_deps)))
     deferred.append(defer_graph(key = args["definitions"], after = completed, implementation = "cargo_graph_definitions_complete", promises = {args["definitions"]: "cargo_graph_definitions"}, args = {"definitions": args["definitions"]}))
     return deferred
 
@@ -312,16 +338,7 @@ def _cargo_graph_acquire(args, answer):
             targets.append({"name": name, "kind": "cargo_source", "attrs": {"url": "", "directory": package["_graph_directory"], "checksum": package["checksum"]}})
             acquisitions.append({"producer": name, "identity": list(_cargo_solver_identity(package))})
             continue
-        registry = args["registries"][package["source"]]
-        url = registry["dl"]
-        if "{" not in url:
-            url = url.rstrip("/") + "/{crate}/{version}/download"
-        prefix = _cargo_graph_index_path(package["name"]).rsplit("/", 1)[0]
-        for field, value in [("crate", package["name"]), ("version", package["version"]), ("sha256-checksum", package["checksum"]), ("prefix", prefix), ("lowerprefix", prefix.lower())]:
-            url = url.replace("{" + field + "}", value)
-        if "{" in url or "}" in url:
-            fail("unsupported Cargo registry download placeholder")
-        targets.append({"name": name, "kind": "cargo_source", "attrs": {"url": url, "checksum": package["checksum"]}})
+        targets.append(_cargo_graph_source_target(args["ctx"], args["registries"][package["source"]], package))
         acquisitions.append({"producer": name, "identity": list(_cargo_solver_identity(package))})
     args = dict(args, packages = packages, acquisitions = acquisitions, pinned = None, observed = [], pending = [])
     return {"targets": targets, "deferred": _cargo_graph_consumer_lowering(args, answer)}
@@ -375,11 +392,14 @@ def cargo_graph_lower(ctx):
         if producer:
             target.setdefault("dependencies", {})["source_deps"] = ["./" + producer]
     if args.get("emit") != None:
+        committed = _cargo_graph_committed(args)
         names = {_cargo_target_name(package, duplicate_counts, _rust_target(original)): True for package in metadata["packages"] if package["id"] in emitted_ids and package["id"] not in members}
         targets = [target for target in emitted["targets"] if target["attrs"].get("cargo_package") == args["consumer"] or target["name"].removesuffix("-host") in names]
         for target in targets:
             if target["attrs"].get("cargo_package") == args["consumer"]:
                 target.setdefault("dependencies", {})["resolution_deps"] = ["./" + args["definitions"]]
+                if target["name"] in committed:
+                    target["dependencies"]["acquisition_deps"] = committed[target["name"]]
                 if target["name"] in args["demands"]:
                     target["dependencies"]["readiness_deps"] = args["demands"][target["name"]]
         targets.append({"name": args["gate"], "kind": "cargo_graph_definitions"})

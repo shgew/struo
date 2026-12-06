@@ -34,3 +34,9 @@ srcs = ["src/main.rs"]
 deps = ["itoa"]
 [target.dependencies]
 readiness_deps = ["ready"]
+acquisition_deps = ["sources"]
+
+[[target]]
+name = "sources"
+kind = "cargo_source_set"
+deps = ["source"]

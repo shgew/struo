@@ -96,7 +96,7 @@ def _cargo_directory_round(args, request, directory):
     directory = "/".join([part for part in directory.split("/") if part not in ["", "."]])
     name = _cargo_graph_name(args["ctx"], ["directory", request["source"], request["name"], directory])
     target = {"name": name, "kind": "cargo_registry_metadata", "attrs": {"url": "", "directory": directory, "package_name": request["name"]}}
-    return {"targets": [target], "deferred": [defer_graph(key = name + "_ready", after = ["./" + name], read = {"./" + name: ["body"]}, implementation = "cargo_directory_metadata", promises = args["promises"], args = dict(args, directory_request = request, directory_producer = name))]}
+    return {"targets": [target], "deferred": [defer_graph(key = name + "_ready", after = ["./" + name], read = {"./" + name: ["body"]}, implementation = "cargo_directory_metadata", promises = args["promises"], build_deps = _cargo_graph_committed(args), args = dict(args, directory_request = request, directory_producer = name))]}
 
 def cargo_directory_metadata(ctx):
     args = ctx["args"]

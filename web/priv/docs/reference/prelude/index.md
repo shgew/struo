@@ -36,8 +36,9 @@ dependency guide for your ecosystem to choose which target to declare.
   [graph definitions](/reference/prelude/cargo_graph_definitions),
   [lock output](/reference/prelude/cargo_lock_output),
   [lockfile](/reference/prelude/cargo_lockfile),
-  [registry metadata](/reference/prelude/cargo_registry_metadata), and
-  [source](/reference/prelude/cargo_source).
+  [registry metadata](/reference/prelude/cargo_registry_metadata),
+  [source](/reference/prelude/cargo_source), and
+  [source set](/reference/prelude/cargo_source_set).
 - Gradle: [declarations](/reference/prelude/gradle_declarations).
 - Mix: [Hex metadata](/reference/prelude/mix_hex_metadata),
   [Hex source](/reference/prelude/mix_hex_source),

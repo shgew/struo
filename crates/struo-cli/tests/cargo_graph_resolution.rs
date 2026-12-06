@@ -183,6 +183,7 @@ fn cargo_resolution_helpers_ship_schema_valid_starters() {
         "cargo_source",
         "cargo_graph_definitions",
         "cargo_compile_unit",
+        "cargo_source_set",
         "cargo_lock_output",
         "cargo_lockfile",
     ] {

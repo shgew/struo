@@ -5076,6 +5076,7 @@ _RUST_CARGO_DEP_ROLES = [
     dep("source_deps", ["cargo_source"], "Content-pinned Cargo source producers retained as compile inputs."),
     dep("resolution_deps", ["cargo_graph_definitions"], "Cargo definition-only completion retained for complete read-only graph replay."),
     dep("readiness_deps", ["cargo_compile_unit"], "Selected Cargo compile units reachable before their consumer definition settles."),
+    dep("acquisition_deps", ["cargo_source_set"], "Locked Cargo sources acquired while dependency selection is still being solved."),
 ] + _RUST_NAMED_DEP_ROLES
 
 cargo_workspace = target_kind(

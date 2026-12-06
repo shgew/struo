@@ -1611,6 +1611,18 @@ its HOME and the registry origin. This does not establish network-service
 acceptance. Workspace members and external packages share equivalent host/target
 units; differing features or dependency identities propagate separate host units.
 
+When a lockfile pins registry packages, the first metadata round also declares
+one `cargo_source_set` per workspace package. A second callback over the same
+index observations reads the version graph from the lockfile, applies the
+feature and platform activation that selection uses, and emits the source
+producers each package's compile units reach, so archives download while
+selection is being solved. A package's promises commit its set through
+`defer_graph(build_deps = ...)`, and its final targets retain the set through
+`acquisition_deps`. A set never decides what is built: selection requests each
+source by the same name, and a lockfile that selection cannot follow leaves the
+set smaller or holding sources that selection does not use. Lock updates and
+workspaces without registry pins declare no set.
+
 `cargo_lockfile` resolves the native package graph without compiling or fetching
 crate archives. It emits an immutable `Cargo.lock` and `proposal.json` through
 the generated `cargo_lock_output` target. Its `manifest` and `lockfile`

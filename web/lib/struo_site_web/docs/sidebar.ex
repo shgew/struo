@@ -369,7 +369,8 @@ defmodule StruoSiteWeb.Docs.Sidebar do
             "Rust",
             ~w(cargo_workspace cargo_dependencies rust_library rust_mobile_library
                 rust_binary rust_test rust_crate rust_proc_macro cargo_compile_unit
-                cargo_graph_definitions cargo_lock_output cargo_lockfile cargo_registry_metadata cargo_source)
+                cargo_graph_definitions cargo_lock_output cargo_lockfile cargo_registry_metadata cargo_source
+                cargo_source_set)
           ),
           target_group("Shell", ~w(shellspec_test)),
           target_group("Turborepo", ~w(turbo_workspace turbo_task turbo_test)),

@@ -61,7 +61,11 @@ def _cargo_context_request(states, features, pending, identity, context, request
                 pending.append((identity, domain))
     return True
 
-def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, dev_units, budget):
+# `partial` reads a version graph that may lack edges or disagree with its
+# manifests, such as one taken from a lockfile before selection has checked
+# it. Whatever would otherwise fail returns None, and a dependency without an
+# edge is left out.
+def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, dev_units, budget, partial = False):
     indexed = {_cargo_solver_identity(package): package for package in packages}
     chosen = {_cargo_solver_identity(package): package for package in selection["packages"]}
     edges = {}
@@ -78,6 +82,8 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
             return None
         matches = [identity for identity in chosen if identity[0] == root["name"] and identity[2] == root["source"]]
         if len(matches) != 1:
+            if partial:
+                return None
             fail("Cargo build root `" + root["name"] + "` must identify one selected workspace package")
         identity = matches[0]
         selected_roots[identity] = True
@@ -113,7 +119,7 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
                 active_slots[slot] = True
         closure = _cargo_feature_closure(dict(package, dependencies = [dict(dep, slot = slot) for slot, dep in enumerate(package["dependencies"])]), pool["requested"], default_features = pool["defaults"], budget = budget, active_slots = feature_slots, definitions = definitions)
         if closure["status"] != "resolved":
-            if closure["status"] == "limit":
+            if closure["status"] == "limit" or partial:
                 return None
             fail(closure["diagnostic"]["message"])
         unit["features"] = closure["features"]
@@ -123,6 +129,8 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
             active = dependency["slot"] in active_slots
             child = edges[identity].get(dependency["slot"])
             if child == None:
+                if partial:
+                    continue
                 fail("Cargo feature activation requires a dependency absent from the settled version graph")
             domain = "host" if context == "host" or kind == "build" or indexed[child].get("proc_macro", False) else "target"
             if not _cargo_context_request(states, features, pending, child, domain, dependency["features"], dependency.get("default_features", True), unit["reachable"] and active, unified, budget):

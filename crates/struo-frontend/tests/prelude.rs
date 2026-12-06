@@ -168,6 +168,9 @@ mod cargo_contexts;
 #[path = "prelude/cargo_local.rs"]
 mod cargo_local;
 
+#[path = "prelude/cargo_locked_sources.rs"]
+mod cargo_locked_sources;
+
 #[path = "prelude/go_resolution.rs"]
 mod go_resolution;
 
