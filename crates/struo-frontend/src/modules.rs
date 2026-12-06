@@ -70,7 +70,13 @@ const EMBEDDED_PRELUDE: Option<EmbeddedPrelude> = {
         None
     }
 };
-type PreludeExportIndex = [(&'static str, [u8; 32], &'static [&'static str])];
+/// Per prelude file: its content digest, exported names and function names.
+type PreludeExportIndex = [(
+    &'static str,
+    [u8; 32],
+    &'static [&'static str],
+    &'static [&'static str],
+)];
 #[allow(unexpected_cfgs)]
 const EMBEDDED_EXPORTS: &PreludeExportIndex = {
     #[cfg(struo_embedded_prelude_exports)]
@@ -103,11 +109,23 @@ mod builtin_exports;
 mod export_definitions;
 
 fn embedded_export_names(path: &str, source: &str) -> Option<&'static [&'static str]> {
+    embedded_definitions(path, source).map(|(exports, _)| exports)
+}
+
+/// The top-level functions of a built-in prelude file as read when Struo was
+/// built, or `None` when `source` is not that file.
+pub(crate) fn embedded_function_names(path: &str, source: &str) -> Option<&'static [&'static str]> {
+    embedded_definitions(path, source).map(|(_, functions)| functions)
+}
+
+type EmbeddedNames = &'static [&'static str];
+
+fn embedded_definitions(path: &str, source: &str) -> Option<(EmbeddedNames, EmbeddedNames)> {
     let index = EMBEDDED_EXPORTS
-        .binary_search_by(|(candidate, _, _)| (*candidate).cmp(path))
+        .binary_search_by(|(candidate, _, _, _)| (*candidate).cmp(path))
         .ok()?;
-    let (_, digest, names) = &EMBEDDED_EXPORTS[index];
-    (blake3::hash(source.as_bytes()).as_bytes() == digest).then_some(*names)
+    let (_, digest, exports, functions) = &EMBEDDED_EXPORTS[index];
+    (blake3::hash(source.as_bytes()).as_bytes() == digest).then_some((*exports, *functions))
 }
 
 struct PreludeIndex {
@@ -127,17 +145,21 @@ pub(crate) fn built_in_module_source() -> &'static str {
     }
 }
 
-pub(crate) fn prelude_source_chunks(source: &str) -> Vec<(&str, &str)> {
+/// A prelude source as the files it was composed from, in evaluation order.
+/// Built-in files are borrowed from the binary; only text the caller supplied
+/// is copied.
+pub(crate) fn prelude_source_chunks(source: &str) -> Vec<(&'static str, Cow<'static, str>)> {
     let Some(suffix) = source.strip_prefix(built_in_module_source()) else {
-        return vec![(BUILT_IN_MODULE_PATH, source)];
+        return vec![(BUILT_IN_MODULE_PATH, Cow::Owned(source.to_owned()))];
     };
-    let mut chunks = PRELUDE_INDEX
+    let index: &'static PreludeIndex = &PRELUDE_INDEX;
+    let mut chunks = index
         .sources
         .iter()
-        .map(|path| (path.as_str(), prelude_source(path)))
+        .map(|path| (path.as_str(), Cow::Borrowed(prelude_source(path))))
         .collect::<Vec<_>>();
     if !suffix.is_empty() {
-        chunks.push((COMBINED_MODULE_PATH, suffix));
+        chunks.push((COMBINED_MODULE_PATH, Cow::Owned(suffix.to_owned())));
     }
     chunks
 }
@@ -919,6 +941,13 @@ demo_kind = target_kind(docs = "Demo")
                     .copied()
                     .eq(names.iter().map(String::as_str)));
                 assert!(embedded_export_names(path, "changed = 1").is_none());
+                let functions = embedded_function_names(path, source).expect(path);
+                let parsed = export_definitions::definitions(path, source).unwrap();
+                assert!(functions
+                    .iter()
+                    .copied()
+                    .eq(parsed.functions.iter().map(String::as_str)));
+                assert!(embedded_function_names(path, "def changed(): pass").is_none());
             }
             for name in names {
                 expected.insert(name, path.clone());

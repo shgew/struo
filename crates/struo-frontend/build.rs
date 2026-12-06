@@ -154,13 +154,14 @@ fn write_export_index(root: &Path) -> io::Result<()> {
         let Ok(source) = fs::read_to_string(entry.path()) else {
             continue;
         };
-        if let Ok(names) = export_definitions::definitions(name, &source) {
+        if let Ok(found) = export_definitions::definitions(name, &source) {
             let digest = blake3::hash(source.as_bytes());
             writeln!(
                 output,
-                "    ({name:?}, {:?}, &{:?}),",
+                "    ({name:?}, {:?}, &{:?}, &{:?}),",
                 digest.as_bytes(),
-                names.into_iter().collect::<Vec<_>>()
+                found.exports.into_iter().collect::<Vec<_>>(),
+                found.functions.into_iter().collect::<Vec<_>>()
             )?;
         }
     }

@@ -20,6 +20,9 @@ use super::{
 };
 
 mod cache;
+mod evaluation;
+
+pub(super) use evaluation::evaluate_prelude_exports;
 
 #[derive(Debug, Clone)]
 pub(super) struct TargetKindSchemaSource {
@@ -127,80 +130,6 @@ pub(crate) fn prelude_exports(source: &str) -> std::sync::Arc<PreludeExports> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(source.to_string(), Arc::clone(&exports));
     exports
-}
-
-pub(super) fn evaluate_prelude_exports(source: &str) -> PreludeExports {
-    Module::with_temp_heap(|module| {
-        let globals = crate::analysis::globals_for_prelude();
-        let mut eval = Evaluator::new(&module);
-        let chunks = crate::modules::prelude_source_chunks(source);
-        let mut built_in_target_kinds = None;
-        // Built-in functions may reference helpers in a later source file.
-        // Register their slots without keeping every file's AST live at once.
-        if chunks.len() > 1 {
-            for (path, source) in &chunks {
-                if *path == crate::modules::COMBINED_MODULE_PATH {
-                    continue;
-                }
-                let ast = match AstModule::parse(path, (*source).to_string(), &Dialect::Standard) {
-                    Ok(ast) => ast,
-                    Err(error) => {
-                        let message = format!("{error:?}");
-                        return PreludeExports {
-                            built_in_target_kinds,
-                            target_kinds: Err(message.clone()),
-                            native_projects: Err(message),
-                        };
-                    }
-                };
-                register_function_names(ast.statement(), &module);
-            }
-        }
-        for (path, source) in chunks {
-            if path == crate::modules::COMBINED_MODULE_PATH {
-                built_in_target_kinds = Some(target_kind_schemas_from_exports(
-                    &crate::modules::exported_target_kind_values(&module),
-                    &TargetKindSchemaSource::built_in_prelude(),
-                ));
-            }
-            let result = AstModule::parse(path, source.to_string(), &Dialect::Standard)
-                .and_then(|ast| eval.eval_module(ast, &globals));
-            if let Err(error) = result {
-                let message = format!("{error:?}");
-                return PreludeExports {
-                    built_in_target_kinds,
-                    target_kinds: Err(message.clone()),
-                    native_projects: Err(message),
-                };
-            }
-        }
-        let exported = crate::modules::exported_target_kind_values(&module);
-        let target_kinds = if exported.is_empty() {
-            Err("no target kind symbols exported".to_string())
-        } else {
-            target_kind_schemas_from_exports(&exported, &TargetKindSchemaSource::built_in_prelude())
-        };
-        let native_projects = crate::native_project::native_project_schemas_from_module(&module);
-        PreludeExports {
-            built_in_target_kinds,
-            target_kinds,
-            native_projects,
-        }
-    })
-}
-
-fn register_function_names(statement: &starlark::syntax::ast::AstStmt, module: &Module<'_>) {
-    use starlark::syntax::ast::Stmt;
-
-    match &statement.node {
-        Stmt::Def(def) => module.set(&def.name.node.ident, Value::new_none()),
-        Stmt::Statements(statements) => {
-            for statement in statements {
-                register_function_names(statement, module);
-            }
-        }
-        _ => {}
-    }
 }
 
 pub(super) fn parse_target_kind_schemas_with_context(

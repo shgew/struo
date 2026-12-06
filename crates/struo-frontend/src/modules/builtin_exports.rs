@@ -7,6 +7,7 @@ use crate::{Error, Result};
 pub(super) fn definitions(path: &str, source: &str) -> BTreeSet<String> {
     super::export_definitions::definitions(path, source)
         .unwrap_or_else(|error| panic!("built-in module `{path}` failed to parse: {error}"))
+        .exports
 }
 
 pub(super) fn references(path: &str, source: &str) -> Result<BTreeSet<String>> {
