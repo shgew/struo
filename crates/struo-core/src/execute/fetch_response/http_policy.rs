@@ -30,11 +30,16 @@ impl Response {
 }
 
 pub(super) fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .build()
-        .map_err(|_| failed("creating HTTP client failed"))
+        .map_err(|_| failed("creating HTTP client failed"))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 pub(super) fn authorization(

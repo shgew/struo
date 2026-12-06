@@ -996,3 +996,61 @@ async fn hard_links_are_skipped_not_followed() {
     assert!(out.is_dir());
     assert!(std::fs::symlink_metadata(out.join("hard")).is_err());
 }
+
+#[test]
+fn a_download_reuses_nothing_from_a_runtime_that_has_ended() {
+    use std::io::{Read as _, Write as _};
+
+    const BODY: &[u8] = b"kept alive";
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/file", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket = socket.unwrap();
+            std::thread::spawn(move || {
+                let mut request = Vec::new();
+                let mut chunk = [0_u8; 1024];
+                while let Ok(read @ 1..) = socket.read(&mut chunk) {
+                    request.extend_from_slice(&chunk[..read]);
+                    if request.ends_with(b"\r\n\r\n") {
+                        request.clear();
+                        let head =
+                            format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", BODY.len());
+                        if socket.write_all(head.as_bytes()).is_err()
+                            || socket.write_all(BODY).is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let integrity = sha256_integrity(BODY);
+    for _ in 0..3 {
+        let workspace = tempfile::tempdir().unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let lease = lease(RemoteIoLimits::default()).await;
+                let download = fetch(
+                    workspace.path(),
+                    std::slice::from_ref(&url),
+                    &integrity,
+                    None,
+                    0,
+                    &lease,
+                );
+                tokio::time::timeout(Duration::from_secs(30), download)
+                    .await
+                    .expect("download finished")
+                    .unwrap();
+            });
+        assert_eq!(
+            std::fs::read(workspace.path().join("vendor/out")).unwrap(),
+            BODY
+        );
+    }
+}

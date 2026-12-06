@@ -232,6 +232,18 @@ async fn fetch_verified(
     Ok((archive, declared))
 }
 
+fn http_client() -> Result<reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .referer(false)
+        .build()
+        .map_err(|source| invalid(format!("creating HTTP client: {source}")))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
 async fn download_http(
     parsed: reqwest::Url,
     display_url: &str,
@@ -240,10 +252,7 @@ async fn download_http(
     lease: Option<&ExecutionPermit>,
     limits: RemoteIoLimits,
 ) -> Result<(Arc<DownloadedArchive>, String, Option<u64>)> {
-    let client = reqwest::Client::builder()
-        .referer(false)
-        .build()
-        .map_err(|source| invalid(format!("creating HTTP client: {source}")))?;
+    let client = http_client()?;
     let mut http = client.get(parsed);
     if let Some(name) = request.authorization_env {
         let value = std::env::var(name)
