@@ -121,8 +121,9 @@ SH
         grep -q deferred_graph_incomplete "$SPEC_ROOT/stale.err" || return
         struo --quiet build --all > "$SPEC_ROOT/rebuild.log" 2>&1 || { cat "$SPEC_ROOT/rebuild.log"; return 1; }
       fi
-      if CC=struo-nonexistent-compiler struo --format json query targets > "$SPEC_ROOT/cc.json" 2> "$SPEC_ROOT/cc.err"; then return 1; fi
-      grep -q deferred_graph_incomplete "$SPEC_ROOT/cc.err" || return
+      struo --format json query targets > "$SPEC_ROOT/settled.json" || return
+      CC=struo-nonexistent-compiler struo --format json query targets > "$SPEC_ROOT/cc.json" || return
+      cmp "$SPEC_ROOT/settled.json" "$SPEC_ROOT/cc.json" || return
       if GOROOT="$SPEC_ROOT/missing-toolchain" struo --format json query targets > "$SPEC_ROOT/root.json" 2> "$SPEC_ROOT/root.err"; then return 1; fi
       grep -q GOROOT "$SPEC_ROOT/root.err" || { cat "$SPEC_ROOT/root.err"; return 1; }
       struo --format json query targets > "$SPEC_ROOT/restored.json" || return

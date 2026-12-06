@@ -165,14 +165,19 @@ def _cargo_registry_candidates(packages):
         candidates.append({"name": name, "version": version, "source": source, "checksum": checksum, "yanked": yanked, "links": links, "rust_version": rust_version, "_registry_payload": payload})
     return candidates
 
-def _cargo_registry_packages(text, source, name, max_work = 100000, compact = False):
+# `versions` limits the result to those versions of the package. A row that
+# does not spell one of them is skipped before it is decoded, so reading the
+# few versions a lockfile pins does not cost a pass over every release.
+def _cargo_registry_packages(text, source, name, max_work = 100000, compact = False, versions = None):
     budget = [max_work]
     # Compact graph observations already have a byte limit on the input file.
     # Keep scanning that bounded file separate from normalizing its entries.
     _cargo_manifest_spend(budget, len(source) + len(name) + (0 if compact else len(text)))
     source = _cargo_registry_source(source)
     packages = []
-    versions = {}
+    found = {}
+    wanted = {version: True for version in versions} if versions != None else None
+    spellings = [_json_encode(version) for version in versions] if versions != None else None
     # Reuse syntax work, never dependency validity.
     feature_cache = {"definitions": {}, "names": {}}
     platform_cache = {}
@@ -188,6 +193,8 @@ def _cargo_registry_packages(text, source, name, max_work = 100000, compact = Fa
         if compact and len(line) > max_work:
             fail("Cargo registry index row exceeds its size limit")
         if not line.strip():
+            continue
+        if spellings != None and not any([spelling in line for spelling in spellings]):
             continue
         decoded = json_decode(line, capture_errors = True, report_duplicates = True)
         if decoded["error"] != None:
@@ -212,9 +219,11 @@ def _cargo_registry_packages(text, source, name, max_work = 100000, compact = Fa
         if package == None:
             continue
         version = package["version"]
-        if version in versions:
+        if wanted != None and version not in wanted:
+            continue
+        if version in found:
             fail("Cargo registry index repeats version `" + version + "` for `" + name + "`")
-        versions[version] = True
+        found[version] = True
         packages.append(package)
     packages = sorted(packages, key = lambda package: _cargo_version_key(_cargo_version_parse(package["version"])))
     if compact:

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use struo_cas::{CacheProvider, Digest};
 use struo_core::SandboxMode;
 use struo_frontend::analysis::{
-    inherited_environment_sha256, receipt_observation_holds, AnalysisObservations, Observation,
-    ReceiptHostObservations,
+    inherited_environment_sha256, is_command, receipt_observation_holds, recorded_commands_hold,
+    AnalysisObservations, Observation, ReceiptHostObservations,
 };
 
 use super::capability::CapabilityRunRecord;
@@ -37,6 +37,10 @@ pub(super) struct BuildReceipt {
     #[serde(default)]
     allow_not_a_directory: bool,
     host_answers: AnalysisObservations,
+    /// Digests of the inherited environments under which the commands in
+    /// `host_answers` are known to give their recorded answers, oldest first.
+    #[serde(default)]
+    command_environments: Vec<String>,
     invocation_directory: PathBuf,
     source_digests: BTreeMap<String, Digest>,
     /// What this build produced, by content.
@@ -107,33 +111,7 @@ pub(super) async fn load(
         return None;
     }
     let changed_environment = changed_environment(&receipt.environment);
-    let miss = if receipt.schema != SCHEMA {
-        Some("schema")
-    } else if receipt.target != target {
-        Some("target")
-    } else if receipt.sandbox != sandbox_key(sandbox) {
-        Some("sandbox")
-    } else if receipt.position.instance_id != snapshot.position.instance_id {
-        Some("filesystem tracker")
-    } else if receipt.position.source_generation != snapshot.position.source_generation
-        && !source_changes_match(
-            workspace,
-            &receipt.source_digests,
-            snapshot.source_changes.as_deref(),
-        )
-    {
-        Some("source change")
-    } else if receipt.position.output_generation != snapshot.position.output_generation
-        && !output_changes_are_our_own(
-            workspace,
-            &receipt.produced,
-            snapshot.output_changes.as_deref(),
-        )
-    {
-        Some("output change")
-    } else {
-        None
-    };
+    let miss = tracked_change(workspace, target, sandbox, snapshot, &receipt);
     let changed_host_paths = if miss.is_none() {
         changed_host_paths(workspace, &receipt)
     } else {
@@ -149,18 +127,18 @@ pub(super) async fn load(
         Some("executable")
     } else if receipt.record.outputs.is_empty() {
         Some("no declared outputs")
-    } else if !receipt
-        .record
-        .outputs
-        .iter()
-        .filter(|output| !receipt.deferred.contains(*output))
-        .all(|output| workspace.join(output).symlink_metadata().is_ok())
-    {
+    } else if !outputs_present(workspace, &receipt) {
         Some("output")
     } else {
         None
     };
-    if let Some(reason) = miss {
+    // Last, because it is the one check that can start processes.
+    let confirmed = if miss.is_none() {
+        confirm_command_answers(workspace, &receipt).await
+    } else {
+        Ok(None)
+    };
+    if let Some(reason) = miss.or(confirmed.is_err().then_some("command answer")) {
         tracing::debug!(
             target,
             reason,
@@ -175,6 +153,15 @@ pub(super) async fn load(
     if changed {
         receipt.position = snapshot.position.clone();
         receipt.source_digests.clear();
+    }
+    if let Ok(Some(environment)) = confirmed {
+        receipt.command_environments.push(environment);
+        let excess = receipt
+            .command_environments
+            .len()
+            .saturating_sub(REMEMBERED_ENVIRONMENTS);
+        receipt.command_environments.drain(..excess);
+        changed = true;
     }
     let now = unix_ms(SystemTime::now());
     if marking_due(receipt.actions_marked_unix_ms, now) {
@@ -263,6 +250,16 @@ pub(super) async fn store(
         host_paths,
         allow_not_a_directory,
         host_answers: host_answers.answers.clone(),
+        // Every command the receipt keeps was answered or asked again by the
+        // build that writes it.
+        command_environments: host_answers
+            .answers
+            .entries()
+            .iter()
+            .any(is_command)
+            .then(inherited_environment_sha256)
+            .into_iter()
+            .collect(),
         invocation_directory,
         source_digests: observations.source_digests.clone(),
         produced: observations.produced.clone(),
@@ -363,6 +360,82 @@ fn inherited_environment_changed(receipt: &BuildReceipt) -> bool {
         .is_some_and(|expected| *expected != inherited_environment_sha256())
 }
 
+fn outputs_present(workspace: &Path, receipt: &BuildReceipt) -> bool {
+    receipt
+        .record
+        .outputs
+        .iter()
+        .filter(|output| !receipt.deferred.contains(*output))
+        .all(|output| workspace.join(output).symlink_metadata().is_ok())
+}
+
+/// How many inherited environments a receipt remembers its commands
+/// answering the same under. Shells, editors and launchers each present their
+/// own, and a developer moves between a handful of them.
+const REMEMBERED_ENVIRONMENTS: usize = 16;
+
+/// Check the host commands behind the receipt against the inherited
+/// environment, which no declaration can enumerate.
+///
+/// Free under an environment the commands are already known to answer the
+/// same under. Under any other they are asked again, off the async workers.
+/// Returns that environment's digest for the receipt to remember when every
+/// answer is unchanged, and an error when one is not.
+async fn confirm_command_answers(
+    workspace: &Path,
+    receipt: &BuildReceipt,
+) -> Result<Option<String>, ()> {
+    if !receipt.host_answers.entries().iter().any(is_command) {
+        return Ok(None);
+    }
+    let environment = inherited_environment_sha256();
+    if receipt.command_environments.contains(&environment) {
+        return Ok(None);
+    }
+    let (workspace, answers) = (workspace.to_path_buf(), receipt.host_answers.clone());
+    let hold = tokio::task::spawn_blocking(move || recorded_commands_hold(&workspace, &answers))
+        .await
+        .unwrap_or(false);
+    hold.then_some(Some(environment)).ok_or(())
+}
+
+/// The reason the tracker's account of the workspace rules the receipt out.
+fn tracked_change(
+    workspace: &Path,
+    target: &str,
+    sandbox: SandboxMode,
+    snapshot: &ChangeSnapshot,
+    receipt: &BuildReceipt,
+) -> Option<&'static str> {
+    if receipt.schema != SCHEMA {
+        Some("schema")
+    } else if receipt.target != target {
+        Some("target")
+    } else if receipt.sandbox != sandbox_key(sandbox) {
+        Some("sandbox")
+    } else if receipt.position.instance_id != snapshot.position.instance_id {
+        Some("filesystem tracker")
+    } else if receipt.position.source_generation != snapshot.position.source_generation
+        && !source_changes_match(
+            workspace,
+            &receipt.source_digests,
+            snapshot.source_changes.as_deref(),
+        )
+    {
+        Some("source change")
+    } else if receipt.position.output_generation != snapshot.position.output_generation
+        && !output_changes_are_our_own(
+            workspace,
+            &receipt.produced,
+            snapshot.output_changes.as_deref(),
+        )
+    {
+        Some("output change")
+    } else {
+        None
+    }
+}
+
 fn changed_environment(expected: &BTreeMap<String, Option<String>>) -> Vec<String> {
     expected
         .iter()
@@ -386,7 +459,9 @@ fn changed_host_paths(workspace: &Path, receipt: &BuildReceipt) -> Vec<String> {
             .host_answers
             .entries()
             .iter()
-            .filter(|observation| !receipt_observation_holds(observation))
+            .filter(|observation| {
+                !is_command(observation) && !receipt_observation_holds(observation)
+            })
             .map(|observation| match observation {
                 Observation::ReadDir { path, .. } => path.clone(),
                 Observation::Which { name, .. }
@@ -594,6 +669,110 @@ mod tests {
 
         tokio::fs::remove_file(&output).await.unwrap();
         assert!(stored(BTreeSet::from([intermediate])).await.is_none());
+    }
+
+    /// A cached command recorded under another inherited environment is asked
+    /// again instead of invalidating the receipt, and only an answer that
+    /// changed costs the build its fast path.
+    #[tokio::test]
+    async fn receipt_asks_cached_commands_again_under_another_environment() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temporary = TempDir::new().unwrap();
+        let output = temporary.path().join(".struo/out/app/app");
+        tokio::fs::create_dir_all(output.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&output, b"binary").await.unwrap();
+        let tool = temporary.path().join("tool");
+        std::fs::write(&tool, "#!/bin/sh\nprintf x >> count\nprintf answer\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tool = tool.to_str().unwrap().to_owned();
+        let snapshot = snapshot(3, 5);
+        let loaded = |answer: &'static str, known_environment: bool| {
+            let mut host_answers = ReceiptHostObservations::default();
+            host_answers
+                .answers
+                .push_for_test(Observation::CachedCommand {
+                    argv: vec![tool.clone()],
+                    program: tool.clone(),
+                    inputs: Vec::new(),
+                    env: BTreeMap::new(),
+                    files: BTreeMap::new(),
+                    cwd: temporary.path().to_str().unwrap().to_owned(),
+                    merge_stderr: false,
+                    check: true,
+                    identity: None,
+                    output_sha256: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(answer)),
+                    environment_sha256: "recorded elsewhere".to_owned(),
+                });
+            let workspace = temporary.path().to_path_buf();
+            let snapshot = snapshot.clone();
+            async move {
+                store(
+                    &workspace,
+                    "app",
+                    SandboxMode::Off,
+                    TEST_CONFIGURATION_PATH_SUFFIX,
+                    test_configuration_digest(),
+                    &snapshot,
+                    Observations {
+                        environment: &BTreeMap::new(),
+                        host_paths: &BTreeSet::new(),
+                        host_answers: Some(&host_answers),
+                        source_digests: &BTreeMap::new(),
+                        produced: &BTreeMap::new(),
+                        deferred: &BTreeSet::new(),
+                        actions: Vec::new(),
+                    },
+                    &record(),
+                )
+                .await;
+                let mut hits = Vec::new();
+                for attempt in 0..2 {
+                    let mut receipt = read(
+                        &workspace,
+                        "app",
+                        SandboxMode::Off,
+                        TEST_CONFIGURATION_PATH_SUFFIX,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        receipt.command_environments.len(),
+                        1 + usize::from(!known_environment) * attempt
+                    );
+                    if !known_environment && attempt == 0 {
+                        receipt.command_environments = vec!["another environment".to_owned()];
+                    }
+                    hits.push(
+                        load(
+                            &CacheProvider::open_local(workspace.join("cas")),
+                            &workspace,
+                            "app",
+                            SandboxMode::Off,
+                            TEST_CONFIGURATION_PATH_SUFFIX,
+                            Some(&snapshot),
+                            Some(receipt),
+                        )
+                        .await
+                        .is_some(),
+                    );
+                    if hits == [false] {
+                        break;
+                    }
+                }
+                hits
+            }
+        };
+        let runs = || std::fs::read_to_string(temporary.path().join("count")).unwrap_or_default();
+
+        assert_eq!(loaded("not asked", true).await, [true, true]);
+        assert_eq!(runs(), "");
+        // Asked once, then remembered beside the environment it replaced.
+        assert_eq!(loaded("answer", false).await, [true, true]);
+        assert_eq!(runs(), "x");
+        assert_eq!(loaded("another answer", false).await, [false]);
     }
 
     #[tokio::test]

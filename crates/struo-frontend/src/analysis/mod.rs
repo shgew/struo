@@ -28,7 +28,8 @@ pub use resources::{
 };
 
 pub use globals::{
-    flush_host_tree_digest_caches, inherited_environment_sha256, receipt_observation_holds,
+    flush_host_tree_digest_caches, inherited_environment_sha256, is_command,
+    receipt_observation_holds, recorded_commands_hold,
 };
 mod store;
 mod transitive_set;
@@ -52,6 +53,7 @@ pub use globals::{
     expand_globs_reporting_external_links, expand_globs_with_excludes, retain_unignored,
 };
 pub use provider::SharedProvider;
+pub(crate) use store::analysis_active;
 pub use store::{
     with_active_store, AnalysisObservations, AnalysisStore, CachedToolCommand, CommandPolicy,
     DeclaredAction, DeclaredActionOperation, DeclaredArchiveEntry, DeclaredArchiveEntryKind,

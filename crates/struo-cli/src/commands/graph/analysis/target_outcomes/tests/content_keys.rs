@@ -1,5 +1,6 @@
 use super::*;
 use crate::commands::graph::analysis::actions::{legacy_outputs::FingerprintKind, Producers};
+use crate::commands::graph::analysis::input_layers::InputLayers;
 use crate::commands::graph::analysis::AvailableInput;
 
 fn available(bytes: &[u8]) -> AvailableInput {
@@ -92,6 +93,7 @@ async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_t
             &old_key,
             &changed(&[], &[]),
             &mut poisoned,
+            &InputLayers::default(),
             &producers,
             &cache,
             |_| true
@@ -111,6 +113,7 @@ async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_t
             &new_key,
             &changed(&[], &[]),
             &mut corrected,
+            &InputLayers::default(),
             &producers,
             &cache,
             |_| true,
@@ -184,6 +187,7 @@ async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies
             &key,
             &changed(&[], &[]),
             &mut dependencies,
+            &InputLayers::default(),
             &Producers::default(),
             &cache,
             |_| true,
@@ -201,6 +205,7 @@ async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies
             &key,
             &changed(&[], &[]),
             &mut dependencies,
+            &InputLayers::default(),
             &Producers::default(),
             &cache,
             |_| true,

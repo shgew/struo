@@ -8,18 +8,25 @@ use struo_cas::Digest;
 use struo_frontend::analysis::SharedProvider;
 use struo_frontend::GraphTarget;
 
+use super::super::input_layers::{InputLayer, InputLayers};
 use super::ranking::critical_depths;
-use super::{AvailableInput, BuildOutcome};
+use super::BuildOutcome;
 
-mod definition_inputs;
 mod inputs;
 
 pub(in super::super) struct DependencyInputs {
     pub providers: Vec<SharedProvider>,
     pub providers_by_role: BTreeMap<String, Vec<SharedProvider>>,
     pub action_digests: Vec<(String, Digest)>,
-    pub available_inputs: BTreeMap<String, AvailableInput>,
+    /// What the dependencies make available, flattened by the task that
+    /// builds the target instead of on the scheduler's thread.
+    pub input_layers: InputLayers,
     pub early_dependencies: bool,
+}
+
+struct EarlyOutcome {
+    provider: SharedProvider,
+    layer: Arc<InputLayer>,
 }
 
 pub(super) struct BuildState {
@@ -27,14 +34,15 @@ pub(super) struct BuildState {
     dependents: FxHashMap<String, Vec<Arc<str>>>,
     critical_depths: FxHashMap<String, usize>,
     remaining_readers: FxHashMap<String, usize>,
-    early: FxHashMap<String, super::super::pipeline::EarlyTarget>,
+    early: FxHashMap<String, EarlyOutcome>,
+    /// The layers each unfinished target was scheduled with, which its early
+    /// output is placed on.
+    scheduled: FxHashMap<String, InputLayers>,
     incomplete_dependencies: FxHashSet<String>,
     released: FxHashMap<String, FxHashSet<Arc<str>>>,
-    definition_inputs: Arc<definition_inputs::DefinitionInputs>,
     pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
     pub(super) outcomes: HashMap<String, BuildOutcome>,
     pub(super) completed: usize,
-    pub(super) resources: Arc<struo_core::ResourcePool>,
 }
 
 impl BuildState {
@@ -43,7 +51,6 @@ impl BuildState {
         reachable: &HashSet<String>,
         retained: &HashSet<String>,
         outcomes: HashMap<String, BuildOutcome>,
-        resources: Arc<struo_core::ResourcePool>,
     ) -> Result<Self> {
         let mut dependents: FxHashMap<String, Vec<Arc<str>>> = reachable
             .iter()
@@ -95,13 +102,9 @@ impl BuildState {
             critical_depths,
             remaining_readers,
             early: FxHashMap::default(),
+            scheduled: FxHashMap::default(),
             incomplete_dependencies: FxHashSet::default(),
             released: FxHashMap::default(),
-            definition_inputs: definition_inputs::DefinitionInputs::new(
-                targets.keys(),
-                Arc::clone(&resources),
-            ),
-            resources,
             ready,
             completed: outcomes.len(),
             outcomes,
@@ -220,8 +223,6 @@ impl BuildState {
                 )
             })
             .collect();
-        self.definition_inputs =
-            definition_inputs::DefinitionInputs::new(targets.keys(), Arc::clone(&self.resources));
         Ok(())
     }
 
@@ -231,6 +232,7 @@ impl BuildState {
         outcome: BuildOutcome,
     ) -> Result<()> {
         self.early.remove(target_id);
+        self.scheduled.remove(target_id);
         self.outcomes.insert(target_id.to_string(), outcome);
         self.completed += 1;
         self.release_dependents(target_id, None)
@@ -244,9 +246,19 @@ impl BuildState {
         if self.outcomes.contains_key(&event.target_id) {
             return Ok(());
         }
-        let target_id = event.target_id.clone();
-        self.early.insert(target_id.clone(), event);
-        self.release_dependents(&target_id, Some(eligible))
+        // A target whose last reader took its outcome is no longer scheduled.
+        let Some(below) = self.scheduled.get(&event.target_id) else {
+            return Ok(());
+        };
+        let layer = InputLayer::above(below, [(event.path, event.input)]);
+        self.early.insert(
+            event.target_id.clone(),
+            EarlyOutcome {
+                provider: event.provider,
+                layer,
+            },
+        );
+        self.release_dependents(&event.target_id, Some(eligible))
     }
 
     fn release_dependents(

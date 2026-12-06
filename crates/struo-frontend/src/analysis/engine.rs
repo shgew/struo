@@ -203,8 +203,14 @@ impl AnalysisEngine {
             )?
         };
         let host_cache = engine.map_or_default(|engine| engine.host_cache.for_resolution());
+        // An engine compiled from the same source already holds every resolver
+        // callback, so the megabyte of Starlark is not parsed a second time.
+        let prelude = match engine.filter(|engine| *engine.source == *source) {
+            Some(engine) => ResolverPrelude::Compiled(&engine.compiled),
+            None => ResolverPrelude::Source(&source),
+        };
         resolve_targets_in_starlark(
-            &source,
+            prelude,
             root,
             &host_cache,
             ResolverConfiguration {
@@ -347,6 +353,7 @@ impl AnalysisEngine {
             &mut loading,
         )?;
         if let Some((source, compiled)) = cached_scoped_prelude(&SCOPED_METADATA_PRELUDES, &source)
+            .or_else(|| cached_scoped_prelude(&ENGINE_PRELUDES, &source))
         {
             return Self::from_compiled_workspace(root, options, loading, source, compiled);
         }
@@ -356,6 +363,7 @@ impl AnalysisEngine {
             options,
             true,
         )?;
+        retain_scoped_prelude(&engine.source, &engine.compiled);
         engine.configuration =
             crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
         loading.compact();
@@ -581,7 +589,8 @@ impl AnalysisEngine {
         }
         for observation in observations.entries() {
             super::globals::observe_recorded_paths(&self.host_cache, observation);
-            self.host_cache.record_receipt_observation(observation);
+            self.host_cache
+                .record_receipt_observation(observation, CommandPolicy::TrustDeclaredInputs);
         }
     }
 
@@ -904,6 +913,9 @@ pub fn target_kind_has_impl(kind: &str) -> Result<bool> {
 
 type ScopedMetadataPreludes = BTreeMap<Arc<str>, Option<Arc<CompiledPrelude>>>;
 static SCOPED_METADATA_PRELUDES: OnceLock<Mutex<ScopedMetadataPreludes>> = OnceLock::new();
+/// Preludes compiled for target kind engines, bounded separately so they do
+/// not consume the room metadata inspection relies on.
+static ENGINE_PRELUDES: OnceLock<Mutex<ScopedMetadataPreludes>> = OnceLock::new();
 
 fn cached_scoped_prelude(
     cache: &OnceLock<Mutex<ScopedMetadataPreludes>>,
@@ -912,6 +924,25 @@ fn cached_scoped_prelude(
     let preludes = cache.get()?.try_lock().ok()?;
     let (source, compiled) = preludes.get_key_value(source)?;
     Some((Arc::clone(source), Arc::clone(compiled.as_ref()?)))
+}
+
+/// Keep a prelude compiled for one engine while the bounded cache has room.
+///
+/// A later engine over the same source reuses it, and a command that ends
+/// while holding the only engine does not spend its exit freeing a compiled
+/// module one object at a time.
+fn retain_scoped_prelude(source: &Arc<str>, compiled: &Arc<CompiledPrelude>) {
+    let Ok(mut preludes) = ENGINE_PRELUDES.get_or_init(Mutex::default).try_lock() else {
+        return;
+    };
+    let budget = crate::modules::built_in_module_source().len();
+    if preludes.contains_key(source)
+        || preludes.len() >= 8
+        || preludes.keys().map(|key| key.len()).sum::<usize>() + source.len() > budget
+    {
+        return;
+    }
+    preludes.insert(Arc::clone(source), Some(Arc::clone(compiled)));
 }
 
 fn scoped_metadata_prelude(
@@ -1038,8 +1069,16 @@ struct ResolverConfiguration<'a> {
     loading: Option<&'a crate::LoadingInputs>,
 }
 
+/// Where resolver callbacks come from: source to evaluate, or a prelude that
+/// was already compiled from that source.
+#[derive(Clone, Copy)]
+enum ResolverPrelude<'a> {
+    Source(&'a str),
+    Compiled(&'a CompiledPrelude),
+}
+
 fn resolve_targets_in_starlark<T>(
-    source: &str,
+    prelude: ResolverPrelude<'_>,
     workspace_root: &Path,
     host_cache: &HostCache,
     context: ResolverConfiguration<'_>,
@@ -1049,22 +1088,33 @@ fn resolve_targets_in_starlark<T>(
 ) -> Result<T> {
     let recorded = std::cell::RefCell::new(AnalysisObservations::default());
     let result = Module::with_temp_heap(|module| {
-        let ast = AstModule::parse(
-            crate::modules::COMBINED_MODULE_PATH,
-            source.to_string(),
-            &Dialect::Standard,
-        )
-        .map_err(|error| anyhow!("prelude parse failed: {error:?}"))?;
-        let globals = globals_for_prelude();
         let mut eval = Evaluator::new(&module);
-        eval.eval_module(ast, &globals)
-            .map_err(|error| anyhow!("prelude eval failed: {error:?}"))?;
-        let target_kinds = crate::modules::exported_target_kind_values(&module);
+        let target_kinds = match prelude {
+            ResolverPrelude::Source(source) => {
+                let ast = AstModule::parse(
+                    crate::modules::COMBINED_MODULE_PATH,
+                    source.to_string(),
+                    &Dialect::Standard,
+                )
+                .map_err(|error| anyhow!("prelude parse failed: {error:?}"))?;
+                eval.eval_module(ast, &globals_for_prelude())
+                    .map_err(|error| anyhow!("prelude eval failed: {error:?}"))?;
+                crate::modules::exported_target_kind_values(&module)
+            }
+            ResolverPrelude::Compiled(_) => Vec::new(),
+        };
         let mut fallback_budget = 64 * 1024 * 1024;
         let mut resolve = |target: &GraphTarget,
                            files: &BTreeMap<String, String>|
          -> Result<Option<JsonValue>> {
-            let resolver = find_callback_for_kind(&target_kinds, &target.kind, "resolver")?;
+            let resolver = match prelude {
+                ResolverPrelude::Source(_) => {
+                    find_callback_for_kind(&target_kinds, &target.kind, "resolver")?
+                }
+                ResolverPrelude::Compiled(compiled) => {
+                    compiled_resolver(compiled, &module, &target.kind)?
+                }
+            };
             let Some(resolver) = resolver else {
                 return Ok(None);
             };
@@ -1241,6 +1291,24 @@ fn quoted_attribute(message: &str) -> Option<String> {
     let rest = message.split_once("attribute `")?.1;
     let (attribute, _) = rest.split_once('`')?;
     (!attribute.is_empty()).then(|| attribute.to_string())
+}
+
+fn compiled_resolver<'v>(
+    compiled: &CompiledPrelude,
+    module: &Module<'v>,
+    kind: &str,
+) -> Result<Option<Value<'v>>> {
+    let export_name = compiled.target_kind_callbacks.export_name(kind)?;
+    let target_kind = compiled
+        .module
+        .get(export_name)
+        .with_context(|| format!("reading target kind export `{export_name}`"))?;
+    let target_kind = module.heap().access_owned_frozen_value(&target_kind);
+    let resolver = DictRef::from_value(target_kind)
+        .ok_or_else(|| anyhow!("target kind export `{export_name}` is not a dict"))?
+        .get_str("resolver")
+        .ok_or_else(|| anyhow!("target kind `{kind}` is missing `resolver` field"))?;
+    Ok((!resolver.is_none()).then_some(resolver))
 }
 
 fn find_callback_for_kind<'v>(

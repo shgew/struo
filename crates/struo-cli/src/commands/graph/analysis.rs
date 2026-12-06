@@ -22,6 +22,7 @@ mod cached_graph;
 mod deferred_replay;
 mod definitions;
 mod graph_tools;
+mod input_layers;
 mod inventory;
 mod materialization;
 mod output_state;
@@ -62,6 +63,7 @@ use self::actions::{
 use self::analysis_memo::AnalysisMemo;
 pub(crate) use self::graph_tools::prepare_graph_tools;
 use self::graph_tools::{resolve_graph_tools, write_graph_tool_cache, GRAPH_TOOL_ENVIRONMENT_KEYS};
+use self::input_layers::InputLayer;
 use self::resolution_cache::ResolutionCache;
 use self::scheduler::{BuildScheduler, DependencyInputs};
 use self::source_digest_cache::SourceDigestCache;
@@ -134,6 +136,11 @@ pub(super) struct BuildOutcome {
     /// file plumbing that `per_action_outcomes` leaves out, so reusing the
     /// outcome can count each of them as used.
     pub cache_keys: Vec<Digest>,
+    /// `available_inputs` as what the target changed above its dependencies'
+    /// layers, when the outcome came from building the target in this
+    /// command. Dependents read this instead of the whole map.
+    #[serde(skip)]
+    input_layer: Option<Arc<InputLayer>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -308,8 +315,23 @@ impl BuildSession {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) async fn load_workspace_with_configuration(
+        workspace: &Path,
+        cache: &CacheProvider,
+        sandbox: SandboxMode,
+        resolved: &ResolvedConfiguration,
+        changes: &KnownChanges,
+    ) -> Result<Self> {
+        // Loading runs no action, so the records it validates one after
+        // another can share what each confirmed about the workspace.
+        struo_frontend::WorkspaceReading::scope(Box::pin(Self::load_in_one_reading(
+            workspace, cache, sandbox, resolved, changes,
+        )))
+        .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn load_in_one_reading(
         workspace: &Path,
         cache: &CacheProvider,
         sandbox: SandboxMode,
@@ -384,6 +406,8 @@ impl BuildSession {
                     record.bare_builds,
                 )
             } else {
+                // Resolvers may prepare state that loading records read.
+                struo_frontend::WorkspaceReading::forget();
                 let (graph, record) = analyzer
                     .load_graph_workspace_from_seeds_recorded(
                         workspace,
@@ -413,9 +437,15 @@ impl BuildSession {
         // ones the graph last settled under needs none of the rounds that
         // settled it. Bare builds rewrite targets before they resolve, so they
         // keep the derived graph.
+        if !bare_builds.is_empty() {
+            tracing::debug!(
+                owners = bare_builds.len(),
+                "bare builds rewrite targets; resolving the graph again"
+            );
+        }
         let (graph, seed) = match bare_builds
             .is_empty()
-            .then(|| deferred_replay::settled(&analyzer, workspace, &graph))
+            .then(|| deferred_replay::settled(&analyzer, workspace, Some(cache.root()), &graph))
             .flatten()
         {
             Some(settled) => {
@@ -626,7 +656,7 @@ impl BuildSession {
         let sets = analyzer.transitive_sets();
         let (source_digest_cache, digest_position) =
             SourceDigestCache::open_with_position(workspace);
-        let replay = deferred_replay::ReplayState::new(&analyzer, workspace, &graph);
+        let replay = deferred_replay::ReplayState::new(&analyzer, workspace, cache.root(), &graph);
         Self {
             workspace: workspace.to_path_buf(),
             cache: cache.clone(),
@@ -1678,9 +1708,10 @@ async fn build_one(
         providers,
         providers_by_role,
         action_digests,
-        mut available_inputs,
+        input_layers,
         early_dependencies,
     } = inputs;
+    let mut available_inputs = input_layers.flatten();
 
     ensure_graph_target_valid(&target)?;
     let target_id = target.label.id.clone();
@@ -1723,6 +1754,7 @@ async fn build_one(
                 &key,
                 &changes,
                 &mut available_inputs,
+                &input_layers,
                 &producers,
                 &cache,
                 |observations| {
@@ -1852,7 +1884,7 @@ async fn build_one(
         "finished graph target analysis"
     );
 
-    let outcome = run_declared_actions_with(
+    let mut outcome = run_declared_actions_with(
         Some(&planner),
         &workspace,
         &cache,
@@ -1873,6 +1905,8 @@ async fn build_one(
         pipeline.as_deref(),
     )
     .await?;
+    outcome.input_layer =
+        InputLayer::between(&input_layers, &available_inputs, &outcome.available_inputs);
     target_outcomes.note_used(&outcome);
     // A file an action read outside its declared inputs has to reach the
     // record too, or a change to it alone would skip the target.
@@ -2010,6 +2044,7 @@ mod handoff_tests {
                 intermediate_outputs: BTreeSet::new(),
                 per_action_outcomes: Vec::new(),
                 cache_keys: Vec::new(),
+                input_layer: None,
             },
         );
         let loading = parent.loading.clone();

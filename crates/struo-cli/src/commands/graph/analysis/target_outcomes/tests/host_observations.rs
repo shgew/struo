@@ -1,5 +1,6 @@
 use super::*;
 use crate::commands::graph::analysis::actions::Producers;
+use crate::commands::graph::analysis::input_layers::InputLayers;
 use sha2::{Digest as _, Sha256};
 use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, UnchangedWorkspace};
 
@@ -53,6 +54,7 @@ async fn persisted_host_content_observations_invalidate_without_workspace_change
                     "key",
                     &changed(&[], &[]),
                     &mut BTreeMap::new(),
+                    &InputLayers::default(),
                     &Producers::default(),
                     &cache,
                     |recorded| {

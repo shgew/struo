@@ -49,14 +49,7 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
             .unwrap();
         let reachable = targets.keys().cloned().collect::<HashSet<_>>();
         let mut state = DeferredState {
-            builds: BuildState::new(
-                &targets,
-                &reachable,
-                &reachable,
-                HashMap::new(),
-                session.build_context().resources,
-            )
-            .unwrap(),
+            builds: BuildState::new(&targets, &reachable, &reachable, HashMap::new()).unwrap(),
             partial_requests: PartialReadiness::new(&targets, &reachable, &HashMap::new()),
             targets: targets.clone(),
             reachable: reachable.clone(),
@@ -103,7 +96,7 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
                 assert!(running.is_empty(), "an exhausted continuation consumed a partial snapshot");
                 continue;
             }
-            let Completion::Expanded(target, result, permit, producers) =
+            let Completion::Expanded(target, result, permit, producers, ..) =
                 running.join_next().await.unwrap().unwrap().unwrap() else { panic!("expected expansion") };
             state.apply_expansion(&scheduler, &target, result, &producers).unwrap();
             drop(permit);

@@ -14,11 +14,11 @@
 //! reuse, so what an action depends on never comes from another run's history.
 //!
 //! A depfile's `# env-dep:NAME=VALUE` comments name environment values the
-//! command read, which it may have written into its output. When one of them
-//! names the workspace, the record also holds the workspace path, and the
-//! result is reused only in that checkout: another clone at another path that
-//! shares the cache runs the command again instead of restoring an output that
-//! names files there.
+//! command read, which it may have written into its output. When they tie
+//! the result to the checkout, as [`checkout`] decides, the record also holds
+//! the workspace path, and the result is reused only in that checkout: another
+//! clone at another path that shares the cache runs the command again instead
+//! of restoring an output that names files there.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -27,6 +27,8 @@ use anyhow::{Context, Result};
 use struo_cas::{ActionResult, CacheProvider, Digest};
 use struo_core::{SandboxMode, WorkspacePath};
 use struo_frontend::analysis::{DeclaredAction, DeclaredInputDiscovery};
+
+mod checkout;
 
 use super::lowering::effective_sandbox;
 use super::recovery::Producers;
@@ -212,9 +214,11 @@ pub(super) async fn record(
     let mut names_checkout = false;
     let paths = match std::fs::read_to_string(&depfile) {
         Ok(text) => {
-            names_checkout = depfile_environment(&text)
-                .iter()
-                .any(|value| super::lowering::canonical_action_value(value, workspace) != *value);
+            names_checkout = checkout::named(
+                workspace,
+                &depfile_environment(&text),
+                result.outputs.keys().map(String::as_str),
+            )?;
             let cwd = match &declared.cwd {
                 Some(cwd) => workspace_path(cwd)?.resolve(workspace),
                 None => workspace.to_path_buf(),

@@ -14,7 +14,7 @@ mod graph;
 mod infrastructure_editor;
 mod infrastructure_snapshot;
 mod loading;
-pub use loading::LoadingInputs;
+pub use loading::{LoadingInputs, WorkspaceReading};
 mod manifest;
 mod manifest_editor;
 mod module_contract;

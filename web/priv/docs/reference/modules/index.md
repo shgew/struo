@@ -1001,6 +1001,11 @@ copy_generated = target_kind(
 )
 ```
 
+Module globals are immutable once a module has loaded. A resolver or
+implementation that assigns into a module-level list or dictionary fails with
+`Immutable`. Keep state in local values and call the host globals again when a
+callback needs an answer twice: they answer a repeated question from memory.
+
 ## Target Kind Schema
 
 `target_kind(...)` declares the public contract exposed by `struo query schema`
@@ -1856,6 +1861,17 @@ Graph inspection and test selection reject unresolved promises with a
 `deferred_graph_incomplete` diagnostic rather than presenting a partial graph
 as complete. A cold or invalidated graph must first be settled by a build.
 
+A build also shares its settled definitions with other checkouts that use the
+same cache directory, such as a second clone or Git worktree. A build in
+another checkout takes them when its initial graph is the same apart from the
+workspace path and the same evidence holds at its own location, and keeps them
+as its own record for read-only queries. Evidence read from a producer output
+that the checkout has not restored yet is skipped in that build and checked by
+the next one, so producers whose outputs feed discovery must write the same
+outputs for the same inputs, as any cacheable action must. Definitions that
+name the workspace path in a way that cannot be rewritten exactly stay in the
+checkout that settled them.
+
 A resolver may return `deferred` alongside `targets` and `roots`:
 
 ```python
@@ -1868,6 +1884,12 @@ defer_graph(
     read = {"./package-metadata": ["manifest.json"]},
 )
 ```
+
+`defer_graph` returns a dictionary to place in `deferred`. `args` is captured
+when `defer_graph` is called: later changes to the value passed in do not
+reach the callback, while changes made to the returned dictionary do. `args`
+must convert to JSON: lists, tuples, string-keyed dictionaries, strings,
+integers, booleans and `None`.
 
 The callback must be an exported function. `promises` maps package-local target
 names to known target kinds, preserving their provider contracts while their
@@ -2573,7 +2595,9 @@ separate update workflow.
   inherited environment without persisting its names or values. Call it before
   discovery commands whose answers depend on undeclared inherited variables.
   Any environment change invalidates that observation, including changes to
-  variables the command does not use. Outside active analysis it returns `""`.
+  variables the command does not use. `host_cached_command` checks the inherited
+  environment itself by running again, and does not need this call. Outside
+  active analysis it returns `""`.
 - `analysis_warning(message)` emits a non-fatal warning to standard error during
   active analysis. Warnings are not replayed from cached analysis.
 - `workspace_root()` returns the absolute workspace root.
@@ -2639,8 +2663,14 @@ separate update workflow.
   list of absolute input file or directory paths. Directory inputs observe recursive
   tree digests, including added, removed, and changed contents. For individually listed
   files, use a recorded walk or glob to track added and removed files.
-  The executable contents, input contents, effective working directory, explicit
-  environment and a digest of the inherited environment select the answer. The
+  The executable contents, input contents, effective working directory and explicit
+  environment select the answer. The inherited environment cannot be declared, so a
+  stored answer is reused only under an inherited environment it was already given
+  under, identified by a digest. Under any other environment the command runs again.
+  An unchanged output keeps the stored answer and adds that environment to the ones
+  remembered, up to 16 per slot, so a variable the command does not read costs one
+  run per environment and does not invalidate graph replay or a build receipt. A
+  changed output replaces the answer and invalidates what was derived from it. The
   working directory defaults to the workspace root; explicit paths must be absolute.
   An optional opaque `identity` string supplements the persistent cache key for
   caller-recorded facts such as absent files and directory membership. It does not

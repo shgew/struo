@@ -24,7 +24,13 @@ use partial_readiness::PartialReadiness;
 
 enum Completion {
     Built(String, Box<BuildOutcome>),
-    Expanded(Arc<GraphTarget>, ExpandedGraph, ResourcePermit, Vec<String>),
+    Expanded(
+        Arc<GraphTarget>,
+        ExpandedGraph,
+        ResourcePermit,
+        Vec<String>,
+        Option<Box<super::deferred_cache::Remember>>,
+    ),
 }
 
 struct DeferredState {
@@ -59,9 +65,9 @@ impl BuildScheduler<'_> {
             &reachable,
             &reachable,
             std::mem::take(&mut self.completed),
-            Arc::clone(&self.context.resources),
         )?;
         let mut running = JoinSet::<Result<Completion>>::new();
+        let mut remembering = JoinSet::<()>::new();
         let eligible = targets
             .iter()
             .filter(|(_, target)| self.accepts_ready_dependencies(target))
@@ -100,10 +106,12 @@ impl BuildScheduler<'_> {
                     .get(self.root_id)
                     .is_some_and(|target| target.deferred.is_none())
             {
+                while remembering.join_next().await.is_some() {}
                 return Ok(state.builds.outcomes);
             }
             state.schedule_ready(&self, &mut running)?;
             if state.builds.completed == state.reachable.len() {
+                while remembering.join_next().await.is_some() {}
                 return Ok(state.builds.outcomes);
             }
             let joined = tokio::select! {
@@ -127,7 +135,10 @@ impl BuildScheduler<'_> {
                     }
                     state.record_completion(&id, *outcome)?;
                 }
-                Completion::Expanded(target, result, permit, producers) => {
+                Completion::Expanded(target, result, permit, producers, remember) => {
+                    if let Some(remember) = remember {
+                        remember.write_on(&mut remembering, permit.clone());
+                    }
                     state.apply_expansion(&self, &target, result, &producers)?;
                     drop(permit);
                     if let Some(replay) = &self.context.replay {
@@ -266,21 +277,23 @@ impl DeferredState {
                     super::deferred_inputs::MEMORY_BYTES,
                 ))
                 .await?;
-            let (result, permit) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let (result, remember, permit) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let mut inputs =
                     super::deferred_inputs::gather(&workspace, &deferred_target, &outputs)?;
                 inputs["digests"] = serde_json::to_value(digests)?;
-                let result = super::deferred_cache::evaluate(
+                let (result, remember) = super::deferred_cache::evaluate(
                     &engine,
                     &memo,
                     &workspace,
                     &deferred_target,
                     &inputs,
                 )?;
-                Ok((result, permit))
+                Ok((result, remember, permit))
             })
             .await??;
-            Ok(Completion::Expanded(target, result, permit, completed))
+            Ok(Completion::Expanded(
+                target, result, permit, completed, remember,
+            ))
         });
         Ok(())
     }
@@ -692,7 +705,6 @@ project = target_kind(resolver = _seed)
             &reachable,
             &reachable,
             HashMap::new(),
-            session.build_context().resources,
         ).unwrap();
         builds.record_completion("left", left).unwrap();
         let mut state = DeferredState {
@@ -720,7 +732,7 @@ project = target_kind(resolver = _seed)
         assert_eq!(running.len(), 1);
         state.record_completion("right", right).unwrap();
         state.schedule_ready(&scheduler, &mut running).unwrap();
-        let Completion::Expanded(target, result, permit, producers) =
+        let Completion::Expanded(target, result, permit, producers, ..) =
             running.join_next().await.unwrap().unwrap().unwrap()
         else {
             panic!("expected the shared expansion");
@@ -848,7 +860,7 @@ project = target_kind(resolver = _seed)
         targets.insert("b".into(), target("b", Arc::new(request.clone())));
         validate_keys(&targets).unwrap();
         let mut changed = request;
-        changed.request.args["source"] = "changed".into();
+        Arc::make_mut(&mut changed.request.args)["source"] = "changed".into();
         targets.insert("b".into(), target("b", Arc::new(changed)));
         assert!(validate_keys(&targets)
             .unwrap_err()
@@ -873,7 +885,7 @@ project = target_kind(resolver = _seed)
             serde_json::json!({"array": [{"right": 0, "left": 7}, 2]}),
         ] {
             let mut other = reference.clone();
-            other.request.args = args;
+            other.request.args = Arc::new(args);
             assert_eq!(
                 reference == other,
                 expansion_fingerprint(&reference).unwrap()

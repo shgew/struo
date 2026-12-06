@@ -238,9 +238,9 @@ mod tests {
                     "read": {"metadata": ["record"]}}
             }))
             .unwrap();
-        expansion.request.args = serde_json::Value::String(
+        expansion.request.args = std::sync::Arc::new(serde_json::Value::String(
             "x".repeat(struo_frontend::deferred_graph::MAX_CONTINUATION_BYTES - 512 - 8),
-        );
+        ));
         assert_eq!(
             expansion.request.argument_bytes().unwrap() as u64,
             MAX_TOTAL_BYTES - 8

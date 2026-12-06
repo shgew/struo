@@ -39,7 +39,10 @@ On top of that, Struo reuses earlier work when nothing it depends on changed:
   does not run again;
 - the graph that resolving deferred dependencies settled into, as long as every
   manifest, lockfile, directory listing, probed path, and environment variable
-  that resolution consulted still gives the same answer;
+  that resolution consulted still gives the same answer. Another checkout of
+  the same sources that uses the same cache directory, such as a second clone
+  or Git worktree, takes that graph too when the same answers hold at its own
+  path;
 - the commands a target kind produced, as long as every environment variable,
   tool lookup, version probe, and glob it consulted still gives the same answer.
 

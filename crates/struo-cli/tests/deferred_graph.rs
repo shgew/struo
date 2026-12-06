@@ -95,7 +95,7 @@ project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capabil
 
 struct Workspace {
     root: tempfile::TempDir,
-    home: tempfile::TempDir,
+    home: std::rc::Rc<tempfile::TempDir>,
 }
 
 impl Workspace {
@@ -111,7 +111,25 @@ impl Workspace {
         std::fs::write(root.path().join("right.json"), "[\"beta\",\"alpha\"]").unwrap();
         Self {
             root,
-            home: tempfile::tempdir().unwrap(),
+            home: std::rc::Rc::new(tempfile::tempdir().unwrap()),
+        }
+    }
+
+    /// The same sources at another path, with this workspace's caches.
+    fn checkout(&self) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("modules")).unwrap();
+        for file in [
+            "modules/graph.star",
+            "struo.toml",
+            "left.json",
+            "right.json",
+        ] {
+            std::fs::copy(self.root.path().join(file), root.path().join(file)).unwrap();
+        }
+        Self {
+            root,
+            home: self.home.clone(),
         }
     }
 
@@ -1380,6 +1398,46 @@ archive = target_kind(attrs = [attr("source", "string", required = True)], provi
             .status
             .success());
     }
+}
+
+#[test]
+fn another_checkout_takes_a_settled_graph_only_while_it_describes_its_sources() {
+    // The product does not depend on the records it was derived from, so
+    // only resolving the graph again restores them.
+    let module = CONVERGENCE.replace(
+        r#""kind": "product", "deps": ctx["after"],"#,
+        r#""kind": "product","#,
+    );
+    let first = Workspace::new(&module);
+    succeeds(first.invoke(&["build", "app"]));
+    assert!(first.root.path().join(".struo/out/left").exists());
+
+    let same = first.checkout();
+    assert!(!same.invoke(&["query", "target", "shared"]).status.success());
+    succeeds(same.invoke(&["build", "app"]));
+    assert_eq!(same.text(".struo/out/app/result.txt"), "alpha,beta,gamma");
+    assert!(
+        !same.root.path().join(".struo/out/left").exists(),
+        "the graph was resolved again"
+    );
+    // The checkout keeps the graph as its own, for what never resolves one.
+    succeeds(same.invoke(&["query", "target", "shared"]));
+    std::fs::write(same.root.path().join("right.json"), "[\"omega\"]").unwrap();
+    succeeds(same.invoke(&["build", "app"]));
+    assert_eq!(same.text(".struo/out/app/result.txt"), "alpha,gamma,omega");
+
+    // A checkout whose sources differ derives its own graph, which replaces
+    // the shared one without disturbing the checkouts that settled before.
+    let edited = first.checkout();
+    std::fs::write(edited.root.path().join("left.json"), "[\"delta\"]").unwrap();
+    succeeds(edited.invoke(&["build", "app"]));
+    assert_eq!(edited.text(".struo/out/app/result.txt"), "alpha,beta,delta");
+    std::fs::remove_dir_all(first.root.path().join(".struo/out")).unwrap();
+    succeeds(first.invoke(&["build", "app"]));
+    assert_eq!(first.text(".struo/out/app/result.txt"), "alpha,beta,gamma");
+    let late = first.checkout();
+    succeeds(late.invoke(&["build", "app"]));
+    assert_eq!(late.text(".struo/out/app/result.txt"), "alpha,beta,gamma");
 }
 
 #[test]

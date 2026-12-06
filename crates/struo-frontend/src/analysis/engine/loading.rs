@@ -1,6 +1,6 @@
 use super::{AnalysisEngine, Result};
 #[cfg(test)]
-use super::{AnalysisFailure, Arc, BTreeMap, GraphTarget, JsonValue};
+use super::{AnalysisFailure, Arc, BTreeMap, GraphTarget};
 
 impl AnalysisEngine {
     pub(super) fn validate_loading_resource_pool(&self) -> Result<()> {
@@ -78,7 +78,7 @@ mod tests {
                         promises: BTreeMap::new(),
                         build_deps: BTreeMap::new(),
                         selectors: BTreeMap::new(),
-                        args: JsonValue::Null,
+                        args: Arc::default(),
                         read: BTreeMap::new(),
                     },
                 }));

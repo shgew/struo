@@ -53,6 +53,7 @@ fn outcome(outputs: &[&str]) -> BuildOutcome {
         intermediate_outputs: std::collections::BTreeSet::new(),
         per_action_outcomes: Vec::new(),
         cache_keys: Vec::new(),
+        input_layer: None,
     }
 }
 

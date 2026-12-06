@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use walkdir::WalkDir;
 
@@ -120,6 +120,7 @@ struct DiscoveryScan<'a> {
     stop_schema_count: usize,
     has_non_stop_schema: bool,
     retained: RetainedMatches,
+    listing: DirectoryNames,
 }
 
 impl<'a> DiscoveryScan<'a> {
@@ -158,6 +159,7 @@ impl<'a> DiscoveryScan<'a> {
             stop_schema_count,
             has_non_stop_schema,
             retained: RetainedMatches::new(root, schemas.len(), retained_match_limit)?,
+            listing: DirectoryNames::default(),
         })
     }
 
@@ -190,6 +192,7 @@ impl<'a> DiscoveryScan<'a> {
                     schema_indices,
                     self.boundary,
                     &mut self.retained,
+                    &mut self.listing,
                     package,
                     &package_name,
                     &primary_markers,
@@ -223,7 +226,7 @@ impl<'a> DiscoveryScan<'a> {
             }) {
                 continue;
             }
-            let primary_markers = resolve_marker(package, primary_marker);
+            let primary_markers = resolve_marker(package, primary_marker, &mut self.listing);
             if primary_markers.is_empty() {
                 continue;
             }
@@ -235,6 +238,7 @@ impl<'a> DiscoveryScan<'a> {
                 schema_indices,
                 self.boundary,
                 &mut self.retained,
+                &mut self.listing,
                 package,
                 package_name,
                 &primary_markers,
@@ -259,6 +263,7 @@ fn retain_marker_matches(
     schema_indices: &[usize],
     boundary: &crate::workspace::WorkspaceScan,
     retained: &mut RetainedMatches,
+    listing: &mut DirectoryNames,
     package: &Path,
     package_name: &str,
     primary_markers: &[String],
@@ -296,7 +301,7 @@ fn retain_marker_matches(
         let mut markers = primary_markers;
         let mut satisfied = true;
         for marker in schema.markers.iter().skip(1) {
-            let resolved = resolve_marker(package, marker);
+            let resolved = resolve_marker(package, marker, listing);
             if resolved.is_empty() {
                 satisfied = false;
                 break;
@@ -345,7 +350,7 @@ fn json_marker_matches(path: &Path, pointer: &str) -> bool {
 /// resolves to itself when it is a file. A marker with wildcard segments, such
 /// as `*.xcodeproj/project.pbxproj`, resolves to each existing file whose
 /// names match the segments' literal parts.
-fn resolve_marker(package: &Path, marker: &str) -> Vec<String> {
+fn resolve_marker(package: &Path, marker: &str, listing: &mut DirectoryNames) -> Vec<String> {
     if !marker.contains('/') && !marker_is_pattern(marker) {
         return if is_primary_marker(&package.join(marker)) {
             vec![marker.to_owned()]
@@ -362,17 +367,10 @@ fn resolve_marker(package: &Path, marker: &str) -> Vec<String> {
                 next.push((directory.join(segment), join_relative(&relative, segment)));
                 continue;
             }
-            let Ok(entries) = std::fs::read_dir(&directory) else {
-                continue;
-            };
-            let mut names = entries
-                .flatten()
-                .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-                .filter(|name| !name.starts_with('.') && segment_capture(segment, name).is_some())
-                .collect::<Vec<_>>();
-            names.sort_unstable();
-            for name in names {
-                next.push((directory.join(&name), join_relative(&relative, &name)));
+            for name in listing.of(&directory) {
+                if segment_capture(segment, name).is_some() {
+                    next.push((directory.join(name), join_relative(&relative, name)));
+                }
             }
         }
         resolved = next;
@@ -388,6 +386,36 @@ fn resolve_marker(package: &Path, marker: &str) -> Vec<String> {
     matched.sort_unstable();
     matched.dedup();
     matched
+}
+
+/// The visible names in the directory a scan last listed, sorted. Every
+/// pattern marker of every schema is matched against the directory the walk
+/// is visiting, so the scan lists it once instead of once per marker.
+#[derive(Default)]
+struct DirectoryNames {
+    directory: PathBuf,
+    names: Vec<String>,
+    listed: bool,
+}
+
+impl DirectoryNames {
+    fn of(&mut self, directory: &Path) -> &[String] {
+        if !self.listed || self.directory != directory {
+            self.names.clear();
+            if let Ok(entries) = std::fs::read_dir(directory) {
+                self.names.extend(
+                    entries
+                        .flatten()
+                        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+                        .filter(|name| !name.starts_with('.')),
+                );
+            }
+            self.names.sort_unstable();
+            self.directory = directory.to_path_buf();
+            self.listed = true;
+        }
+        &self.names
+    }
 }
 
 fn join_relative(prefix: &str, segment: &str) -> String {

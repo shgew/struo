@@ -56,14 +56,7 @@ project = target_kind(resolver = _seed)
             .into_iter()
             .map(String::from)
             .collect::<HashSet<_>>();
-        let mut builds = BuildState::new(
-            &targets,
-            &reachable,
-            &reachable,
-            HashMap::new(),
-            session.build_context().resources,
-        )
-        .unwrap();
+        let mut builds = BuildState::new(&targets, &reachable, &reachable, HashMap::new()).unwrap();
         builds.record_completion("left", left).unwrap();
         let mut state = DeferredState {
             partial_requests: PartialReadiness::new(&targets, &reachable, &builds.outcomes),
@@ -87,7 +80,7 @@ project = target_kind(resolver = _seed)
         scheduler.max_in_flight = 1;
         let mut running = JoinSet::new();
         state.schedule_ready(&scheduler, &mut running).unwrap();
-        let Completion::Expanded(target, result, permit, producers) =
+        let Completion::Expanded(target, result, permit, producers, ..) =
             running.join_next().await.unwrap().unwrap().unwrap()
         else {
             panic!("expected seed publication")
@@ -108,7 +101,7 @@ project = target_kind(resolver = _seed)
         if !full {
             state.record_completion("right", right).unwrap();
         }
-        let Completion::Expanded(target, result, permit, producers) =
+        let Completion::Expanded(target, result, permit, producers, ..) =
             running.join_next().await.unwrap().unwrap().unwrap()
         else {
             panic!("expected published request")

@@ -362,7 +362,7 @@ pub(in crate::analysis) fn validate_observations<'a>(
         return Err(StaleObservation::Changed(observation));
     }
     for observation in observations.entries() {
-        host_cache.record_receipt_observation(observation);
+        host_cache.record_receipt_observation(observation, policy);
     }
     Ok(())
 }
@@ -562,6 +562,9 @@ pub(super) fn observation_holds(
             resolved,
         } => path_executable_holds(host_cache, name, cwd, resolved.as_deref()),
         Observation::Command { .. } => command_observation_holds(host_cache, observation, policy),
+        Observation::CachedCommand { .. } => {
+            super::cached_command::holds(host_cache, workspace_root, observation)
+        }
         Observation::SymlinkTarget { .. }
         | Observation::FileSize { .. }
         | Observation::FileExists { .. }

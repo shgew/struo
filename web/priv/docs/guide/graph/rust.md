@@ -52,6 +52,9 @@ target in the resolved graph.
 
 Struo reads Cargo manifests and resolves supported registry and Git dependencies
 through graph actions. It retains compatible pins from an existing `Cargo.lock`.
+With a lockfile, Struo requests the registry index of every locked package
+together and reads only the pinned versions. If those versions do not satisfy
+the manifests, it reads the complete indexes and resolves again.
 Without a lockfile, Struo resolves dependencies without creating one. Dependency
 resolution leaves native manifests and lockfiles unchanged. To create or update
 a native lockfile, declare a `cargo_lockfile` target, build its proposal, and
@@ -176,18 +179,32 @@ clones at different paths share cached results. The compiler records the
 checkout as `.` in the paths it embeds. On macOS and Linux, build-script
 output is stored with the checkout replaced by a placeholder that each reader
 resolves, and build scripts receive Cargo's `CARGO_TRIM_PATHS_SCOPE` and
-`CARGO_TRIM_PATHS_REMAP`, which the `cc` crate uses to remap the paths it
-compiles into C and C++ objects when the C compiler supports
-`-ffile-prefix-map`. A build script that writes the checkout path into a file
-by other means still makes its consumers' keys differ between clones.
+`CARGO_TRIM_PATHS_REMAP`, which recent releases of the `cc` crate use to remap
+the paths they compile into C and C++ objects when the C compiler supports
+`-ffile-prefix-map`. Earlier releases ignore those variables, so a build
+script that depends on `cc`, `cmake`, or `autotools` and compiles for the host
+also receives the flag through `CFLAGS_<target>` and `CXXFLAGS_<target>`, the
+target-specific variables those crates read. Struo sets each one only when the
+host compiler accepts the flag and the script's environment sets no flags for
+that language. A build script that writes the checkout path into a file by
+other means still makes its consumers' keys differ between clones.
 
-A crate that reads a path through `env!`, such as
-`env!("CARGO_MANIFEST_DIR")` or `env!("CARGO_BIN_EXE_<name>")`, writes that
-path into its output. When it compiles locally without a sandbox, its cached
-result is reused only in the checkout that built it, so another clone
-compiles its own copy instead of one that names files in the first. A path a
-procedural macro reads from the environment, or one a build script writes
-into a generated file, is not detected, and the other clone reuses it.
+A crate that reads a path through `env!` may write that path into its output.
+When it compiles locally without a sandbox, Struo decides from the path
+whether another clone can reuse the cached result:
+
+- A path to a source location, such as `env!("CARGO_MANIFEST_DIR")` in a
+  workspace crate, keeps the result in the checkout that built it. Another
+  clone compiles its own copy instead of one that names files in the first.
+- A path below the build output directory, such as `env!("OUT_DIR")` or
+  `env!("CARGO_BIN_EXE_<name>")`, keeps the result in that checkout only when
+  one of the action's outputs contains the checkout path. A library that
+  includes generated code with
+  `include!(concat!(env!("OUT_DIR"), "/generated.rs"))` contains none of it,
+  and every clone shares its result.
+
+A path a procedural macro reads from the environment, or one a build script
+writes into a generated file, is not detected, and the other clone reuses it.
 
 Continue with [Caching](/guide/scripted/caching) to configure a shared remote
 cache.

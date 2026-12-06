@@ -10,9 +10,11 @@ use crate::{Error, Result};
 
 mod encoding;
 mod memory;
+mod reading;
 mod resolver;
 pub(crate) use encoding::bounded_strings;
 use encoding::{bounded_json, bounded_native_schemas};
+pub use reading::WorkspaceReading;
 
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
@@ -98,6 +100,66 @@ impl LoadingMembership {
             return Err(changed("loading membership exceeds its entry budget"));
         }
         serde_json::to_writer(SizeLimit(0), self).map_err(|error| serialization_error(&error))
+    }
+
+    /// Ask the filesystem whether this membership is what it was recorded as.
+    fn validate_current(&self) -> Result<()> {
+        match self {
+            LoadingMembership::Modules { root, paths } => {
+                let actual = crate::modules::module_file_paths(Path::new(root))?;
+                if &actual != paths {
+                    return Err(changed(root));
+                }
+            }
+            LoadingMembership::Manifests {
+                root,
+                include,
+                exclude,
+                paths,
+            } => {
+                let scan = crate::workspace::WorkspaceScan::from_patterns(include, exclude)?;
+                let actual = crate::workspace::manifest_entries(Path::new(root), &scan)?;
+                let actual = actual
+                    .iter()
+                    .map(|(_, path)| absolute(path))
+                    .collect::<Result<Vec<_>>>()?;
+                if &actual != paths {
+                    return Err(changed(root));
+                }
+            }
+            LoadingMembership::NativeProjects {
+                root,
+                include,
+                exclude,
+                schemas,
+                matches,
+            } => {
+                let scan = crate::workspace::WorkspaceScan::from_patterns(include, exclude)?;
+                let schemas = bounded_native_schemas(schemas)?;
+                let (actual, _) = crate::native_project::discover_recorded_membership(
+                    Path::new(root),
+                    &schemas,
+                    &scan,
+                )?;
+                if bounded_json(&actual)? != *matches {
+                    return Err(changed(root));
+                }
+            }
+            LoadingMembership::ResolverFiles {
+                root,
+                package,
+                include,
+                exclude,
+                paths,
+            } => resolver::validate_resolver_files(
+                Path::new(root),
+                package,
+                include,
+                exclude,
+                paths,
+            )?,
+        }
+        Ok(())
     }
 }
 
@@ -348,76 +410,30 @@ impl LoadingInputs {
         serde_json::to_writer(SizeLimit(0), self).map_err(|error| serialization_error(&error))?;
         let scratch = reserve()?;
         for (path, expected) in &self.0.files {
-            let actual = read_bounded_bytes(Path::new(path))?.map(|source| sha256(&source));
-            if &actual != expected {
-                return Err(changed(path));
-            }
+            reading::confirm("file", &(path, expected), || {
+                let actual = read_bounded_bytes(Path::new(path))?.map(|source| sha256(&source));
+                if &actual == expected {
+                    Ok(())
+                } else {
+                    Err(changed(path))
+                }
+            })?;
         }
         for (path, expected) in &self.0.paths {
-            let actual = Path::new(path).try_exists().map_err(|source| Error::Read {
-                path: path.clone(),
-                source,
+            reading::confirm("path", &(path, expected), || {
+                let actual = Path::new(path).try_exists().map_err(|source| Error::Read {
+                    path: path.clone(),
+                    source,
+                })?;
+                if &actual == expected {
+                    Ok(())
+                } else {
+                    Err(changed(path))
+                }
             })?;
-            if &actual != expected {
-                return Err(changed(path));
-            }
         }
         for membership in &self.0.membership {
-            match membership {
-                LoadingMembership::Modules { root, paths } => {
-                    let actual = crate::modules::module_file_paths(Path::new(root))?;
-                    if &actual != paths {
-                        return Err(changed(root));
-                    }
-                }
-                LoadingMembership::Manifests {
-                    root,
-                    include,
-                    exclude,
-                    paths,
-                } => {
-                    let scan = crate::workspace::WorkspaceScan::from_patterns(include, exclude)?;
-                    let actual = crate::workspace::manifest_entries(Path::new(root), &scan)?;
-                    let actual = actual
-                        .iter()
-                        .map(|(_, path)| absolute(path))
-                        .collect::<Result<Vec<_>>>()?;
-                    if &actual != paths {
-                        return Err(changed(root));
-                    }
-                }
-                LoadingMembership::NativeProjects {
-                    root,
-                    include,
-                    exclude,
-                    schemas,
-                    matches,
-                } => {
-                    let scan = crate::workspace::WorkspaceScan::from_patterns(include, exclude)?;
-                    let schemas = bounded_native_schemas(schemas)?;
-                    let (actual, _) = crate::native_project::discover_recorded_membership(
-                        Path::new(root),
-                        &schemas,
-                        &scan,
-                    )?;
-                    if bounded_json(&actual)? != *matches {
-                        return Err(changed(root));
-                    }
-                }
-                LoadingMembership::ResolverFiles {
-                    root,
-                    package,
-                    include,
-                    exclude,
-                    paths,
-                } => resolver::validate_resolver_files(
-                    Path::new(root),
-                    package,
-                    include,
-                    exclude,
-                    paths,
-                )?,
-            }
+            reading::confirm("membership", membership, || membership.validate_current())?;
         }
         drop(scratch);
         self.compact();

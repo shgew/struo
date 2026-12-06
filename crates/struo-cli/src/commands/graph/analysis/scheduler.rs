@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use struo_frontend::GraphTarget;
 use tokio::task::JoinSet;
 
-use super::{build_one, materialize_cached_outputs, AvailableInput, BuildContext, BuildOutcome};
+use super::{build_one, materialize_cached_outputs, BuildContext, BuildOutcome};
 use state::BuildState;
 
 mod deferred;
@@ -84,7 +84,6 @@ impl<'a> BuildScheduler<'a> {
             self.reachable,
             self.retained,
             std::mem::take(&mut self.completed),
-            Arc::clone(&self.context.resources),
         )?;
         let mut running = JoinSet::new();
         let eligible = self

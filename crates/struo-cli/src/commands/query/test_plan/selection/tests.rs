@@ -923,7 +923,7 @@ fn promised(id: &str) -> GraphTarget {
                 promises: BTreeMap::from([(id.to_string(), "check".to_string())]),
                 build_deps: BTreeMap::new(),
                 selectors: BTreeMap::new(),
-                args: serde_json::Value::Null,
+                args: std::sync::Arc::default(),
                 read: BTreeMap::new(),
             },
         },

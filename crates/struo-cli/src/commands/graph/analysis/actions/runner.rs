@@ -205,7 +205,6 @@ pub(in crate::commands::graph::analysis) fn run_declared_actions_with<'a>(
                 &target.label.id,
                 provider.clone().into(),
                 &actions,
-                dependency_inputs,
                 workspace_local,
             )?;
         }

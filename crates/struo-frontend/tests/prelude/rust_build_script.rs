@@ -501,6 +501,47 @@ result = repr([
 }
 
 #[test]
+fn native_build_scripts_remap_the_checkout_through_target_flag_variables() {
+    let source = format!(
+        r#"{prelude}
+def _rust_native_prefix_map_supported(compiler, language):
+    return compiler != "old"
+def remap(build_deps = ["cc"], env = {{}}, os = "linux"):
+    def host_os():
+        return os
+    ctx = {{
+        "label": {{"package": "", "name": "app", "id": "app"}},
+        "attr": {{"build_script": "build.rs"}},
+        "deps_by_role": {{"build_deps": [{{"label_id": name, "package_name": name}} for name in build_deps]}},
+    }}
+    script = {{"HOST": "x86_64-unknown-linux-gnu", "TARGET": "x86_64-unknown-linux-gnu", "CC": "cc", "CXX": "c++"}}
+    script.update(env)
+    return sorted(_rust_native_prefix_map_env(ctx, script).items())
+flag = "-ffile-prefix-map=" + execution_path(".") + "=."
+c = ("CFLAGS_x86_64_unknown_linux_gnu", flag)
+cxx = ("CXXFLAGS_x86_64_unknown_linux_gnu", flag)
+result = repr([
+    remap() == [c, cxx],
+    remap(["cmake"]) == [c, cxx],
+    remap(["serde"]),
+    remap(env = {{"TARGET": "aarch64-unknown-linux-gnu"}}),
+    remap(env = {{"CC": "old"}}) == [cxx],
+    remap(env = {{"CXX": "old"}}) == [c],
+    remap(env = {{"CFLAGS": "-O2"}}) == [cxx],
+    remap(env = {{"TARGET_CXXFLAGS": "-O2"}}) == [c],
+    remap(env = {{"HOST_CFLAGS": "-O2", "CXXFLAGS_x86_64-unknown-linux-gnu": "-O2"}}),
+    remap(env = {{"CFLAGS_x86_64_unknown_linux_gnu": "-O2"}}) == [cxx],
+])
+"#,
+        prelude = all_prelude_source()
+    );
+    assert_eq!(
+        eval_prelude_source_to_repr(source).unwrap(),
+        "[True, True, [], [], True, True, True, True, [], True]"
+    );
+}
+
+#[test]
 fn rust_action_estimates_scale_with_native_build_jobs() {
     for (execution, build_deps, jobs, expected_jobs, (compiler_mib, script_mib)) in [
         ("None", "[]", 4, 1, (512, 512)),

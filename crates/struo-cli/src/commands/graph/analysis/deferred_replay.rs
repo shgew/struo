@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -14,6 +14,7 @@ use super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
 use super::{analysis_memo::current_executable_identity, BuildOutcome};
 
 mod reader;
+mod shared;
 pub(crate) use reader::replay;
 pub(super) use reader::settled;
 
@@ -22,6 +23,7 @@ const SCHEMA: &str = "struo.deferred-graph.v4";
 #[derive(Default)]
 pub(super) struct ReplayState {
     key: String,
+    shared: Option<shared::Slot>,
     loading: Mutex<Option<struo_frontend::LoadingInputs>>,
     observations: Mutex<HashMap<String, AnalysisObservations>>,
     extractions: Mutex<HashMap<String, Vec<DeclaredActionOperation>>>,
@@ -35,6 +37,10 @@ struct Evidence {
     sources: BTreeMap<String, Digest>,
     observations: Vec<AnalysisObservations>,
     producers: HashSet<String>,
+    /// The workspace paths the producers wrote. A checkout that reads this
+    /// record before its own producers ran has none of them yet.
+    #[serde(default)]
+    outputs: BTreeSet<String>,
     extractions: Vec<DeclaredActionOperation>,
 }
 
@@ -75,6 +81,7 @@ impl ReplayState {
     pub(super) fn new(
         engine: &AnalysisEngine,
         workspace: &Path,
+        cache_root: &Path,
         graph: &[GraphTarget],
     ) -> Option<Arc<Self>> {
         graph
@@ -83,6 +90,7 @@ impl ReplayState {
             .then_some(())?;
         Some(Arc::new(Self {
             key: key(engine, workspace, graph)?,
+            shared: shared::Slot::open(engine, workspace, cache_root, graph),
             loading: Mutex::default(),
             observations: Mutex::default(),
             extractions: Mutex::default(),
@@ -192,6 +200,7 @@ impl ReplayState {
                 }
             }
             record.observations.push(observations.clone());
+            record.outputs.extend(outcome.outputs.iter().cloned());
             record
                 .extractions
                 .extend(extractions.get(&id).into_iter().flatten().cloned());
@@ -246,7 +255,11 @@ impl ReplayState {
                 temporary.as_file().metadata()?.len() <= MAX_BYTES,
                 "deferred graph replay exceeds size limit"
             );
-            temporary.persist(directory.join("deferred-graph.json"))?;
+            let path = directory.join("deferred-graph.json");
+            temporary.persist(&path)?;
+            if let Some(shared) = &self.shared {
+                shared.store(&std::fs::read(path)?, &self.key);
+            }
             Ok(())
         })();
         if let Err(error) = result {

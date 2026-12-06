@@ -25,8 +25,10 @@ pub struct DeferredGraph {
     pub build_deps: BTreeMap<String, Vec<String>>,
     #[serde(default, deserialize_with = "selectors::deserialize")]
     pub selectors: BTreeMap<String, String>,
+    /// Shared, because one round's state is carried by every request it
+    /// declares and by each copy of those requests a build keeps.
     #[serde(default)]
-    pub args: serde_json::Value,
+    pub args: Arc<serde_json::Value>,
     #[serde(default)]
     pub read: BTreeMap<String, Vec<String>>,
 }
@@ -199,7 +201,9 @@ mod tests {
         .unwrap();
         assert!(Arc::ptr_eq(&expansions["first"], &expansions["second"]));
         let mut oversized = expansions["first"].request.clone();
-        oversized.args = serde_json::Value::String("x".repeat(MAX_CONTINUATION_BYTES));
+        oversized.args = Arc::new(serde_json::Value::String(
+            "x".repeat(MAX_CONTINUATION_BYTES),
+        ));
         let error = lower(
             &owner,
             vec![oversized],

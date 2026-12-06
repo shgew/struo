@@ -18,6 +18,7 @@ use super::store::{
 use super::values::{json_to_value, unpack_byte_list, unpack_string_list};
 
 mod actions;
+mod cached_command;
 mod codecs;
 pub(super) mod command_files;
 mod deferred_graph;
@@ -32,8 +33,10 @@ mod ignore_files;
 mod observation;
 mod paths;
 mod test_actions;
+mod walked_paths;
 mod xml;
 
+pub use cached_command::{is_command, recorded_commands_hold};
 pub use observation::{
     expansion_could_differ, receipt_observation_holds, StaleObservation, UnchangedWorkspace,
 };

@@ -1593,8 +1593,6 @@ def _xcode_expand_once(text, subs, depth, active = []):
     out.append(text[pos:])
     return "".join(out)
 
-_XCODE_TOOLCHAIN_VERSION_STATE = {"parsed": None}
-
 def _xcode_zero_pad(value, width):
     text = str(value)
     if len(text) >= width:
@@ -1611,11 +1609,10 @@ def _xcode_parse_int_or_zero(text):
     return int(text)
 
 def _xcode_toolchain_version(ctx):
-    if _XCODE_TOOLCHAIN_VERSION_STATE["parsed"] != None:
-        return _XCODE_TOOLCHAIN_VERSION_STATE["parsed"]
+    # The host answers a repeated command from memory, so nothing is kept
+    # here: module values are immutable once the module has loaded.
     raw = host_command(["xcrun", "xcodebuild", "-version"])
     if not raw:
-        _XCODE_TOOLCHAIN_VERSION_STATE["parsed"] = {}
         return {}
     lines = raw.split("\n")
     actual = ""
@@ -1627,7 +1624,6 @@ def _xcode_toolchain_version(ctx):
         elif stripped.startswith("Build version "):
             build = stripped[len("Build version "):].strip()
     if not actual:
-        _XCODE_TOOLCHAIN_VERSION_STATE["parsed"] = {}
         return {}
     parts = actual.split(".")
     major_num = _xcode_parse_int_or_zero(parts[0] if len(parts) >= 1 else "")
@@ -1639,14 +1635,12 @@ def _xcode_toolchain_version(ctx):
     # override key.
     major_padded = _xcode_zero_pad(major_num * 100, 4)
     minor_padded = _xcode_zero_pad(major_num * 100 + minor_num * 10, 4)
-    parsed = {
+    return {
         "actual": actual,
         "major": major_padded,
         "minor": minor_padded,
         "build": build,
     }
-    _XCODE_TOOLCHAIN_VERSION_STATE["parsed"] = parsed
-    return parsed
 
 def _xcode_setting_subs(ctx, target_name, product_name, sdkroot, settings = None, project_dir = "", configuration = "", project_name = "", sdk_name = "", output_name = "", sdk_settings = None, swift_list_settings = None, resolve_srcroot = True):
     package = (ctx.get("label") or {}).get("package") or ""

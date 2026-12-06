@@ -1314,14 +1314,38 @@ def _rust_build_script_profile_env(ctx):
 # action identity the same on every machine that shares a cache.
 _RUST_NATIVE_BUILD_PACKAGES = ["cc", "cmake", "autotools"]
 
+def _rust_build_script_compiles_native(ctx):
+    return any([dep.get("package_name") in _RUST_NATIVE_BUILD_PACKAGES for dep in _rust_build_deps(ctx)])
+
 def _rust_build_script_jobs(ctx):
     jobs = _rust_attr(ctx, "build_script_jobs", 4)
     if jobs < 1:
         fail(ctx["label"]["id"] + ": build_script_jobs must be positive")
-    for dep in _rust_build_deps(ctx):
-        if dep.get("package_name") in _RUST_NATIVE_BUILD_PACKAGES:
-            return jobs
-    return 1
+    return jobs if _rust_build_script_compiles_native(ctx) else 1
+
+def _rust_native_prefix_map_supported(compiler, language):
+    if not compiler:
+        return False
+    output = host_cached_command([compiler, "-ffile-prefix-map=a=b", "-E", "-x", language, "/dev/null"], inputs = [], cwd = "/", check = False, merge_stderr = True)
+    return output.lstrip().startswith("#")
+
+# Releases of `cc` that predate Cargo's trim-paths contract compile the
+# checkout path into native objects. They do read flag variables that carry
+# the target triple, which a `make` or `configure` run by the script does not,
+# so the same remapping reaches them there. A script that sets compiler flags
+# of its own, or that compiles for another target, keeps them as they are.
+def _rust_native_prefix_map_env(ctx, env):
+    target = env["TARGET"]
+    if host_os() == "windows" or target != env["HOST"] or not _rust_build_script_compiles_native(ctx):
+        return {}
+    remap = {}
+    suffix = target.replace("-", "_")
+    for name, language, compiler in [("CFLAGS", "c", env.get("CC")), ("CXXFLAGS", "c++", env.get("CXX") or _host_which_optional("c++"))]:
+        if any([key in env for key in [name, "HOST_" + name, "TARGET_" + name, name + "_" + target, name + "_" + suffix]]):
+            continue
+        if _rust_native_prefix_map_supported(compiler, language):
+            remap[name + "_" + suffix] = "-ffile-prefix-map=" + execution_path(".") + "=."
+    return remap
 
 def _rust_build_script_env(ctx, rustc, target, host_triple, out_dir, script_path, tool_paths = []):
     env = _rust_compile_env(ctx)
@@ -1356,6 +1380,8 @@ def _rust_build_script_env(ctx, rustc, target, host_triple, out_dir, script_path
     if "CARGO_TRIM_PATHS_SCOPE" not in env and "CARGO_TRIM_PATHS_REMAP" not in env:
         env["CARGO_TRIM_PATHS_SCOPE"] = "all"
         env["CARGO_TRIM_PATHS_REMAP"] = execution_path(".") + "=."
+        for key, value in _rust_native_prefix_map_env(ctx, env).items():
+            env[key] = value
     if "CARGO_ENCODED_RUSTFLAGS" not in env:
         env["CARGO_ENCODED_RUSTFLAGS"] = _rust_encoded_rustflags(ctx)
     return env

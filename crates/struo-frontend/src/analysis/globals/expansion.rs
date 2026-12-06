@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 use walkdir::WalkDir;
 
+use super::walked_paths::WalkedPaths;
 use super::{observe_absent_link_target, observe_host_path};
 use crate::analysis::store::{observe, Observation};
 
@@ -372,6 +373,7 @@ fn collect_glob_matches(
         .filter_entry(|entry| {
             glob_walk_entry(entry, workspace_root, package, excludes, include_runtime)
         });
+    let mut entry_paths = WalkedPaths::below(walk_root);
     for entry in walker {
         let entry = entry.with_context(|| {
             format!(
@@ -439,7 +441,7 @@ fn collect_glob_matches(
         // Bazel, for instance, leaving `bazel-*` convenience symlinks that
         // point into the Bazel output tree) loads cleanly instead of failing
         // the whole graph.
-        let canonical = match std::fs::canonicalize(path) {
+        let canonical = match entry_paths.resolve(path, metadata.file_type().is_symlink()) {
             Ok(canonical) => canonical,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 observe_absent_link_target(path);

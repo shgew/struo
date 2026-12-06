@@ -15,6 +15,23 @@ impl AnalysisEngine {
         )
     }
 
+    /// [`Self::validate_graph`] for a graph whose producers have not all run
+    /// in this workspace: a source pattern `awaited` accepts names files one of
+    /// them writes, so matching none yet is not a diagnostic.
+    pub fn validate_graph_awaiting(
+        &self,
+        workspace: &Path,
+        graph: &[GraphTarget],
+        awaited: &dyn Fn(&str) -> bool,
+    ) -> Vec<Diagnostic> {
+        crate::workspace_validator::validate_graph_awaiting(
+            workspace,
+            graph,
+            &self.compiled.target_kind_schemas,
+            awaited,
+        )
+    }
+
     /// Validate only `checked`, resolving its references against `targets`,
     /// so a caller that knows the rest of a graph already holds pays for what
     /// changed rather than for the whole graph.
@@ -58,21 +75,52 @@ impl AnalysisEngine {
                     .with_context(|| format!("reading graph expander `{implementation}`"))?;
                 let callback = module.heap().access_owned_frozen_value(&callback);
                 let mut eval = Evaluator::new(&module);
-                let mut context = inputs.clone();
-                context["args"] = expansion.request.args.clone();
-                context["after"] = serde_json::to_value(&expansion.request.after)?;
-                context["label"] = serde_json::to_value(&expansion.owner)?;
-                context["execution"] = serde_json::to_value(&self.options.execution)?;
-                context["configuration"] = serde_json::to_value(&self.configuration)?;
-                let callback_context = json_to_value(eval.heap(), &context);
-                drop(context);
+                let heap = eval.heap();
+                let mut context = inputs
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, member)| (key.as_str(), json_to_value(heap, member)))
+                    .collect::<Vec<_>>();
+                for (key, member) in [
+                    ("args", json_to_value(heap, &expansion.request.args)),
+                    (
+                        "after",
+                        json_to_value(heap, &serde_json::to_value(&expansion.request.after)?),
+                    ),
+                    (
+                        "label",
+                        json_to_value(heap, &serde_json::to_value(&expansion.owner)?),
+                    ),
+                    (
+                        "execution",
+                        json_to_value(heap, &serde_json::to_value(&self.options.execution)?),
+                    ),
+                    (
+                        "configuration",
+                        json_to_value(heap, &serde_json::to_value(&self.configuration)?),
+                    ),
+                ] {
+                    match context.iter_mut().find(|(known, _)| *known == key) {
+                        Some(entry) => entry.1 = member,
+                        None => context.push((key, member)),
+                    }
+                }
+                let callback_context = heap.alloc(AllocDict(context));
                 let returned = eval
                     .eval_function(callback, &[callback_context], &[])
                     .map_err(|error| analysis_failure(target, "deferred", &error.to_string()))?;
-                let raw = value_to_json(returned);
+                let captured = crate::analysis::store::with_store_mut(|store| {
+                    store.map(|store| std::mem::take(&mut store.captured_arguments))
+                })
+                .unwrap_or_default();
+                let (raw, arguments) =
+                    crate::analysis::values::split_captured_arguments(returned, &captured);
+                drop(captured);
                 crate::resolution::deferred_output(
                     expansion,
                     raw,
+                    arguments,
                     &self.compiled.target_kind_schemas,
                 )
                 .map_err(anyhow::Error::new)

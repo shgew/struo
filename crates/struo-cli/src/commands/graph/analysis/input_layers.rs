@@ -1,0 +1,329 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rustc_hash::FxHashSet;
+
+use super::AvailableInput;
+
+/// What one target's inputs hold beyond the inputs of the targets below it.
+///
+/// A target's available inputs are those of its whole dependency closure. A
+/// dependent that merges each dependency's complete map reads every entry
+/// once per dependency that reaches it. Layers share what dependencies have in
+/// common, so flattening reads each entry once.
+pub(super) struct InputLayer {
+    /// Sorted by path, without duplicates, with `same_target` cleared.
+    entries: Vec<(String, AvailableInput)>,
+    below: InputLayers,
+}
+
+/// Layers in precedence order: an entry of a later layer replaces the same
+/// path in an earlier one.
+#[derive(Clone, Default)]
+pub(super) struct InputLayers(Vec<Arc<InputLayer>>);
+
+impl InputLayer {
+    /// A layer that holds all of `inputs` and stands on nothing.
+    pub fn whole(inputs: &BTreeMap<String, AvailableInput>) -> Arc<Self> {
+        Self::above(
+            &InputLayers::default(),
+            inputs.iter().map(|(path, input)| (path.clone(), *input)),
+        )
+    }
+
+    /// The layer that adds or replaces `changes` on top of `below`. A path
+    /// that appears more than once keeps its last value.
+    pub fn above(
+        below: &InputLayers,
+        changes: impl IntoIterator<Item = (String, AvailableInput)>,
+    ) -> Arc<Self> {
+        let mut entries: Vec<_> = changes
+            .into_iter()
+            .map(|(path, input)| {
+                (
+                    path,
+                    AvailableInput {
+                        same_target: false,
+                        ..input
+                    },
+                )
+            })
+            .collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        entries.dedup_by(|later, kept| {
+            let repeated = later.0 == kept.0;
+            if repeated {
+                kept.1 = later.1;
+            }
+            repeated
+        });
+        Arc::new(Self {
+            entries,
+            below: below.clone(),
+        })
+    }
+
+    /// The layer that turns `before`, which `below` flattens to, into
+    /// `after`. `None` when `after` lost a path of `before`: a layer cannot
+    /// take a path away from the layers below it.
+    pub fn between(
+        below: &InputLayers,
+        before: &BTreeMap<String, AvailableInput>,
+        after: &BTreeMap<String, AvailableInput>,
+    ) -> Option<Arc<Self>> {
+        let mut inherited = before.iter().peekable();
+        let mut changes = Vec::new();
+        for (path, input) in after {
+            match inherited.peek() {
+                Some((earlier, _)) if *earlier < path => return None,
+                Some((same, previous)) if *same == path => {
+                    if previous.blob_digest != input.blob_digest
+                        || previous.materialized != input.materialized
+                    {
+                        changes.push((path.clone(), *input));
+                    }
+                    inherited.next();
+                }
+                _ => changes.push((path.clone(), *input)),
+            }
+        }
+        if inherited.next().is_some() {
+            return None;
+        }
+        Some(Self::above(below, changes))
+    }
+}
+
+impl InputLayers {
+    pub fn new(layers: Vec<Arc<InputLayer>>) -> Self {
+        Self(layers)
+    }
+
+    /// The inputs these layers make available, with `same_target` cleared.
+    ///
+    /// Walks from the last layer down, depth first, and keeps the first value
+    /// found for a path. That is the value merging each layer's complete
+    /// inputs in order gives: a layer's own entry precedes the layers below
+    /// it, and a layer already visited lies below a later layer, whose value
+    /// for any of its paths was found first.
+    pub fn flatten(&self) -> BTreeMap<String, AvailableInput> {
+        let mut visited = FxHashSet::default();
+        let mut pending: Vec<&Arc<InputLayer>> = self.0.iter().collect();
+        let mut found: Vec<(&str, &AvailableInput)> = Vec::new();
+        while let Some(layer) = pending.pop() {
+            if !visited.insert(Arc::as_ptr(layer)) {
+                continue;
+            }
+            found.extend(
+                layer
+                    .entries
+                    .iter()
+                    .map(|(path, input)| (path.as_str(), input)),
+            );
+            pending.extend(&layer.below.0);
+        }
+        found.sort_by(|left, right| left.0.cmp(right.0));
+        found.dedup_by(|later, first| later.0 == first.0);
+        found
+            .into_iter()
+            .map(|(path, input)| (path.to_owned(), *input))
+            .collect()
+    }
+}
+
+impl Drop for InputLayer {
+    /// Layers chain as deep as the dependency graph. Releasing them in a loop
+    /// keeps a long chain from overflowing the stack.
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.below.0);
+        while let Some(layer) = pending.pop() {
+            if let Some(mut layer) = Arc::into_inner(layer) {
+                pending.append(&mut layer.below.0);
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for InputLayer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("InputLayer")
+            .field("entries", &self.entries.len())
+            .field("below", &self.below.0.len())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for InputLayers {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_list().entries(&self.0).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use struo_cas::Digest;
+
+    use super::*;
+
+    fn input(value: u64, materialized: bool) -> AvailableInput {
+        AvailableInput {
+            blob_digest: Digest::of_bytes(&value.to_le_bytes()),
+            same_target: true,
+            materialized,
+        }
+    }
+
+    /// What dependents merged before layers: each dependency's complete
+    /// inputs in order, a later one replacing an earlier one.
+    fn merged(
+        dependencies: &[usize],
+        outcomes: &[BTreeMap<String, AvailableInput>],
+    ) -> BTreeMap<String, AvailableInput> {
+        let mut inputs = BTreeMap::new();
+        for dependency in dependencies {
+            for (path, input) in &outcomes[*dependency] {
+                inputs.insert(
+                    path.clone(),
+                    AvailableInput {
+                        same_target: false,
+                        ..*input
+                    },
+                );
+            }
+        }
+        inputs
+    }
+
+    fn comparable(inputs: &BTreeMap<String, AvailableInput>) -> Vec<(&str, Digest, bool, bool)> {
+        inputs
+            .iter()
+            .map(|(path, input)| {
+                (
+                    path.as_str(),
+                    input.blob_digest,
+                    input.same_target,
+                    input.materialized,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn flattening_matches_merging_complete_inputs_in_dependency_order() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % bound as u64).unwrap()
+        };
+        for _ in 0..200 {
+            let mut outcomes: Vec<BTreeMap<String, AvailableInput>> = Vec::new();
+            let mut layers: Vec<Arc<InputLayer>> = Vec::new();
+            let mut layered = 0;
+            for target in 0..24_usize {
+                let dependencies: Vec<usize> =
+                    (0..next(5).min(target)).map(|_| next(target)).collect();
+                let below = InputLayers::new(
+                    dependencies
+                        .iter()
+                        .map(|dependency| Arc::clone(&layers[*dependency]))
+                        .collect(),
+                );
+                let before = below.flatten();
+                assert_eq!(
+                    comparable(&before),
+                    comparable(&merged(&dependencies, &outcomes))
+                );
+
+                // Outputs of its own, some at a path another target also
+                // writes, then a changed and sometimes a removed inherited
+                // path, as an action that restores or replaces inputs does.
+                let mut after = before.clone();
+                for output in 0..next(3) {
+                    let path = if next(4) == 0 {
+                        format!("shared/{}", next(3))
+                    } else {
+                        format!("out/{target}/{output}")
+                    };
+                    after.insert(path, input(next(1 << 20) as u64, next(2) == 0));
+                }
+                let inherited: Vec<String> = before.keys().cloned().collect();
+                if !inherited.is_empty() && next(3) == 0 {
+                    let path = &inherited[next(inherited.len())];
+                    let changed = after.get_mut(path).unwrap();
+                    changed.materialized = !changed.materialized;
+                }
+                if !inherited.is_empty() && next(6) == 0 {
+                    after.remove(&inherited[next(inherited.len())]);
+                }
+                let removed = before.keys().any(|path| !after.contains_key(path));
+                let layer = InputLayer::between(&below, &before, &after);
+                assert_eq!(layer.is_none(), removed);
+                layered += usize::from(layer.is_some());
+                layers.push(layer.unwrap_or_else(|| InputLayer::whole(&after)));
+                outcomes.push(after);
+            }
+            assert!(layered > 12);
+        }
+    }
+
+    #[test]
+    fn a_layer_keeps_only_what_changed_above_the_layers_below() {
+        let base = InputLayer::whole(&BTreeMap::from([
+            ("a".to_string(), input(1, false)),
+            ("b".to_string(), input(2, false)),
+        ]));
+        let below = InputLayers::new(vec![base]);
+        let before = below.flatten();
+        let mut after = before.clone();
+        after.get_mut("a").unwrap().materialized = true;
+        after.get_mut("b").unwrap().same_target = true;
+        after.insert("c".to_string(), input(3, true));
+
+        let layer = InputLayer::between(&below, &before, &after).unwrap();
+
+        assert_eq!(
+            layer
+                .entries
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+        let flat = InputLayers::new(vec![layer]).flatten();
+        assert!(flat["a"].materialized);
+        assert!(!flat["b"].materialized);
+        assert!(flat.values().all(|input| !input.same_target));
+    }
+
+    #[test]
+    fn repeated_changes_keep_the_last_value() {
+        let layer = InputLayer::above(
+            &InputLayers::default(),
+            [
+                ("path".to_string(), input(1, true)),
+                ("other".to_string(), input(2, false)),
+                ("path".to_string(), input(3, false)),
+            ],
+        );
+        let flat = InputLayers::new(vec![layer]).flatten();
+        assert_eq!(flat.len(), 2);
+        assert_eq!(flat["path"].blob_digest, input(3, false).blob_digest);
+        assert!(!flat["path"].materialized);
+    }
+
+    #[test]
+    fn a_chain_as_deep_as_a_large_graph_flattens_and_drops() {
+        let mut layers = InputLayers::default();
+        for depth in 0..300_000_u64 {
+            layers = InputLayers::new(vec![InputLayer::above(
+                &layers,
+                [(format!("out/{depth}"), input(depth, false))],
+            )]);
+        }
+        assert_eq!(layers.flatten().len(), 300_000);
+        drop(layers);
+    }
+}

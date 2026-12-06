@@ -672,6 +672,7 @@ fn parse_resolver_output(target: &str, raw: serde_json::Value) -> Result<Resolve
 pub(crate) fn deferred_output(
     expansion: &crate::deferred_graph::DeferredExpansion,
     raw: serde_json::Value,
+    arguments: Vec<(usize, std::sync::Arc<serde_json::Value>)>,
     schemas: &[TargetKindSchema],
 ) -> Result<Vec<GraphTarget>> {
     let owner = Target {
@@ -686,7 +687,12 @@ pub(crate) fn deferred_output(
         typed_attrs: BTreeMap::new(),
         resolver_input_exclude: Vec::new(),
     };
-    let set = parse_resolver_output(&owner.id(), raw)?;
+    let mut set = parse_resolver_output(&owner.id(), raw)?;
+    for (index, arguments) in arguments {
+        if let Some(request) = set.deferred.get_mut(index) {
+            request.args = arguments;
+        }
+    }
     if set.roots.is_some() || !set.attrs.is_empty() || set.bare_build.is_some() {
         return Err(resolution_error(
             &owner.id(),

@@ -193,8 +193,10 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
     frames = []
     bindings = {}
     last_request = {}
+    backtracked = False
     for _ in range(max_steps):
         if state == None:
+            backtracked = True
             if not frames:
                 return _cargo_solver_failure("conflict", last_request, "no compatible Cargo package graph in supplied metadata for `" + last_request.get("name", "") + "`")
             frame = frames.pop()
@@ -215,7 +217,9 @@ def _cargo_resolve_versions(roots, packages, locked = [], max_steps = 10000, max
             if budget[0] < 0:
                 return _cargo_solver_failure("limit", last_request, "Cargo version selection exhausted max_work=" + str(max_work))
             if result != None:
-                return result
+                # A search that never backtracked took the best candidate of
+                # every request, so no other candidate changes its answer.
+                return dict(result, backtracked = backtracked)
             state = None
             continue
         request = state["pending"].pop()

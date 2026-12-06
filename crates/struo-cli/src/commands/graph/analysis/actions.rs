@@ -282,6 +282,7 @@ impl DeclaredActionsState {
             cached_results: self.cached_results,
             intermediate_outputs: self.intermediate_outputs,
             per_action_outcomes: self.per_action_outcomes,
+            input_layer: None,
         }
     }
 }

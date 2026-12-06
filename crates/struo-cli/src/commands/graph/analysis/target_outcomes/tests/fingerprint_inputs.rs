@@ -1,5 +1,6 @@
 use super::*;
 use crate::commands::graph::analysis::actions::{legacy_outputs::FingerprintKind, Producers};
+use crate::commands::graph::analysis::input_layers::InputLayers;
 use crate::commands::graph::analysis::AvailableInput;
 
 #[tokio::test]
@@ -42,6 +43,7 @@ async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks()
             "key",
             &changed(&[], &[]),
             &mut dependency_inputs,
+            &InputLayers::default(),
             &producers,
             &cache,
             |_| true,
@@ -54,6 +56,7 @@ async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks()
             "key",
             &changed(&[], &[]),
             &mut dependency_inputs,
+            &InputLayers::default(),
             &Producers::default(),
             &cache,
             |_| true,
@@ -66,6 +69,7 @@ async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks()
             "key",
             &changed(&[], &[]),
             &mut BTreeMap::new(),
+            &InputLayers::default(),
             &producers,
             &cache,
             |_| true,

@@ -20,7 +20,7 @@
 //! deliberate: the alternative would be looking at every manifest in the
 //! workspace, which is most of what derivation costs anyway.
 
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -101,8 +101,10 @@ impl ResolutionCache {
         if file.metadata().ok()?.len() > MAX_BYTES {
             return None;
         }
-        let stored: Stored =
-            serde_json::from_reader(BufReader::new(file.take(MAX_BYTES + 1))).ok()?;
+        let mut text = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut text).ok()?;
+        let stored: Stored = serde_json::from_slice(&text).ok()?;
+        drop(text);
         if stored.schema != SCHEMA || stored.key != key {
             return None;
         }

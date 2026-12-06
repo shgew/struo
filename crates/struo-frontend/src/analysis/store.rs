@@ -470,6 +470,34 @@ pub enum Observation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_output_bytes: Option<u64>,
     },
+    /// A host command answered from its declared inputs.
+    ///
+    /// The inherited environment is an input no declaration can enumerate, so
+    /// the record keeps a digest of the one the answer was given under. While
+    /// that matches, the answer holds with the inputs recorded beside it. Under
+    /// another environment the command is asked again, and the record holds
+    /// when it gives the same output.
+    CachedCommand {
+        /// Command line as the caller wrote it.
+        argv: Vec<String>,
+        /// Executable the first argument resolved to.
+        program: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        inputs: Vec<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        env: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        files: BTreeMap<String, String>,
+        cwd: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        merge_stderr: bool,
+        #[serde(default = "default_check", skip_serializing_if = "is_true")]
+        check: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identity: Option<String>,
+        output_sha256: String,
+        environment_sha256: String,
+    },
     FileDigest {
         path: String,
         sha256: String,
@@ -560,6 +588,39 @@ pub enum Observation {
 /// the program being the same program, and takes on the assumption that the
 /// command's answer follows from the inputs it declared and the host state
 /// recorded beside it.
+impl Observation {
+    /// The host path an answer about one file, directory, or link describes.
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::FileDigest { path, .. }
+            | Self::FileMode { path, .. }
+            | Self::ExecutableAccess { path, .. }
+            | Self::FileSize { path, .. }
+            | Self::PathMode { path, .. }
+            | Self::SymlinkTarget { path, .. }
+            | Self::TreeDigest { path, .. }
+            | Self::FileExists { path, .. }
+            | Self::DirectoryExists { path, .. }
+            | Self::PathExists { path, .. }
+            | Self::CanonicalPath { path, .. }
+            | Self::PathWithin { path, .. }
+            | Self::FileText { path, .. }
+            | Self::FileContains { path, .. }
+            | Self::ReadDir { path, .. } => Some(path),
+            Self::Platform { .. }
+            | Self::Env { .. }
+            | Self::EnvState { .. }
+            | Self::EnvironmentDigest { .. }
+            | Self::Which { .. }
+            | Self::PathExecutable { .. }
+            | Self::Command { .. }
+            | Self::CachedCommand { .. }
+            | Self::Paths { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandPolicy {
     /// Run the command again and compare its output.
@@ -589,6 +650,20 @@ impl AnalysisObservations {
     #[must_use]
     pub fn entries(&self) -> &[Observation] {
         &self.entries
+    }
+
+    /// This ledger with only the answers `keep` accepts, in the same order.
+    #[must_use]
+    pub fn retaining(&self, keep: impl Fn(&Observation) -> bool) -> Self {
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .filter(|entry| keep(entry))
+                .cloned()
+                .collect(),
+            incomplete: self.incomplete,
+        }
     }
 
     fn record(&mut self, observation: Observation) {
@@ -643,6 +718,9 @@ pub struct AnalysisStore {
     pub observations: AnalysisObservations,
     pub(super) host_cache: HostCache,
     pub(super) graph_expansion: bool,
+    /// Arguments `defer_graph` converted during a graph expansion, by request
+    /// key, so the callback's return does not convert them again.
+    pub(super) captured_arguments: Vec<(String, std::sync::Arc<serde_json::Value>)>,
 }
 
 impl AnalysisStore {
@@ -670,6 +748,7 @@ impl AnalysisStore {
             observations: AnalysisObservations::default(),
             host_cache,
             graph_expansion: false,
+            captured_arguments: Vec::new(),
         }
     }
 }
@@ -678,7 +757,14 @@ impl AnalysisStore {
 pub(super) fn observe(observation: Observation) {
     with_store_mut(|store| {
         if let Some(store) = store {
-            store.host_cache.record_receipt_observation(&observation);
+            let policy = if store.resolving_graph {
+                CommandPolicy::TrustDeclaredInputs
+            } else {
+                CommandPolicy::Rerun
+            };
+            store
+                .host_cache
+                .record_receipt_observation(&observation, policy);
             store.observations.record(observation);
         }
     });
@@ -852,6 +938,9 @@ pub(super) struct HostCache {
     /// path, to describe a failure the traceback would otherwise obscure.
     last_tool_failure: Arc<Mutex<Option<HostToolFailure>>>,
     commands: Arc<SingleFlight<CommandKey, String>>,
+    /// Cached commands already asked again under this invocation's
+    /// environment, by the digest of their record.
+    cached_command_checks: Arc<SingleFlight<String, bool>>,
     environment: Arc<Mutex<BTreeMap<String, Option<String>>>>,
     // Filesystem probes distinguish spellings that `Path` equality folds, such as `file/.` and `file`.
     paths: Arc<Mutex<BTreeSet<OsString>>>,
@@ -881,6 +970,7 @@ impl Clone for HostCache {
             which: Arc::clone(&self.which),
             last_tool_failure: Arc::clone(&self.last_tool_failure),
             commands: Arc::clone(&self.commands),
+            cached_command_checks: Arc::clone(&self.cached_command_checks),
             environment: Arc::clone(&self.environment),
             paths: Arc::clone(&self.paths),
             receipt_observations: Arc::clone(&self.receipt_observations),
@@ -911,6 +1001,7 @@ impl HostCache {
             which: Arc::new(SingleFlight::new()),
             last_tool_failure: Arc::new(Mutex::new(None)),
             commands: Arc::new(SingleFlight::new()),
+            cached_command_checks: Arc::new(SingleFlight::new()),
             environment: Arc::new(Mutex::new(BTreeMap::new())),
             paths: Arc::new(Mutex::new(BTreeSet::new())),
             receipt_observations: Arc::default(),
@@ -1044,15 +1135,28 @@ impl HostCache {
             .incomplete = true;
     }
 
-    pub(super) fn record_receipt_observation(&self, observation: &Observation) {
+    /// Keep what a build receipt needs to trust `observation` without
+    /// analysing again. `policy` is how a replay of the analysis that made
+    /// the observation checks its commands, which the receipt must not
+    /// undercut.
+    pub(super) fn record_receipt_observation(
+        &self,
+        observation: &Observation,
+        policy: CommandPolicy,
+    ) {
         match observation {
             Observation::Command { .. } => {
                 let mut evidence = self
                     .receipt_observations
                     .lock()
                     .expect("receipt observations lock");
-                evidence.full_environment = true;
                 evidence.opaque_command = true;
+                match policy {
+                    // Cheap to ask again, so the receipt asks when the
+                    // inherited environment differs.
+                    CommandPolicy::Rerun => evidence.answers.record(observation.clone()),
+                    CommandPolicy::TrustDeclaredInputs => evidence.full_environment = true,
+                }
             }
             Observation::EnvironmentDigest { .. } => {
                 self.require_full_environment();
@@ -1067,7 +1171,8 @@ impl HostCache {
             Observation::ReadDir { .. }
             | Observation::Which { .. }
             | Observation::PathExecutable { .. }
-            | Observation::EnvState { .. } => {
+            | Observation::EnvState { .. }
+            | Observation::CachedCommand { .. } => {
                 self.receipt_observations
                     .lock()
                     .expect("receipt observations lock")
@@ -1293,6 +1398,18 @@ impl HostCache {
         Ok(output)
     }
 
+    /// Ask a recorded cached command again at most once for the invocation,
+    /// however many targets recorded it.
+    pub(super) fn cached_command_holds(
+        &self,
+        record: String,
+        check: impl FnOnce() -> bool,
+    ) -> bool {
+        self.cached_command_checks
+            .get_or_compute(record, || Ok(check()))
+            .unwrap_or(false)
+    }
+
     /// Spawn one host command and return its captured output.
     pub(super) fn run_command(
         &self,
@@ -1438,8 +1555,12 @@ impl HostCache {
 
 #[derive(Clone, Debug, Default)]
 pub struct ReceiptHostObservations {
+    /// Something read the inherited environment in a way that cannot be asked
+    /// again, so any change to it invalidates the receipt.
     pub full_environment: bool,
     pub opaque_command: bool,
+    /// Answers the receipt checks itself. Commands among them are asked again
+    /// when the inherited environment is not one they were answered under.
     pub answers: AnalysisObservations,
 }
 
@@ -1506,7 +1627,7 @@ pub(super) fn with_store<R>(f: impl FnOnce(Option<&AnalysisStore>) -> R) -> R {
     ACTIVE_STORE.with(|cell| f(cell.borrow().as_ref()))
 }
 
-pub(super) fn analysis_active() -> bool {
+pub(crate) fn analysis_active() -> bool {
     ACTIVE_STORE.with(|cell| cell.borrow().is_some())
 }
 

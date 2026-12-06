@@ -26,7 +26,7 @@ def _cargo_source_impl(ctx):
         git_acquire(url = ctx["attr"]["url"], revision = ctx["attr"]["revision"], destination = output, submodules = "recursive")
     else:
         download(urls = [ctx["attr"]["url"]], destination = output, integrity = {"sha256": ctx["attr"]["checksum"]}, extract = "tar.gz", strip_components = 1)
-    return {"source_root": output}
+    return {"source_root": output, "materialize_before_dependent_analysis": True}
 
 cargo_registry_metadata = target_kind(
     docs = "Bounded registry metadata observation used by Cargo graph resolution.",
@@ -117,6 +117,10 @@ def _cargo_graph_round(args):
         source, name = json_decode(key)
         available[(None if source.startswith("git+") else name, source)] = True
     answer = _cargo_graph_solve(args, packages, metadata_available = available)
+    if args.get("pinned") != None and (answer["status"] not in ["resolved", "needs_metadata"] or (answer["status"] == "resolved" and answer["selection"]["backtracked"])):
+        return _cargo_graph_widen(args)
+    if answer["status"] not in ["resolved", "needs_metadata"]:
+        fail(answer["diagnostic"]["message"])
     if answer["status"] == "resolved":
         return _cargo_graph_acquire(dict(args, packages = packages, registry_packages = []), answer)
     request = answer["request"]
@@ -130,6 +134,17 @@ def _cargo_graph_round(args):
             key = _json_encode([source, name])
             if key not in seen:
                 requests[key] = {"source": source, "name": name}
+
+        # A lockfile names the packages a selection reaches, so their indexes
+        # are observed together instead of one dependency level per round.
+        ahead = {}
+        for key in args.get("pinned") or {}:
+            if key not in seen and key not in requests:
+                pinned_source, pinned_name = json_decode(key)
+                if pinned_source == source:
+                    ahead[key] = {"source": source, "name": pinned_name}
+        if len(seen) + len(requests) + len(ahead) <= 512:
+            requests.update(ahead)
     if len(seen) + len(requests) > 512:
         fail("Cargo registry discovery exceeds 512 metadata observations")
     for key in sorted(requests):
@@ -156,6 +171,7 @@ def _cargo_graph_round(args):
 
 def cargo_graph_metadata(ctx):
     args = ctx["args"]
+    pinned = args.get("pinned")
     for request in args["pending"]:
         output = _cargo_graph_input(ctx, request["producer"])
         if json_decode(output["files"]["response.json"])["status"] != "found":
@@ -164,17 +180,37 @@ def cargo_graph_metadata(ctx):
             continue
         text = output["files"]["body"]
         if request["name"]:
-            args["registry_packages"].extend(_cargo_registry_packages(text, request["source"], request["name"], max_work = 2000000, compact = True))
+            versions = pinned.get(_json_encode([request["source"], request["name"]])) if pinned != None else None
+            args["registry_packages"].extend(_cargo_registry_packages(text, request["source"], request["name"], max_work = 2000000, compact = True, versions = versions))
         else:
             args["registries"][request["source"]] = json_decode(text)
+    args["observed"] = args.get("observed", []) + args["pending"]
     return _cargo_graph_round(args)
 
 def _cargo_graph_solve(args, packages, metadata_available = None):
     # Registry observation already validates requirements, even for versions never tried by the solver.
-    answer = _cargo_resolve_manifest_graph(packages, args["roots"], locked = args["locked"], resolver = args["resolver"], host = args["host"], target = args["target"], dev_units = True, incompatible_rust_versions = args["rust_policy"], rustc_version = args["rustc_version"], max_work = 4000000, metadata_available = metadata_available, validated_registry = True)
-    if answer["status"] not in ["resolved", "needs_metadata"]:
-        fail(answer["diagnostic"]["message"])
-    return answer
+    return _cargo_resolve_manifest_graph(packages, args["roots"], locked = args["locked"], resolver = args["resolver"], host = args["host"], target = args["target"], dev_units = True, incompatible_rust_versions = args["rust_policy"], rustc_version = args["rustc_version"], max_work = 4000000, metadata_available = metadata_available, validated_registry = True)
+
+# While a lockfile pins a registry package, only the pinned versions of its
+# index are read. A selection that takes the first candidate of every request
+# is the one the complete index gives, because pinned versions are tried
+# first. Any other outcome reads every observed index again in full, so a
+# stale lockfile resolves as it does without the shortcut.
+def _cargo_graph_pinned(locked):
+    pinned = {}
+    for package in locked:
+        source = package.get("source") or ""
+        if source.startswith(("registry+", "sparse+")):
+            pinned.setdefault(_json_encode([source, package["name"]]), []).append(package["version"])
+    return pinned if pinned else None
+
+def _cargo_graph_widen(args):
+    observed = args.get("observed", [])
+    next_args = dict(args, pinned = None, registry_packages = [], observed = [], pending = observed, round = args["round"] + 1)
+    if not observed:
+        return _cargo_graph_round(next_args)
+    read = {"./" + request["producer"]: ["body", "response.json"] for request in observed}
+    return {"targets": [], "deferred": [defer_graph(key = _cargo_graph_name(args["ctx"], ["metadata", args["round"]]), after = sorted(read), read = read, implementation = "cargo_graph_metadata", promises = args["promises"], args = next_args)]}
 
 def _cargo_graph_closure(seeds, edges, budget):
     result = {}
@@ -287,7 +323,7 @@ def _cargo_graph_acquire(args, answer):
             fail("unsupported Cargo registry download placeholder")
         targets.append({"name": name, "kind": "cargo_source", "attrs": {"url": url, "checksum": package["checksum"]}})
         acquisitions.append({"producer": name, "identity": list(_cargo_solver_identity(package))})
-    args = dict(args, packages = packages, acquisitions = acquisitions)
+    args = dict(args, packages = packages, acquisitions = acquisitions, pinned = None, observed = [], pending = [])
     return {"targets": targets, "deferred": _cargo_graph_consumer_lowering(args, answer)}
 
 def cargo_graph_lower(ctx):
@@ -401,6 +437,8 @@ def _cargo_graph_resolver(ctx, publish = False):
         args["publication_locked"] = args["locked"]
         if policy == "all":
             args["locked"] = []
+    else:
+        args["pinned"] = _cargo_graph_pinned(args["locked"])
     result = _cargo_graph_round(args)
     result["roots"] = seed["roots"]
     result["attrs"] = seed["attrs"]

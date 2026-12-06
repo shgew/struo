@@ -54,6 +54,12 @@ impl ResourceRequest {
         self
     }
 
+    /// Whether the request occupies a CPU or named slot, as an action does.
+    /// Memory-only requests are bookkeeping for buffers and records.
+    pub(super) fn schedules_work(&self) -> bool {
+        self.cpu_slots > 0 || !self.slots.is_empty()
+    }
+
     /// True when nothing was customised, which lets serialization skip
     /// the field and keeps action digests stable.
     pub fn is_default(&self) -> bool {

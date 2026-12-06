@@ -1051,6 +1051,7 @@ async fn a_reused_outcome_needs_its_absent_intermediate_outputs_in_the_local_cac
         intermediate_outputs: BTreeSet::from([snapshot.to_string()]),
         per_action_outcomes: Vec::new(),
         cache_keys: Vec::new(),
+        input_layer: None,
     };
 
     assert!(

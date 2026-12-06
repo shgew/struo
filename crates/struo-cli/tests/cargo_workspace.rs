@@ -1277,6 +1277,62 @@ fn default_build_materializes_runnable_cargo_products_and_restores_them() {
 
 #[cfg(unix)]
 #[test]
+fn artifacts_that_only_include_generated_code_are_reused_after_the_checkout_moves() {
+    // `env!("OUT_DIR")` names a path below the build output tree. The
+    // library reads generated code through it and keeps none of the path,
+    // so a clone at another path has nothing to compile.
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n",
+        ),
+        (
+            "build.rs",
+            r#"fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(format!("{out}/generated.rs"), "pub fn value() -> u8 { 42 }\n").unwrap();
+    println!("cargo:rerun-if-changed=build.rs");
+}
+"#,
+        ),
+        (
+            "src/lib.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
+        ),
+    ];
+    let parent = tempfile::tempdir().unwrap();
+    let caches = [
+        ("XDG_CACHE_HOME", parent.path().join("cache")),
+        ("XDG_STATE_HOME", parent.path().join("state")),
+    ];
+    let build = |root: &std::path::Path| {
+        write_files(root, &files);
+        let output = Command::new(env!("CARGO_BIN_EXE_struo"))
+            .current_dir(root)
+            .args(["--format", "json", "--cpu-limit", "1", "build", "cargo_app"])
+            .env("CARGO", env!("CARGO"))
+            .env("STRUO_CACHE_PROVIDER", "local")
+            .env("STRUO_CHANGE_TRACKER", "0")
+            .envs(caches.iter().map(|(name, path)| (name, path)))
+            .output()
+            .unwrap();
+        success(&output);
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|record| record["target"] == "cargo_app")
+            .map(|record| record["cache"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    let first = parent.path().join("a/ws");
+    assert_eq!(build(&first), ["miss"]);
+    std::fs::remove_dir_all(&first).unwrap();
+    assert_eq!(build(&parent.path().join("b/ws")), ["hit"]);
+}
+
+#[cfg(unix)]
+#[test]
 fn artifacts_that_embed_the_checkout_path_run_after_the_checkout_moves() {
     // `env!` writes absolute paths into the test, the library, and the crate
     // outside the workspace, so a copy built in another checkout names files

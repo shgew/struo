@@ -6,6 +6,9 @@ use crate::{
     TargetKindSchema, TargetSpec,
 };
 
+mod sources;
+use sources::validate_sources;
+
 pub fn validate_workspace(workspace: &Path) -> crate::Result<Vec<Diagnostic>> {
     let graph = load_graph_workspace(workspace)?;
     validate_workspace_graph(workspace, &graph)
@@ -32,6 +35,23 @@ pub(crate) fn validate_graph(
     validate_targets(workspace, &targets, &checked, schemas)
 }
 
+/// [`validate_graph`] for a graph whose producers have not all run in this
+/// workspace. A source pattern `awaited` accepts names files a producer of
+/// the graph writes, so matching none yet is not a diagnostic.
+pub(crate) fn validate_graph_awaiting(
+    workspace: &Path,
+    graph: &[GraphTarget],
+    schemas: &[TargetKindSchema],
+    awaited: &dyn Fn(&str) -> bool,
+) -> Vec<Diagnostic> {
+    let targets = graph
+        .iter()
+        .map(|target| (target.label.id.as_str(), target))
+        .collect::<BTreeMap<_, _>>();
+    let checked = graph.iter().collect::<Vec<_>>();
+    validate_targets_awaiting(workspace, &targets, &checked, schemas, awaited)
+}
+
 /// The diagnostics of the `checked` targets, resolving every reference they
 /// make against `targets`. Cycles are reported when one passes through a
 /// checked target.
@@ -40,6 +60,16 @@ pub(crate) fn validate_targets(
     targets: &BTreeMap<&str, &GraphTarget>,
     checked: &[&GraphTarget],
     schemas: &[TargetKindSchema],
+) -> Vec<Diagnostic> {
+    validate_targets_awaiting(workspace, targets, checked, schemas, &|_| false)
+}
+
+fn validate_targets_awaiting(
+    workspace: &Path,
+    targets: &BTreeMap<&str, &GraphTarget>,
+    checked: &[&GraphTarget],
+    schemas: &[TargetKindSchema],
+    awaited: &dyn Fn(&str) -> bool,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = checked
         .iter()
@@ -51,7 +81,7 @@ pub(crate) fn validate_targets(
     validate_target_attributes(checked, schemas, targets, &mut diagnostics);
     validate_dependencies(checked, schemas, targets, &mut diagnostics);
     validate_visibility(checked, targets, &mut diagnostics);
-    validate_sources(workspace, checked, &mut diagnostics);
+    validate_sources(workspace, checked, awaited, &mut diagnostics);
     validate_cycles(checked, targets, &mut diagnostics);
     diagnostics.sort_by(|left, right| {
         (&left.target, &left.attribute, &left.code, &left.message).cmp(&(
@@ -560,56 +590,6 @@ fn visibility_repair_for(consumer: &GraphTarget) -> String {
     } else {
         format!("package:{}", consumer.label.package)
     }
-}
-
-fn validate_sources(workspace: &Path, graph: &[&GraphTarget], diagnostics: &mut Vec<Diagnostic>) {
-    for target in graph {
-        for source in &target.srcs {
-            let package = if source.starts_with(".struo/") {
-                ""
-            } else {
-                target.label.package.as_str()
-            };
-            let matches = if glob::Pattern::escape(source) == *source {
-                workspace.join(package).join(source).is_file()
-            } else {
-                match crate::analysis::expand_globs_with_excludes(
-                    workspace,
-                    package,
-                    std::slice::from_ref(source),
-                    &[],
-                ) {
-                    Ok(paths) => paths.iter().any(|path| workspace.join(path).is_file()),
-                    Err(error) => {
-                        diagnostics.push(source_diagnostic(target, source, &format!("{error:#}")));
-                        continue;
-                    }
-                }
-            };
-            if !matches {
-                diagnostics.push(source_diagnostic(
-                    target,
-                    source,
-                    "source pattern matches no files",
-                ));
-            }
-        }
-    }
-}
-
-fn source_diagnostic(target: &GraphTarget, source: &str, message: &str) -> Diagnostic {
-    Diagnostic::new(
-        "missing_source",
-        format!(
-            "source `{source}` for target `{}`: {message}",
-            target.label.id
-        ),
-    )
-    .with_target(&target.label.id)
-    .with_attribute("srcs")
-    .with_repair(format!(
-        "Create a matching source file or remove `{source}` from `srcs`"
-    ))
 }
 
 fn validate_cycles(

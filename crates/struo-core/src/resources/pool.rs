@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Poll, Waker};
 use std::time::Instant;
 
-use tracing::debug;
+use tracing::{debug, trace};
 
 use super::queue::Queue;
 use super::{ResourceLimits, ResourceRequest};
@@ -144,7 +144,7 @@ impl ResourcePool {
             let id = queue.enqueue(request.clone());
             ticket.id = Some(id);
             let wakers = queue.dispatch(&self.limits);
-            debug!(
+            trace!(
                 request_cpu_slots = request.cpu_slots,
                 request_memory_bytes = request.memory_bytes,
                 request_slots = ?request.slots,
@@ -157,15 +157,32 @@ impl ResourcePool {
         if pressure {
             self.evict_caches();
         }
-        std::future::poll_fn(|cx| ticket.poll(cx.waker())).await;
+        let mut waited = false;
+        std::future::poll_fn(|cx| {
+            let admitted = ticket.poll(cx.waker());
+            waited |= admitted.is_pending();
+            admitted
+        })
+        .await;
         ticket.id = None;
-        debug!(
-            request_cpu_slots = request.cpu_slots,
-            request_memory_bytes = request.memory_bytes,
-            request_slots = ?request.slots,
-            waited_ms = u64::try_from(ticket.queued_at.elapsed().as_millis()).unwrap_or(u64::MAX),
-            "resource request acquired"
-        );
+        let waited_ms = u64::try_from(ticket.queued_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if waited || request.schedules_work() {
+            debug!(
+                request_cpu_slots = request.cpu_slots,
+                request_memory_bytes = request.memory_bytes,
+                request_slots = ?request.slots,
+                waited_ms,
+                "resource request acquired"
+            );
+        } else {
+            trace!(
+                request_cpu_slots = request.cpu_slots,
+                request_memory_bytes = request.memory_bytes,
+                request_slots = ?request.slots,
+                waited_ms,
+                "resource request acquired"
+            );
+        }
         ResourcePermit {
             reservation: Arc::new(Reservation {
                 pool: Arc::clone(self),
@@ -321,8 +338,13 @@ struct Reservation {
 impl Drop for Reservation {
     fn drop(&mut self) {
         self.pool.release(&self.request);
-        debug!(request_cpu_slots = self.request.cpu_slots, request_memory_bytes = self.request.memory_bytes,
-            request_slots = ?self.request.slots, "resource request released");
+        if self.request.schedules_work() {
+            debug!(request_cpu_slots = self.request.cpu_slots, request_memory_bytes = self.request.memory_bytes,
+                request_slots = ?self.request.slots, "resource request released");
+        } else {
+            trace!(request_cpu_slots = self.request.cpu_slots, request_memory_bytes = self.request.memory_bytes,
+                request_slots = ?self.request.slots, "resource request released");
+        }
     }
 }
 

@@ -692,7 +692,79 @@ fn cached_discovery_invalidates_inherited_environment_without_persisting_values(
         let stored: serde_json::Value =
             serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap();
         assert!(!stored["key"].as_str().unwrap().contains("secret"));
+        assert!(!stored["environments"].to_string().contains("secret"));
     }
+}
+
+#[test]
+fn cached_command_is_asked_again_once_per_inherited_environment() {
+    const CHILD_ROOT: &str = "STRUO_CACHED_COMMAND_TEST_ROOT";
+    const TEST: &str = "analysis::tests::package_reuse::cached_command_is_asked_again_once_per_inherited_environment";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let root = Path::new(&root);
+        let recorded = root.join("observations.json");
+        if recorded.exists() {
+            let observations = serde_json::from_slice(&std::fs::read(&recorded).unwrap()).unwrap();
+            let holds = AnalysisEngine::new().unwrap().observations_hold(
+                root,
+                &observations,
+                CommandPolicy::TrustDeclaredInputs,
+                &UnchangedWorkspace::Unknown,
+            );
+            println!("cached_command_holds:{holds}");
+        } else {
+            let source = format!(
+                "host_cached_command([{:?}], inputs = [])",
+                root.join("tool").display().to_string()
+            );
+            let (store, result) = with_active_store(
+                AnalysisStore::new(root.into(), String::new(), String::new()),
+                || run(&source),
+            );
+            result.unwrap();
+            std::fs::write(recorded, serde_json::to_vec(&store.observations).unwrap()).unwrap();
+        }
+        return;
+    }
+    let temporary = TempDir::new().unwrap();
+    let root = temporary.path();
+    executable(
+        &root.join("tool"),
+        "#!/bin/sh\nprintf x >> count\nprintf %s \"$STRUO_CACHED_COMMAND_READ\"\n",
+    );
+    for (read, unread, holds, count) in [
+        ("private-a", "one", None, "x"),
+        ("private-a", "one", Some(true), "x"),
+        ("private-a", "two", Some(true), "xx"),
+        ("private-a", "two", Some(true), "xx"),
+        ("private-a", "one", Some(true), "xx"),
+        ("private-b", "one", Some(false), "xxx"),
+    ] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD_ROOT, root)
+            .env("STRUO_CACHED_COMMAND_READ", read)
+            .env("STRUO_CACHED_COMMAND_UNREAD", unread)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        if let Some(holds) = holds {
+            assert!(
+                stdout.contains(&format!("cached_command_holds:{holds}")),
+                "{read} {unread}: {stdout}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join("count")).unwrap(),
+            count,
+            "{read} {unread}"
+        );
+    }
+    let recorded = std::fs::read_to_string(root.join("observations.json")).unwrap();
+    assert!(recorded.contains("cached_command"));
+    assert!(!recorded.contains("environment_digest"));
+    assert!(!recorded.contains("private"));
 }
 
 fn counted_git(workspace: &Path, expected: usize) -> std::path::PathBuf {

@@ -12,15 +12,16 @@ use super::{AvailableInput, BuildOutcome};
 mod output_index;
 use output_index::OutputIndex;
 
+/// The first output a running target made ready for its dependents.
 pub(super) struct EarlyTarget {
     pub target_id: String,
     pub provider: SharedProvider,
-    pub available_inputs: BTreeMap<String, AvailableInput>,
+    pub path: String,
+    pub input: AvailableInput,
 }
 
 struct Target {
     provider: SharedProvider,
-    available_inputs: BTreeMap<String, AvailableInput>,
     outputs: BTreeMap<Arc<str>, watch::Sender<Option<AvailableInput>>>,
     completed_outputs: HashSet<String>,
     announced: bool,
@@ -109,7 +110,6 @@ impl Pipeline {
         id: &str,
         provider: SharedProvider,
         actions: &[DeclaredAction],
-        available_inputs: &BTreeMap<String, AvailableInput>,
         workspace_local: bool,
     ) -> Result<()> {
         let completion_paths = provider
@@ -191,7 +191,6 @@ impl Pipeline {
             id,
             Target {
                 provider,
-                available_inputs: available_inputs.clone(),
                 outputs,
                 completed_outputs,
                 announced: false,
@@ -270,12 +269,11 @@ impl Pipeline {
                 None
             } else {
                 target.announced = true;
-                let mut available_inputs = std::mem::take(&mut target.available_inputs);
-                available_inputs.insert(path.to_string(), input);
                 Some(EarlyTarget {
                     target_id: id.to_string(),
                     provider: target.provider.clone(),
-                    available_inputs,
+                    path: path.to_string(),
+                    input,
                 })
             }
         };
@@ -335,7 +333,6 @@ impl Pipeline {
         self.validate(id, &outcome.result.outputs)?;
         let mut registry = self.registry.lock().unwrap();
         if let Some(target) = registry.targets.get_mut(id) {
-            target.available_inputs.clear();
             for (path, state) in &target.outputs {
                 anyhow::ensure!(
                     state.borrow().is_none() || outcome.result.outputs.contains_key(path.as_ref()),
@@ -408,7 +405,6 @@ mod tests {
     fn target(paths: &[&str]) -> Target {
         Target {
             provider: serde_json::Value::Null.into(),
-            available_inputs: BTreeMap::new(),
             outputs: paths
                 .iter()
                 .map(|&path| (Arc::from(path), watch::channel(None).0))

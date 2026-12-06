@@ -14,6 +14,8 @@ use tempfile::TempDir;
 
 #[path = "tests/action_history.rs"]
 mod action_history;
+#[path = "tests/deferred_arguments.rs"]
+mod deferred_arguments;
 #[path = "tests/expansion.rs"]
 mod expansion;
 #[path = "tests/local_state.rs"]

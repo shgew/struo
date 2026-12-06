@@ -11,6 +11,11 @@ use super::store::with_store;
 use super::transitive_set::{self, TransitiveSet};
 use crate::target::AttrValue;
 
+mod captured_arguments;
+mod exact_json;
+pub(super) use captured_arguments::split_captured_arguments;
+pub(super) use exact_json::exact_json;
+
 pub(super) fn attr_value_to_starlark<'v>(
     eval: &Evaluator<'v, '_, '_>,
     value: &AttrValue,

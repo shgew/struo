@@ -45,22 +45,6 @@ fn observed_file_sha256(path: &str) -> anyhow::Result<String> {
     Ok(digest)
 }
 
-fn validate_cached_command_input(observation: &Observation) -> Result<()> {
-    let (actual, expected) = match observation {
-        Observation::FileDigest { path, sha256 } => (file_sha256_hex(Path::new(path))?, sha256),
-        Observation::TreeDigest { path, sha256 } => (
-            struo_host_tree::host_tree_sha256_hex(Path::new(path))?,
-            sha256,
-        ),
-        _ => unreachable!(),
-    };
-    anyhow::ensure!(
-        actual == *expected,
-        "host_cached_command input changed during execution"
-    );
-    Ok(())
-}
-
 #[starlark_module]
 pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     #[allow(clippy::unnecessary_wraps)]
@@ -608,110 +592,43 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
                 .map(|(output, _)| output)
             });
         }
-        let environment = inherited_environment_sha256();
-        observe(Observation::EnvironmentDigest {
-            sha256: environment.clone(),
-        });
-        let ((output, success), observations) = with_store(|store| -> Result<_> {
+        let answer = with_store(|store| {
             let store = store.context("host_cached_command called outside analysis")?;
-            let mut observations = Vec::new();
-            for path in std::iter::once(&resolved).chain(inputs.iter()) {
-                if !Path::new(path).is_absolute() {
-                    anyhow::bail!(
-                        "host_cached_command inputs must be absolute file or directory paths"
-                    );
-                }
-                store.host_cache.observe_path(Path::new(path));
-                let observation = if Path::new(path).is_dir() {
-                    Observation::TreeDigest {
-                        path: path.clone(),
-                        sha256: cached_host_tree_digest(
-                            &store.host_cache,
-                            &store.workspace_root,
-                            Path::new(path),
-                        )?,
-                    }
-                } else {
-                    Observation::FileDigest {
-                        path: path.clone(),
-                        sha256: file_sha256_hex(Path::new(path))?,
-                    }
-                };
-                observations.push(observation);
-            }
-            let slot = sha256_hex(&serde_json::to_vec(&(
-                &argv,
-                &env,
-                &cwd,
+            super::cached_command::CachedCommand {
+                argv: &argv,
+                program: &resolved,
+                inputs: &inputs,
+                env: &env,
+                files: &files,
+                cwd: &cwd,
                 merge_stderr,
                 check,
-            ))?);
-            let key = sha256_hex(&serde_json::to_vec(&(
-                "validated-inputs-v3",
-                &observations,
-                &environment,
                 identity,
-                executable,
-                &files,
-            ))?);
-            let output =
-                crate::analysis::metadata::command(&store.workspace_root, &slot, &key, || {
-                    let stamps = observations
-                        .iter()
-                        .map(|observation| -> Result<_> {
-                            let (Observation::FileDigest { path, .. }
-                            | Observation::TreeDigest { path, .. }) = observation
-                            else {
-                                unreachable!()
-                            };
-                            let stamp = crate::analysis::metadata::input_stamp(Path::new(path))?;
-                            validate_cached_command_input(observation)?;
-                            Ok(stamp)
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    let output = super::command_files::with_files(
-                        &files,
-                        &resolved_argv,
-                        &env,
-                        |argv, env| {
-                            store.host_cache.run_command(
-                                argv,
-                                env,
-                                Some(&cwd),
-                                merge_stderr,
-                                check,
-                                HOST_COMMAND_OUTPUT_LIMIT,
-                            )
-                        },
-                    )?;
-                    for (observation, stamp) in observations.iter().zip(stamps) {
-                        let (Observation::FileDigest { path, .. }
-                        | Observation::TreeDigest { path, .. }) = observation
-                        else {
-                            unreachable!()
-                        };
-                        anyhow::ensure!(
-                            crate::analysis::metadata::input_stamp(Path::new(path))? == stamp,
-                            "host_cached_command input changed during execution"
-                        );
-                        validate_cached_command_input(observation)?;
-                    }
-                    anyhow::ensure!(
-                        inherited_environment_sha256() == environment
-                            && crate::analysis::store::executable_access(Path::new(&resolved)),
-                        "host_cached_command execution environment changed"
-                    );
-                    Ok(output)
-                })?;
-            Ok((output, observations))
+            }
+            .answer(&store.host_cache, &store.workspace_root)
         })?;
-        for observation in observations {
+        let success = answer.success;
+        for observation in answer.inputs {
             observe(observation);
         }
-        if !success {
+        if success {
+            observe(Observation::CachedCommand {
+                output_sha256: sha256_hex(answer.output.as_bytes()),
+                environment_sha256: answer.environment_sha256,
+                argv,
+                program: resolved,
+                inputs,
+                env,
+                files,
+                cwd: cwd.to_string_lossy().into_owned(),
+                merge_stderr,
+                check,
+                identity: identity.map(ToOwned::to_owned),
+            });
+        } else {
             observe_unrecordable();
         }
-        Ok(output)
+        Ok(answer.output)
     }
 
     fn host_file_mode(path: &str) -> anyhow::Result<i64> {

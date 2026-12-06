@@ -124,23 +124,19 @@ impl Patch {
 
 impl Remembered {
     /// `expanded` is the request whose expansion produced `targets`.
-    fn of(expanded: &DeferredExpansion, targets: &[GraphTarget]) -> Self {
-        let mut shared = Vec::<&Arc<DeferredExpansion>>::new();
+    fn of(expanded: &DeferredExpansion, mut targets: Vec<GraphTarget>) -> Self {
+        let mut shared = Vec::<Arc<DeferredExpansion>>::new();
         let mut waiting = Vec::with_capacity(targets.len());
-        let mut settled = Vec::with_capacity(targets.len());
-        for target in targets {
-            waiting.push(target.deferred.as_ref().map(|request| {
+        for target in &mut targets {
+            waiting.push(target.deferred.take().map(|request| {
                 shared
                     .iter()
-                    .position(|known| Arc::ptr_eq(known, request))
+                    .position(|known| Arc::ptr_eq(known, &request))
                     .unwrap_or_else(|| {
                         shared.push(request);
                         shared.len() - 1
                     })
             }));
-            let mut target = target.clone();
-            target.deferred = None;
-            settled.push(target);
         }
         let requests = shared
             .into_iter()
@@ -158,7 +154,7 @@ impl Remembered {
                             promises: request.promises.clone(),
                             build_deps: request.build_deps.clone(),
                             selectors: request.selectors.clone(),
-                            args: JsonValue::Null,
+                            args: Arc::default(),
                             read: request.read.clone(),
                         },
                     },
@@ -166,7 +162,7 @@ impl Remembered {
             })
             .collect();
         Self {
-            targets: settled,
+            targets,
             requests,
             waiting,
         }
@@ -185,7 +181,7 @@ impl Remembered {
             .map(|remembered| {
                 let mut expansion = remembered.expansion;
                 expansion.request.args =
-                    remembered.arguments.apply(Some(&expanded.request.args))?;
+                    Arc::new(remembered.arguments.apply(Some(&expanded.request.args))?);
                 Some(Arc::new(expansion))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -205,13 +201,58 @@ impl Remembered {
     }
 }
 
+/// A finished expansion that has not been written to the analysis memo yet.
+/// Writing it is bookkeeping for later builds, so the build that produced it
+/// continues with the expansion while this is stored.
+pub(super) struct Remember {
+    memo: AnalysisMemo,
+    key: String,
+    expansion: Arc<DeferredExpansion>,
+    targets: Vec<GraphTarget>,
+    observations: struo_frontend::analysis::AnalysisObservations,
+}
+
+impl Remember {
+    /// Write the record on a blocking thread of `tasks`, under the
+    /// expansion's own reservation.
+    pub(super) fn write_on(
+        self: Box<Self>,
+        tasks: &mut tokio::task::JoinSet<()>,
+        permit: struo_core::ResourcePermit,
+    ) {
+        tasks.spawn_blocking(move || {
+            self.write();
+            drop(permit);
+        });
+    }
+
+    fn write(self) {
+        let provider = match serde_json::to_value(Remembered::of(&self.expansion, self.targets)) {
+            Ok(provider) => provider,
+            Err(error) => {
+                tracing::debug!(deferred = %self.expansion.id(), %error, "deferred graph was not remembered");
+                return;
+            }
+        };
+        self.memo.write(
+            &self.key,
+            &AnalysisResult {
+                actions: Vec::new(),
+                provider,
+                declared_outputs: Vec::new(),
+                observations: self.observations,
+            },
+        );
+    }
+}
+
 pub(super) fn evaluate(
     engine: &AnalysisEngine,
     memo: &AnalysisMemo,
     workspace: &Path,
     target: &GraphTarget,
     inputs: &serde_json::Value,
-) -> Result<ExpandedGraph> {
+) -> Result<(ExpandedGraph, Option<Box<Remember>>)> {
     let key = memo
         .is_enabled()
         .then_some(())
@@ -255,10 +296,13 @@ pub(super) fn evaluate(
                     targets = targets.len(),
                     "reused remembered deferred graph"
                 );
-                return Ok(ExpandedGraph {
-                    targets,
-                    observations: cached.observations,
-                });
+                return Ok((
+                    ExpandedGraph {
+                        targets,
+                        observations: cached.observations,
+                    },
+                    None,
+                ));
             }
         }
     }
@@ -273,18 +317,16 @@ pub(super) fn evaluate(
     );
     // An expansion that read something the ledger cannot describe could not
     // be checked later, so it is never remembered.
-    if let Some(key) = key.filter(|_| complete) {
-        memo.write(
-            &key,
-            &AnalysisResult {
-                actions: Vec::new(),
-                provider: serde_json::to_value(Remembered::of(expansion, &result.targets))?,
-                declared_outputs: Vec::new(),
-                observations: result.observations.clone(),
-            },
-        );
-    }
-    Ok(result)
+    let remember = key.filter(|_| complete).map(|key| {
+        Box::new(Remember {
+            memo: memo.clone(),
+            key,
+            expansion: Arc::clone(expansion),
+            targets: result.targets.clone(),
+            observations: result.observations.clone(),
+        })
+    });
+    Ok((result, remember))
 }
 
 #[cfg(test)]
@@ -329,7 +371,7 @@ mod tests {
         targets[1].deferred = Some(Arc::clone(&second));
         targets[3].deferred = Some(Arc::clone(&first));
 
-        let remembered = Remembered::of(&expanded, &targets);
+        let remembered = Remembered::of(&expanded, targets.clone());
         assert_eq!(remembered.requests.len(), 2);
         assert_eq!(remembered.waiting, [Some(0), Some(1), None, Some(0)]);
         let stored = serde_json::to_string(&remembered).unwrap();
@@ -357,7 +399,7 @@ mod tests {
             "first",
             &serde_json::json!({"table": {"a": 1, "b": 2}}),
         ));
-        let remembered = || Remembered::of(&expanded, &targets);
+        let remembered = || Remembered::of(&expanded, targets.clone());
 
         let mut dangling = remembered();
         dangling.waiting[1] = Some(7);

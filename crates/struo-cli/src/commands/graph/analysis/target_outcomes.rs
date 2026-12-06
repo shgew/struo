@@ -35,6 +35,7 @@ use struo_frontend::analysis::{
 };
 use struo_frontend::GraphTarget;
 
+use super::input_layers::{InputLayer, InputLayers};
 use super::source_digest_cache::KnownChanges;
 use super::{AvailableInput, BuildOutcome};
 use crate::commands::change_tracker::ChangePosition;
@@ -267,6 +268,7 @@ impl TargetOutcomes {
         key: &str,
         changes: &KnownChanges,
         dependency_inputs: &mut BTreeMap<String, AvailableInput>,
+        dependency_layers: &InputLayers,
         producers: &super::actions::Producers,
         cache: &struo_cas::CacheProvider,
         observations_hold: impl FnOnce(&AnalysisObservations) -> bool,
@@ -293,7 +295,8 @@ impl TargetOutcomes {
         {
             return None;
         }
-        let outcome = record.into_outcome(&self.fingerprints, dependency_inputs)?;
+        let outcome =
+            record.into_outcome(&self.fingerprints, dependency_inputs, dependency_layers)?;
         self.note_used(&outcome);
         Some(outcome)
     }
@@ -329,8 +332,13 @@ impl TargetOutcomes {
         key: &str,
         changes: &KnownChanges,
     ) -> Option<BuildOutcome> {
-        self.reusable(target, key, changes)
-            .and_then(|record| record.into_outcome(&self.fingerprints, &mut BTreeMap::new()))
+        self.reusable(target, key, changes).and_then(|record| {
+            record.into_outcome(
+                &self.fingerprints,
+                &mut BTreeMap::new(),
+                &InputLayers::default(),
+            )
+        })
     }
 
     fn reusable(&self, target: &GraphTarget, key: &str, changes: &KnownChanges) -> Option<Record> {
@@ -602,6 +610,7 @@ impl Record {
         self,
         fingerprints: &FingerprintStore,
         dependency_inputs: &mut BTreeMap<String, AvailableInput>,
+        dependency_layers: &InputLayers,
     ) -> Option<BuildOutcome> {
         let input_fingerprint = self
             .input_fingerprint
@@ -609,16 +618,26 @@ impl Record {
             .transpose()
             .ok()?;
         let mut available_inputs = std::mem::take(dependency_inputs);
+        let mut removed = false;
         for path in &self.removed_inputs {
-            available_inputs.remove(path);
+            removed |= available_inputs.remove(path).is_some();
         }
-        available_inputs.extend(self.added_inputs);
         // Whether an output is on disk described the disk of the build that
         // wrote the record. A reader restores what it needs instead, which
         // costs nothing for an output that is still in place.
-        for input in available_inputs.values_mut() {
-            input.materialized = false;
+        let mut changes = Vec::new();
+        for (path, input) in &mut available_inputs {
+            if input.materialized {
+                input.materialized = false;
+                changes.push((path.clone(), *input));
+            }
         }
+        for (path, mut input) in self.added_inputs {
+            input.materialized = false;
+            changes.push((path.clone(), input));
+            available_inputs.insert(path, input);
+        }
+        let input_layer = (!removed).then(|| InputLayer::above(dependency_layers, changes));
         Some(BuildOutcome {
             workspace_local: self.workspace_local,
             provider: self.provider,
@@ -647,6 +666,7 @@ impl Record {
                 })
                 .collect(),
             cache_keys: self.cache_keys,
+            input_layer,
         })
     }
 
