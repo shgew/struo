@@ -699,7 +699,9 @@ jobs:
   shellspec-coverage:
     name: ShellSpec matrix coverage
     needs: [shellspec, microsandbox]
-    if: always() && github.event_name != 'pull_request'
+    # Not after a cancellation: a newer push to main cancels this run, and
+    # the missing reports would fail the gate.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: tuist-linux
     steps:
       - uses: actions/checkout@v7
