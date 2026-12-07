@@ -61,9 +61,49 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: mise run release:detect
 
+  # Every macOS job drives its build with the same source-built bootstrap
+  # Struo. Started in parallel, each job missed the remote cache and spent
+  # about two minutes building it, so one job builds it for all of them.
+  macos-bootstrap:
+    name: Build macOS bootstrap Struo
+    needs: detect
+    if: needs.detect.outputs.should-release == 'true'
+    runs-on: tuist-macos
+    steps:
+      - uses: actions/checkout@v7
+      - name: Attach cache volume
+        uses: tuist/cache-volume@fc419583a6033b0e0eb3c39083e32248d2055966 # v1.13.3
+        with:
+          key: release-bootstrap-macos
+          path: target
+      - uses: jdx/mise-action@1648a7812b9aeae629881980618f079932869151
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: "rust jq"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Select Struo cache
+        run: ./mise/tasks/release/select-struo-cache.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Build bootstrap Struo
+        run: |
+          set -euo pipefail
+          struo_bin="$(./mise/tasks/release/bootstrap-struo.sh)"
+          mkdir -p dist/bootstrap
+          cp "${struo_bin}" dist/bootstrap/struo
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-bootstrap-struo
+          path: dist/bootstrap/struo
+          retention-days: 1
+
   build:
     name: Build ${{ matrix.target }}
-    needs: detect
+    needs: [detect, macos-bootstrap]
     if: needs.detect.outputs.should-release == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -135,6 +175,17 @@ jobs:
         run: ./mise/tasks/release/select-struo-cache.sh
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Download macOS bootstrap Struo
+        if: runner.os == 'macOS'
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-bootstrap-struo
+          path: target/shared-bootstrap
+      - name: Use the shared bootstrap Struo
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x target/shared-bootstrap/struo
+          echo "STRUO_BIN=${PWD}/target/shared-bootstrap/struo" >> "$GITHUB_ENV"
       - name: Resolve bootstrap Struo
         run: |
           struo_bin="$(./mise/tasks/release/bootstrap-struo.sh)"
@@ -185,7 +236,7 @@ jobs:
   # parallel instead of one after another on a single runner.
   build-xcframework-slice:
     name: Build XCFramework slice ${{ matrix.target }}
-    needs: detect
+    needs: [detect, macos-bootstrap]
     if: needs.detect.outputs.should-release == 'true'
     runs-on: tuist-macos
     strategy:
@@ -213,6 +264,17 @@ jobs:
         run: ./mise/tasks/release/select-struo-cache.sh
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Download macOS bootstrap Struo
+        if: runner.os == 'macOS'
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-bootstrap-struo
+          path: target/shared-bootstrap
+      - name: Use the shared bootstrap Struo
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x target/shared-bootstrap/struo
+          echo "STRUO_BIN=${PWD}/target/shared-bootstrap/struo" >> "$GITHUB_ENV"
       - name: Resolve bootstrap Struo
         run: |
           struo_bin="$(./mise/tasks/release/bootstrap-struo.sh)"
@@ -291,7 +353,7 @@ jobs:
       # The XCFramework slices are inputs to Struo.xcframework, not assets.
       - name: Flatten artifacts
         run: |
-          rm -rf dist/xcframework-slice-*
+          rm -rf dist/xcframework-slice-* dist/macos-bootstrap-struo
           find dist -type f -exec mv {} dist/ \;
       - name: Generate release notes
         env:
