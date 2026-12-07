@@ -1,9 +1,14 @@
 name: Release
 
 on:
-  push:
-    branches:
-      - main
+  # Once a day, before the European work day, instead of on every push to
+  # main: each release takes six macOS runners, and releasing per push
+  # shipped about fifteen versions a day. Detection compares the latest tag
+  # with HEAD, so a run releases everything merged since the last one.
+  # Dispatch the workflow to release sooner.
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -31,6 +36,8 @@ env:
 jobs:
   detect:
     name: Check for releasable changes
+    # A dispatch from another branch must never publish a release.
+    if: github.ref == 'refs/heads/main'
     runs-on: tuist-linux
     outputs:
       should-release: ${{ steps.detect.outputs.should-release }}

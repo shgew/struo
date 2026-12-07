@@ -4,9 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Pushes to main run on Linux only. main's macOS legs (tests, release
+  # build, ShellSpec, Bazel starter, iOS SDK check) run three times a day
+  # off the macOS peak (06:00, 20:00 and 00:00 Berlin in winter), and on
+  # dispatch: running them after every push kept about a dozen macOS
+  # runners busy for each commit.
+  schedule:
+    - cron: "0 5,19,23 * * *"
+  workflow_dispatch:
 
 concurrency:
-  group: struo-${{ github.ref }}
+  # Keyed by event too, so a push to main never cancels a scheduled macOS run.
+  group: struo-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -63,7 +72,12 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+          if [[ "${{ github.event_name }}" == "schedule" || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            # Scheduled and dispatched runs check the whole tree.
+            echo "rust_ci=true" >> "$GITHUB_OUTPUT"
+            echo "Rust CI required: true (${{ github.event_name }})"
+            exit 0
+          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
             base="${{ github.event.pull_request.base.sha }}"
             head="${{ github.event.pull_request.head.sha }}"
           else
@@ -90,13 +104,14 @@ jobs:
           echo "rust_ci=$rust_ci" >> "$GITHUB_OUTPUT"
           echo "Rust CI required: $rust_ci"
           sed 's/^/- /' changed-files.txt
-      # Dependency bumps from Renovate run on Linux only; main still runs
-      # every platform after they merge, so macOS regressions surface there.
+      # Dependency bumps from Renovate and pushes to main run on Linux only;
+      # the scheduled runs cover main on every platform, so macOS
+      # regressions surface there within hours.
       - id: runners
         name: select runners
         shell: bash
         run: |
-          if [[ "${{ startsWith(github.head_ref, 'renovate/') }}" == "true" ]]; then
+          if [[ "${{ startsWith(github.head_ref, 'renovate/') || github.event_name == 'push' }}" == "true" ]]; then
             echo 'runners=["tuist-linux-large"]' >> "$GITHUB_OUTPUT"
             echo "macos=false" >> "$GITHUB_OUTPUT"
           else
@@ -243,7 +258,7 @@ jobs:
       # fall back to the local cache and skip run reporting.
       - name: Authenticate with Tuist
         id: struo-cache-auth
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         run: '"${{ steps.bootstrap.outputs.bin }}" auth login --provider tuist --no-browser'
       # Selecting by the `crates` path schedules every Rust test target in
@@ -347,7 +362,7 @@ jobs:
       # fall back to the local cache and skip run reporting.
       - name: Authenticate with Tuist
         id: struo-cache-auth
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         run: '"${{ steps.bootstrap.outputs.bin }}" auth login --provider tuist --no-browser'
       - name: Build release binary with Struo
@@ -532,8 +547,9 @@ jobs:
       fail-fast: false
       matrix:
         # macOS shellspec is the most expensive job, so pull requests run it
-        # on Linux only and pushes to main cover macOS.
-        os: ${{ fromJSON(github.event_name == 'push' && needs.changes.outputs.runners || '["tuist-linux-large"]') }}
+        # on Linux only and the scheduled runs of main cover macOS (the
+        # runners output already leaves macOS out of pushes).
+        os: ${{ fromJSON(github.event_name != 'pull_request' && needs.changes.outputs.runners || '["tuist-linux-large"]') }}
     steps:
       - uses: actions/checkout@v7
       # pipx tools link to the python3 they were installed with, which on
@@ -637,7 +653,7 @@ jobs:
   microsandbox:
     name: Microsandbox execution coverage
     needs: release-build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -692,7 +708,9 @@ jobs:
   shellspec-coverage:
     name: ShellSpec matrix coverage
     needs: [shellspec, microsandbox]
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only scheduled and dispatched runs of main have a macOS report; a
+    # push's Linux-only run fails on its own failing examples.
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: tuist-linux
     steps:
       - uses: actions/checkout@v7
