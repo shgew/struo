@@ -30,6 +30,9 @@ jobs:
   warm-loop:
     name: warm-loop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -57,14 +60,44 @@ jobs:
           # pipx tools link to interpreters that Tuist runners lack.
           cache_key_prefix: mise-v1-tuist-${{ env.MISE_CACHE_PYTHON }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libcap-ng-dev libasound2-dev bubblewrap
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: bench
           cache-on-failure: true
           cache-bin: false
+      - name: Resolve bootstrap Struo
+        id: bootstrap
+        run: echo "bin=$(./mise/tasks/release/bootstrap-struo.sh)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STRUO_BOOTSTRAP_SOURCE: source
+      # Fork pull requests cannot mint an OpenID Connect token, so they
+      # fall back to the local cache.
+      - name: Authenticate with Tuist
+        id: struo-cache-auth
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        run: '"${{ steps.bootstrap.outputs.bin }}" auth login --provider tuist --no-browser'
+      # Struo builds the benchmarked release binary through the remote
+      # cache, as the struo workflow's release build does, instead of a
+      # cold `cargo build --release`.
       - name: build struo
-        run: mise exec -- cargo build --release --package struo-cli
+        run: |
+          set -euo pipefail
+          struo_bin="${{ steps.bootstrap.outputs.bin }}"
+          host_target="$(rustc -vV | sed -n 's/^host: //p')"
+          suffix="$(printf '%s' "${host_target}" | tr '.-' '__')"
+          target_id="crates/struo-cli/struo_cli_${suffix}"
+          trap './mise/tasks/release/write-rust-release-manifests.sh --clear >/dev/null 2>&1 || true' EXIT
+          ./mise/tasks/release/prepare-rust-graph-deps.sh --target "${host_target}"
+          ./mise/tasks/release/write-rust-release-manifests.sh --target "${host_target}" --version 0.0.0
+          "${struo_bin}" build "${target_id}" --format json --quiet
+          mkdir -p target/release
+          cp ".struo/out/${target_id}/struo" target/release/struo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STRUO_CACHE_PROVIDER: ${{ steps.struo-cache-auth.outcome == 'success' && 'tuist' || 'local' }}
       - name: trust bench fixture mise configs
         # The bench fixture and the repo root both ship a `mise.toml`.
         # Struo runs each fixture action through a sandboxed mise subprocess
