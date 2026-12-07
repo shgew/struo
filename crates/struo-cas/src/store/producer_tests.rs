@@ -276,3 +276,31 @@ async fn cancel_after_actual_writes(workers: u32) {
     drop(permit);
     assert_eq!(cas.stats().await.unwrap().blob_count, 0);
 }
+
+#[tokio::test]
+async fn raw_production_stores_plain_bytes_and_rejects_the_compressed_marker() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas = Cas::open(temp.path());
+    let provider = crate::CacheProvider::Local(cas.clone());
+    let payload = vec![7_u8; 2 * 1024 * 1024];
+    let bytes = payload.clone();
+    let digest = provider
+        .put_produced_raw_sized((), Some(payload.len() as u64), move |out| {
+            out.write_all(&bytes)
+        })
+        .await
+        .unwrap();
+    assert_eq!(digest, Digest::of_bytes(&payload));
+    assert_eq!(std::fs::read(cas.blob_path(&digest)).unwrap(), payload);
+    assert_eq!(cas.get_blob(&digest).await.unwrap(), payload);
+
+    let mut marked = ZSTD_BLOB_MAGIC.to_vec();
+    marked.extend_from_slice(b"would decode as a compressed blob");
+    let marked_digest = Digest::of_bytes(&marked);
+    assert!(provider
+        .put_produced_raw_sized((), None, move |out| out.write_all(&marked))
+        .await
+        .is_err());
+    assert!(!cas.has_blob(&marked_digest).await.unwrap());
+    assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
+}

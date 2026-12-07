@@ -26,6 +26,9 @@ impl Writer {
         expected: Option<u64>,
         mode: Mode,
     ) -> io::Result<Self> {
+        if let Mode::Raw = mode {
+            return Ok(Self::raw(raw, expected));
+        }
         encoded.write_all(blob::ZSTD_BLOB_MAGIC)?;
         encoded.write_all(&0_u64.to_le_bytes())?;
         let mut output = Self::raw(raw, expected);
@@ -45,6 +48,7 @@ impl Writer {
                     Compression::pipelined(compressor)?
                 }
             }
+            Mode::Raw => unreachable!("raw mode returns before creating a compressor"),
         });
         Ok(output)
     }
@@ -127,10 +131,17 @@ impl Writer {
             .raw
             .into_inner()
             .map_err(io::IntoInnerError::into_error)?;
-        let mut encoded = if let Some(encoder) = self.encoded {
-            encoder.finish()?
-        } else {
-            captured.ok_or_else(|| io::Error::other("missing captured encoding"))?
+        let digest = Digest::from_bytes(*self.hasher.finalize().as_bytes());
+        let mut encoded = match (self.encoded, captured) {
+            (Some(encoder), _) => encoder.finish()?,
+            (None, Some(captured)) => captured,
+            (None, None) if self.prefix == blob::ZSTD_BLOB_MAGIC => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "an uncompressed blob cannot begin with the compressed-blob marker",
+                ))
+            }
+            (None, None) => return Ok((false, digest, raw)),
         };
         encoded.seek(SeekFrom::Start(
             u64::try_from(blob::ZSTD_BLOB_MAGIC.len()).unwrap(),
@@ -146,11 +157,7 @@ impl Writer {
             }
             raw
         };
-        Ok((
-            compressed,
-            Digest::from_bytes(*self.hasher.finalize().as_bytes()),
-            file,
-        ))
+        Ok((compressed, digest, file))
     }
 }
 

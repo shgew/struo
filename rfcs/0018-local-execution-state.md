@@ -36,7 +36,11 @@ release eligible consumers before cache capture finishes. The scoped action
 retains its output locks and resource reservation through capture and verifies
 the captured digests and inputs before publication. Stable directories and cache
 hits release consumers after action completion, restoring cached paths before
-use. Targets containing deferred
+use. Regular-file outputs of a stateful action that no completed-output
+consumer can read are stored in the local tier uncompressed, under the same
+digest, so restoring a deleted, changed or reverted file needs no compile.
+Compressing a large executable on one codec worker dominated capture time.
+Targets containing deferred
 expansion and paths another action may rewrite retain the completion barrier.
 Incomplete dependency identities disable whole-target outcome reuse and
 recording transitively. Independent crates remain parallel. If private producer

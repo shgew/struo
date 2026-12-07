@@ -329,16 +329,30 @@ fn rust_workspace_edits_and_reverts_produce_current_executable_behavior() {
         .status
         .success());
     std::fs::write(&source, "pub fn value() -> u32 { 97 }\n").unwrap();
-    success(
-        &command(root.path(), home.path(), "cargo_demo_bin_demo")
+    let binary = root.path().join(".struo/out/cargo_demo_bin_demo/demo");
+    // A replaced or deleted executable must be restored from the local cache
+    // with the right bytes, never trusted as it is or compiled again.
+    for damage in [None, Some("replace"), Some("delete")] {
+        match damage {
+            Some("replace") => std::fs::write(&binary, "#!/bin/sh\necho 13\n").unwrap(),
+            Some(_) => std::fs::remove_file(&binary).unwrap(),
+            None => {}
+        }
+        let build = command(root.path(), home.path(), "cargo_demo_bin_demo")
             .output()
-            .unwrap(),
-    );
-    let output = Command::new(root.path().join(".struo/out/cargo_demo_bin_demo/demo"))
-        .output()
-        .unwrap();
-    success(&output);
-    assert_eq!(output.stdout, b"97\n");
+            .unwrap();
+        success(&build);
+        if damage.is_some() {
+            assert!(
+                String::from_utf8_lossy(&build.stdout).contains(r#""cache":"hit""#),
+                "after {damage:?}: {}",
+                String::from_utf8_lossy(&build.stdout)
+            );
+        }
+        let output = Command::new(&binary).output().unwrap();
+        success(&output);
+        assert_eq!(output.stdout, b"97\n", "after {damage:?}");
+    }
 }
 
 #[test]

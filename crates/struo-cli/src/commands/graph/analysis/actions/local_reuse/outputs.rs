@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
@@ -13,6 +14,12 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
     lease: &struo_core::ExecutionPermit,
     expected: struo_cas::Digest,
 ) -> Result<()> {
+    if uncompressed_capture(context, action, declared)? {
+        result
+            .outputs
+            .extend(capture_uncompressed(context, declared, lease).await?);
+        return super::validate_inputs(context, declared, expected, lease).await;
+    }
     super::validate_inputs(context, declared, expected, lease).await?;
     if let Some(state) = &declared.local_state {
         publish(context.workspace, state).await?;
@@ -45,6 +52,68 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
         super::validate_inputs(context, declared, expected, lease).await?;
     }
     Ok(())
+}
+
+/// Whether a stateful workspace action stores its outputs uncompressed.
+///
+/// These outputs stay in the local tier and nothing in this build reads them
+/// before the action completes, so compressing them, such as a large debug
+/// executable after every edit, only delays the build. The uncompressed blob
+/// has the same digest and still restores a deleted, changed or reverted file.
+pub(in crate::commands::graph::analysis::actions) fn uncompressed_capture(
+    context: &DeclaredActionContext<'_>,
+    action: &struo_core::Action,
+    declared: &struo_frontend::analysis::DeclaredAction,
+) -> Result<bool> {
+    Ok(declared
+        .local_state
+        .as_ref()
+        .is_some_and(|state| state.outputs.is_empty())
+        && context.producers.workspace_target(context.target_id)
+        && matches!(
+            action,
+            struo_core::Action::RunCommand {
+                sandbox: struo_core::SandboxMode::Off,
+                ..
+            }
+        )
+        && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
+        && !completed_outputs::enabled(context, action, declared))
+}
+
+/// Store regular-file outputs uncompressed; anything else is captured.
+async fn capture_uncompressed(
+    context: &DeclaredActionContext<'_>,
+    declared: &struo_frontend::analysis::DeclaredAction,
+    lease: &struo_core::ExecutionPermit,
+) -> Result<BTreeMap<String, struo_cas::Digest>> {
+    let outputs = declared
+        .outputs
+        .iter()
+        .map(|path| workspace_path(path, "local state output"))
+        .collect::<Result<Vec<_>>>()?;
+    let mut digests = BTreeMap::new();
+    for path in &outputs {
+        let Some(digest) = struo_core::capture_output_file_uncompressed(
+            path,
+            context.workspace,
+            context.cache,
+            lease,
+        )
+        .await?
+        else {
+            return Ok(struo_core::capture_outputs_admitted(
+                &outputs,
+                context.workspace,
+                &context.cache.local_tier(),
+                struo_core::OutputSymlinkMode::default(),
+                Some(lease),
+            )
+            .await?);
+        };
+        digests.insert(path.as_str().to_owned(), digest);
+    }
+    Ok(digests)
 }
 
 async fn publish(workspace: &Path, state: &DeclaredLocalState) -> Result<()> {

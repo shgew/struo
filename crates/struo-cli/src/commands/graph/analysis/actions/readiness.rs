@@ -180,6 +180,7 @@ pub(super) async fn execute(
                 ..
             }
         );
+    let uncompressed_capture = super::local_reuse::uncompressed_capture(context, action, declared)?;
     let (observer, mut receiver) = Observer::new(&declared.ready_outputs, context.output_observer);
     let execution = provider::execute(
         action,
@@ -202,7 +203,8 @@ pub(super) async fn execute(
                 || declared
                     .local_state
                     .as_ref()
-                    .is_some_and(|state| !state.outputs.is_empty())),
+                    .is_some_and(|state| !state.outputs.is_empty())
+                || uncompressed_capture),
     )
     .instrument(tracing::debug_span!(
         "graph_action",

@@ -801,7 +801,10 @@ publishing its result. Executables can consume completed library outputs before
 the library target finishes sealing its cache results. Stable generated
 directories become available after their producing action finishes, with
 cached directories restored before use. Independent crates still compile
-concurrently within the resource pool.
+concurrently within the resource pool. A stateful output that no other action
+in the build consumes, such as a final executable, is stored in the local cache
+uncompressed. This takes more disk than a compressed copy but finishes sooner
+after each edit, and Struo still restores the file if it is deleted or changed.
 
 This mode currently requires Linux local execution and a supported sandbox
 policy. Compiler descendants must preserve inherited lease descriptors and

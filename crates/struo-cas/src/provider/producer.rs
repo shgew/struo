@@ -98,6 +98,25 @@ impl CacheProvider {
         self.mirror_produced(digest).await
     }
 
+    /// Like [`put_produced_sized`](Self::put_produced_sized), storing the bytes
+    /// uncompressed. Trades local disk for capture time on large outputs.
+    pub async fn put_produced_raw_sized<W, G>(
+        &self,
+        guard: G,
+        expected: Option<u64>,
+        produce: W,
+    ) -> Result<Digest>
+    where
+        W: FnOnce(&mut dyn Write) -> io::Result<()> + Send + 'static,
+        G: Send + 'static,
+    {
+        let digest = self
+            .local()
+            .put_produced_raw_sized(guard, expected, produce)
+            .await?;
+        self.mirror_produced(digest).await
+    }
+
     /// Produce and hash on one worker and compress on two zstd workers.
     /// Supply a guard covering all three reservations; the encoder and its
     /// workers are destroyed before this guard is released, even on cancellation.

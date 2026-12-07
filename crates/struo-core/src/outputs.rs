@@ -450,6 +450,36 @@ fn existing_output_matches_digest_owned(
         || digest_raw_file(path, &metadata).is_ok_and(|digest| digest == expected)
 }
 
+/// Store a regular-file output in the local tier without compressing it,
+/// returning `None` for anything else. The digest matches
+/// [`digest_output_file`] and ordinary capture.
+pub async fn capture_output_file_uncompressed(
+    output: &WorkspacePath,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    lease: &crate::ExecutionPermit,
+) -> Result<Option<Digest>> {
+    let abs = output.resolve(workspace_root);
+    let work = async move {
+        let metadata = tokio::fs::symlink_metadata(&abs)
+            .await
+            .map_err(|source| output_metadata_error(output, source))?;
+        if !metadata.is_file() {
+            return Ok(None);
+        }
+        let expected = file_blob_len(&metadata);
+        let guard = crate::resource_scope::current();
+        let digest = cache
+            .local_tier()
+            .put_produced_raw_sized(guard, expected, move |writer| {
+                write_file_blob(&abs, &metadata, writer)
+            })
+            .await?;
+        Ok(Some(digest))
+    };
+    crate::with_execution_permit(lease.clone(), work).await
+}
+
 /// Digest a regular file using the local output encoding, without storing it.
 /// Symlinks and directory trees have no file digest.
 pub fn digest_output_file(path: &Path) -> Result<Option<Digest>> {

@@ -72,7 +72,7 @@ where
         let mut sink = Sink {
             output: output::Writer::new(raw, encoded, expected, mode)?,
             cancelled,
-            bounded_writes: !matches!(mode, Mode::Inline),
+            bounded_writes: !matches!(mode, Mode::Inline | Mode::Raw),
         };
         {
             let mut writer = io::BufWriter::with_capacity(STREAM_CHUNK, &mut sink);

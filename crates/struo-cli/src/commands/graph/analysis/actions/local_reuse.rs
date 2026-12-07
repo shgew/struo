@@ -11,7 +11,7 @@ use super::{lowering, readiness, DeclaredActionContext, Producers};
 mod outputs;
 mod timestamps;
 
-pub(super) use outputs::complete;
+pub(super) use outputs::{complete, uncompressed_capture};
 
 pub(super) fn scope_action(
     producers: &Producers,

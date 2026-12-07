@@ -11,6 +11,7 @@ pub(in crate::store) enum Mode {
     Inline,
     Pipelined,
     Parallel(u32),
+    Raw,
 }
 
 pub(super) enum Compression {
