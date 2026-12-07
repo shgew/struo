@@ -539,7 +539,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Tests run on Linux only: every example runs and passes there too.
+        # The Apple examples Linux skips run in `shellspec-apple` instead.
         os: ["tuist-linux-large"]
     steps:
       - uses: actions/checkout@v7
@@ -641,6 +641,84 @@ jobs:
             docker rm --force "$(cat "$RUNNER_TEMP/struo-test-registry.cid")"
           fi
 
+  # Runs, on macOS and once a night, only the spec files whose examples the
+  # Linux leg skipped (Xcode, Apple Swift and simulator toolchains), so the
+  # Apple support stays covered without running the whole suite on macOS.
+  # The coverage gate fails when an example passes on neither runner.
+  shellspec-apple:
+    name: shellspec (tuist-macos)
+    needs: [changes, release-build, shellspec]
+    if: ${{ !cancelled() && needs.changes.outputs.rust_ci == 'true' && needs.release-build.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: tuist-macos
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Key the mise cache on the host Python
+        shell: bash
+        run: |
+          key="$(python3 -c 'import hashlib, os, sys; print(hashlib.sha256(os.path.realpath(sys.executable).encode()).hexdigest()[:12])' 2>/dev/null || echo none)"
+          echo "MISE_CACHE_PYTHON=${key}" >> "$GITHUB_ENV"
+      - uses: jdx/mise-action@v4
+        with:
+          version: "2026.12.3"
+          experimental: true
+          cache: true
+          cache_key_prefix: mise-v1-tuist-${{ env.MISE_CACHE_PYTHON }}
+      # Bazel test actions need GNU timeout, which Tuist's macOS image lacks.
+      - run: brew install coreutils
+      - uses: actions/download-artifact@v8
+        with:
+          name: struo-tuist-macos
+          path: target/release
+      - run: chmod +x target/release/struo
+      - run: mise exec -- mix local.hex --force
+      - run: mise exec -- mix local.rebar --force
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Provision Android SDK for artifact coverage
+        run: mise exec -- mise run android:install-sdk
+        env:
+          STRUO_ANDROID_SDK_ONLY: "1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: shellspec-results-tuist-linux-large
+          path: linux-shellspec
+      - name: Select the spec files Linux skipped
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -c '
+          import sys, xml.etree.ElementTree as ET
+          files = sorted({case.get("classname") for case in ET.parse(sys.argv[1]).iter("testcase") if case.find("skip") is not None or case.find("skipped") is not None})
+          print("\n".join(files))
+          ' linux-shellspec/shellspec/results_junit.xml > apple-spec-files.txt
+          test -s apple-spec-files.txt
+          wc -l < apple-spec-files.txt
+          cat apple-spec-files.txt
+      - name: Run the Apple ShellSpec files with the pinned Bazel bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          export STRUO_BAZEL_INSTALL_BASE="$scratch/install"
+          export STRUO_BAZEL_BRIDGE_CLASSPATH="$scratch/bridge.jar"
+          export STRUO_BAZEL_DRIVER="$PWD/packages/bazel/driver.py"
+          export STRUO_BAZEL_PYTHON="$(mise exec python@3.13.18 -- python3 -c 'import sys; print(sys.executable)')"
+          env -i "$STRUO_BAZEL_PYTHON" --version
+          USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
+          "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
+          mapfile -t spec_files < apple-spec-files.txt
+          mise exec -- shellspec --output junit --reportdir report/shellspec "${spec_files[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shellspec-results-tuist-macos
+          path: report/
+          if-no-files-found: error
+
   microsandbox:
     name: Microsandbox execution coverage
     needs: release-build
@@ -698,10 +776,11 @@ jobs:
 
   shellspec-coverage:
     name: ShellSpec matrix coverage
-    needs: [shellspec, microsandbox]
-    # Not after a cancellation: a newer push to main cancels this run, and
-    # the missing reports would fail the gate.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: [shellspec, shellspec-apple, microsandbox]
+    # Only the nightly and dispatched runs of main have the macOS report;
+    # pushes run Linux only. Not after a cancellation, whose missing reports
+    # would fail the gate.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     runs-on: tuist-linux
     steps:
       - uses: actions/checkout@v7
@@ -714,6 +793,7 @@ jobs:
           python3 .github/scripts/check_shellspec_coverage.py \
             --inventory shellspec-results/shellspec-results-tuist-linux-large/shellspec-inventory/results_junit.xml \
             shellspec-results/shellspec-results-tuist-linux-large/shellspec/results_junit.xml \
+            shellspec-results/shellspec-results-tuist-macos/shellspec/results_junit.xml \
             shellspec-results/shellspec-results-microsandbox/shellspec/results_junit.xml
 
   # The Windows jobs stay on GitHub-hosted runners because Tuist's runner
