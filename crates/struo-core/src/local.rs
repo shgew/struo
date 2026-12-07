@@ -144,11 +144,43 @@ fn open_redirects(
     Ok((stdout_file, stderr_file))
 }
 
-fn spawn(
+/// Spawn attempts after the first while the program is still busy.
+const BUSY_EXECUTABLE_RETRIES: u32 = 8;
+
+/// Spawn `command`, retrying while the kernel reports its program busy.
+///
+/// A child forked by a concurrent action inherits, until its own exec, any
+/// descriptor open at that moment, including one Struo holds while copying an
+/// executable input into a sandbox. Executing that copy then fails with
+/// `ETXTBSY` although nothing writes it anymore. The failed exec started
+/// nothing, so trying again once the other child has exec'd is safe.
+async fn spawn_retrying_busy(
     command: &mut Command,
     network: NetworkPolicy,
     stdout: Option<std::fs::File>,
     stderr: Option<std::fs::File>,
+    workspace: &Path,
+) -> std::io::Result<GroupChild> {
+    let (stdout, stderr) = (stdout.as_ref(), stderr.as_ref());
+    let mut delay = std::time::Duration::from_millis(2);
+    for _ in 0..BUSY_EXECUTABLE_RETRIES {
+        match spawn(command, network, stdout, stderr, workspace) {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                debug!(%error, delay_ms = delay.as_millis(), "retrying busy executable");
+                tokio::time::sleep(delay).await;
+                delay *= 2;
+            }
+            result => return result,
+        }
+    }
+    spawn(command, network, stdout, stderr, workspace)
+}
+
+fn spawn(
+    command: &mut Command,
+    network: NetworkPolicy,
+    stdout: Option<&std::fs::File>,
+    stderr: Option<&std::fs::File>,
     workspace: &Path,
 ) -> std::io::Result<GroupChild> {
     let leases = crate::local_state::inheritance(workspace)?;
@@ -156,36 +188,35 @@ fn spawn(
     {
         let _ = network;
         // Avoid running libSystem fork handlers in a multithreaded process.
-        GroupChild::spawn_native_with_leases(
-            command.as_std(),
-            stdout.as_ref(),
-            stderr.as_ref(),
-            &leases,
-        )?
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "local execution requires posix_spawn working-directory support",
-            )
-        })
+        GroupChild::spawn_native_with_leases(command.as_std(), stdout, stderr, &leases)?.ok_or_else(
+            || {
+                std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "local execution requires posix_spawn working-directory support",
+                )
+            },
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
         #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
         if !network.is_denied() {
-            if let Some(child) = GroupChild::spawn_native_with_leases(
-                command.as_std(),
-                stdout.as_ref(),
-                stderr.as_ref(),
-                &leases,
-            )? {
+            if let Some(child) =
+                GroupChild::spawn_native_with_leases(command.as_std(), stdout, stderr, &leases)?
+            {
                 return Ok(child);
             }
         }
         let _ = network;
         crate::local_state::attach(command, leases);
-        command.stdout(stdout.map_or_else(Stdio::piped, Stdio::from));
-        command.stderr(stderr.map_or_else(Stdio::piped, Stdio::from));
+        let stdio = |file: Option<&std::fs::File>| {
+            file.map_or_else(
+                || Ok(Stdio::piped()),
+                |file| file.try_clone().map(Stdio::from),
+            )
+        };
+        command.stdout(stdio(stdout)?);
+        command.stderr(stdio(stderr)?);
         GroupChild::spawn(command)
     }
 }
@@ -307,12 +338,11 @@ async fn spawn_and_capture(
     );
 
     let started = std::time::Instant::now();
-    let mut group =
-        spawn(&mut command, network, stdout, stderr, workspace_root).map_err(|source| {
-            Error::Spawn {
-                program: program.clone(),
-                source,
-            }
+    let mut group = spawn_retrying_busy(&mut command, network, stdout, stderr, workspace_root)
+        .await
+        .map_err(|source| Error::Spawn {
+            program: program.clone(),
+            source,
         })?;
     let stdout_pipe = group.take_stdout();
     let stderr_pipe = group.take_stderr();

@@ -88,6 +88,32 @@ async fn missing_program_bad_cwd_and_denied_executable_fail_at_spawn() {
     }
 }
 
+#[tokio::test]
+async fn executable_still_open_for_writing_runs_once_the_writer_closes() {
+    let (workspace, cache) = setup();
+    let tool = workspace.path().join("tool");
+    std::fs::copy("/bin/sh", &tool).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Stands in for the descriptor a concurrently forked child inherits while
+    // an executable input is copied into a sandbox.
+    let writer = std::fs::OpenOptions::new().write(true).open(&tool).unwrap();
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(writer);
+    });
+    let argv = vec![tool.display().to_string(), "-c".into(), "exit 3".into()];
+    let env = BTreeMap::new();
+    let result = execute_command(
+        invocation(&argv, &env, Some(5000), NetworkPolicy::Unrestricted),
+        workspace.path(),
+        &cache,
+    )
+    .await
+    .unwrap();
+    closer.join().unwrap();
+    assert_eq!(result.exit_code, 3);
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn confined_actions_cannot_write_through_inherited_host_descriptors() {
