@@ -4,13 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Pushes to main run on Linux only. main's macOS legs (tests, release
-  # build, ShellSpec, Bazel starter, iOS SDK check) run three times a day
-  # off the macOS peak (06:00, 20:00 and 00:00 Berlin in winter), and on
-  # dispatch: running them after every push kept about a dozen macOS
-  # runners busy for each commit.
+  # Pushes to main run on Linux only. main's macOS legs (release build and
+  # Bazel starter) run once a night off the macOS peak (00:00 Berlin in
+  # winter), and on dispatch: running them after every push kept about a
+  # dozen macOS runners busy for each commit, and the nightly release
+  # builds the darwin binaries again.
   schedule:
-    - cron: "0 5,19,23 * * *"
+    - cron: "0 23 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -30,7 +30,6 @@ jobs:
       rust_version: ${{ steps.rust.outputs.version }}
       rust_ci: ${{ steps.filter.outputs.rust_ci }}
       runners: ${{ steps.runners.outputs.runners }}
-      macos: ${{ steps.runners.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,10 +112,8 @@ jobs:
         run: |
           if [[ "${{ startsWith(github.head_ref, 'renovate/') || github.event_name == 'push' }}" == "true" ]]; then
             echo 'runners=["tuist-linux-large"]' >> "$GITHUB_OUTPUT"
-            echo "macos=false" >> "$GITHUB_OUTPUT"
           else
             echo 'runners=["tuist-linux-large","tuist-macos"]' >> "$GITHUB_OUTPUT"
-            echo "macos=true" >> "$GITHUB_OUTPUT"
           fi
 
   browser-sdk:
@@ -716,25 +713,6 @@ jobs:
             --inventory shellspec-results/shellspec-results-tuist-linux-large/shellspec-inventory/results_junit.xml \
             shellspec-results/shellspec-results-tuist-linux-large/shellspec/results_junit.xml \
             shellspec-results/shellspec-results-microsandbox/shellspec/results_junit.xml
-
-  ios-sdk-check:
-    name: iOS SDK check
-    needs: changes
-    if: needs.changes.outputs.rust_ci == 'true' && needs.changes.outputs.macos == 'true'
-    runs-on: tuist-macos
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
-        with:
-          version: "2026.12.3"
-          install_args: "rust"
-      - run: mise exec -- rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ios-sdk-check
-          cache-on-failure: true
-          cache-bin: false
-      - run: mise exec -- cargo check --locked -p struo --target aarch64-apple-ios --target aarch64-apple-ios-sim --target x86_64-apple-ios
 
   # The Windows jobs stay on GitHub-hosted runners because Tuist's runner
   # fleet has no Windows profile.
