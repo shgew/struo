@@ -17,7 +17,10 @@ use prelude_schemas::{
     append_script_schema, parse_target_kind_schemas_with_context, prelude_message, script_schema,
     starlark_prelude_target_kind_schemas, validate_unique_target_kinds, TargetKindSchemaSource,
 };
-pub(crate) use prelude_schemas::{prelude_exports, target_kind_schemas_from_compiled_exports};
+pub(crate) use prelude_schemas::{
+    prelude_exports, target_kind_schemas_from_compiled_exports, PreludeExports,
+    EVALUATOR_STACK_BYTES,
+};
 
 /// Fully qualified graph target label.
 #[derive(Deserialize, Debug, Clone, Serialize, PartialEq, Eq)]
@@ -168,6 +171,9 @@ pub struct TargetKindSchema {
     /// Whether this target kind expands locked graph data before validation.
     #[serde(skip)]
     pub(crate) has_resolver: bool,
+    /// Whether this target kind declares an analysis `impl`.
+    #[serde(skip)]
+    pub(crate) has_impl: bool,
     #[serde(default)]
     pub accepts_ready_dependencies: bool,
     /// Dependency expectations for this target kind.

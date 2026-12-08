@@ -8,11 +8,11 @@ pub struct ExpandedGraph {
 
 impl AnalysisEngine {
     pub fn validate_graph(&self, workspace: &Path, graph: &[GraphTarget]) -> Vec<Diagnostic> {
-        crate::workspace_validator::validate_graph(
-            workspace,
-            graph,
-            &self.compiled.target_kind_schemas,
-        )
+        let schemas = match self.target_kind_schemas() {
+            Ok(schemas) => schemas,
+            Err(error) => return vec![Diagnostic::new("invalid_prelude", format!("{error:#}"))],
+        };
+        crate::workspace_validator::validate_graph(workspace, graph, schemas)
     }
 
     /// [`Self::validate_graph`] for a graph whose producers have not all run
@@ -24,12 +24,11 @@ impl AnalysisEngine {
         graph: &[GraphTarget],
         awaited: &dyn Fn(&str) -> bool,
     ) -> Vec<Diagnostic> {
-        crate::workspace_validator::validate_graph_awaiting(
-            workspace,
-            graph,
-            &self.compiled.target_kind_schemas,
-            awaited,
-        )
+        let schemas = match self.target_kind_schemas() {
+            Ok(schemas) => schemas,
+            Err(error) => return vec![Diagnostic::new("invalid_prelude", format!("{error:#}"))],
+        };
+        crate::workspace_validator::validate_graph_awaiting(workspace, graph, schemas, awaited)
     }
 
     /// Validate only `checked`, resolving its references against `targets`,
@@ -41,12 +40,11 @@ impl AnalysisEngine {
         targets: &std::collections::BTreeMap<&str, &GraphTarget>,
         checked: &[&GraphTarget],
     ) -> Vec<Diagnostic> {
-        crate::workspace_validator::validate_targets(
-            workspace,
-            targets,
-            checked,
-            &self.compiled.target_kind_schemas,
-        )
+        let schemas = match self.target_kind_schemas() {
+            Ok(schemas) => schemas,
+            Err(error) => return vec![Diagnostic::new("invalid_prelude", format!("{error:#}"))],
+        };
+        crate::workspace_validator::validate_targets(workspace, targets, checked, schemas)
     }
 
     pub fn expand_graph(
@@ -69,7 +67,7 @@ impl AnalysisEngine {
         let (store, result) = with_active_store(store, || {
             Module::with_temp_heap(|module| {
                 let callback = self
-                    .compiled
+                    .compiled()?
                     .module
                     .get(implementation)
                     .with_context(|| format!("reading graph expander `{implementation}`"))?;
@@ -121,7 +119,7 @@ impl AnalysisEngine {
                     expansion,
                     raw,
                     arguments,
-                    &self.compiled.target_kind_schemas,
+                    &self.compiled()?.target_kind_schemas,
                 )
                 .map_err(anyhow::Error::new)
             })

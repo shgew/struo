@@ -120,7 +120,7 @@ pub struct AnalysisEngine {
     source: Arc<str>,
     analysis_key_prefix: Arc<OnceLock<(String, sha2::Sha256)>>,
     portable_source: Option<&'static str>,
-    compiled: Arc<CompiledPrelude>,
+    compiled: Arc<PreludeCell>,
     host_cache: HostCache,
     options: AnalysisOptions,
     configuration: crate::manifest::BuildConfiguration,
@@ -135,19 +135,37 @@ struct CompiledPrelude {
     target_kind_schemas: Vec<TargetKindSchema>,
 }
 
+/// A prelude compiled up front, or on first use.
+///
+/// A build whose analyses all replay from stored records never evaluates the
+/// prelude, and compiling a megabyte of Starlark is most of what such a build
+/// spends before its first action. Until something needs the module, target
+/// kind schemas come from the ones persisted for the same source, which are
+/// read out of the same exports.
+#[derive(Default)]
+struct PreludeCell {
+    compiled: OnceLock<std::result::Result<Arc<CompiledPrelude>, String>>,
+    exports: OnceLock<Arc<crate::graph::PreludeExports>>,
+}
+
+impl PreludeCell {
+    fn compiled(compiled: Arc<CompiledPrelude>) -> Arc<Self> {
+        let cell = Self::default();
+        let _ = cell.compiled.set(Ok(compiled));
+        Arc::new(cell)
+    }
+}
+
 impl fmt::Debug for AnalysisEngine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AnalysisEngine")
             .field("source_path", &self.source_path)
             .field("source_len", &self.source.len())
-            .field("module", &"<compiled>")
             .field(
                 "target_kind_callbacks",
-                &self.compiled.target_kind_callbacks,
-            )
-            .field(
-                "target_kind_schemas",
-                &self.compiled.target_kind_schemas.len(),
+                &self
+                    .compiled_if_ready()
+                    .map(|compiled| &compiled.target_kind_callbacks),
             )
             .field("host_cache", &self.host_cache)
             .field("options", &self.options)
@@ -206,7 +224,7 @@ impl AnalysisEngine {
         // An engine compiled from the same source already holds every resolver
         // callback, so the megabyte of Starlark is not parsed a second time.
         let prelude = match engine.filter(|engine| *engine.source == *source) {
-            Some(engine) => ResolverPrelude::Compiled(&engine.compiled),
+            Some(engine) => ResolverPrelude::Compiled(engine.compiled()?),
             None => ResolverPrelude::Source(&source),
         };
         resolve_targets_in_starlark(
@@ -311,7 +329,7 @@ impl AnalysisEngine {
             source,
             analysis_key_prefix: Arc::default(),
             portable_source: None,
-            compiled,
+            compiled: PreludeCell::compiled(compiled),
             host_cache: HostCache::default(),
             options,
             configuration,
@@ -357,13 +375,7 @@ impl AnalysisEngine {
         {
             return Self::from_compiled_workspace(root, options, loading, source, compiled);
         }
-        let mut engine = Self::from_source_with_path(
-            crate::modules::COMBINED_MODULE_PATH,
-            source,
-            options,
-            true,
-        )?;
-        retain_scoped_prelude(&engine.source, &engine.compiled);
+        let mut engine = Self::uncompiled(crate::modules::COMBINED_MODULE_PATH, source, options);
         engine.configuration =
             crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
         loading.compact();
@@ -395,26 +407,86 @@ impl AnalysisEngine {
         options: AnalysisOptions,
         extract_target_kind_schemas: bool,
     ) -> Result<Self> {
-        let source_path = source_path.into();
-        let source = source.into();
-        let compiled = Arc::new(compile_prelude(
-            &source_path,
-            &source,
+        let mut engine = Self::uncompiled(source_path, source, options);
+        engine.compiled = PreludeCell::compiled(Arc::new(compile_prelude(
+            &engine.source_path,
+            &engine.source,
             extract_target_kind_schemas,
-        )?);
-        Ok(Self {
-            source_path,
-            source,
+        )?));
+        Ok(engine)
+    }
+
+    fn uncompiled(
+        source_path: impl Into<Arc<str>>,
+        source: impl Into<Arc<str>>,
+        options: AnalysisOptions,
+    ) -> Self {
+        Self {
+            source_path: source_path.into(),
+            source: source.into(),
             analysis_key_prefix: Arc::default(),
             portable_source: None,
-            compiled,
+            compiled: Arc::default(),
             host_cache: HostCache::default(),
             options,
             configuration: crate::manifest::BuildConfiguration::default(),
             configuration_path_suffix: String::new(),
             constructor_loading: None,
             loading: None,
-        })
+        }
+    }
+
+    /// The compiled prelude, compiling it now if no one has needed it yet.
+    fn compiled(&self) -> Result<&CompiledPrelude> {
+        self.compiled
+            .compiled
+            .get_or_init(|| {
+                // The first caller may be a worker thread with a small stack.
+                let compiled = std::thread::scope(|scope| {
+                    std::thread::Builder::new()
+                        .name("struo-prelude".to_string())
+                        .stack_size(crate::graph::EVALUATOR_STACK_BYTES)
+                        .spawn_scoped(scope, || {
+                            compile_prelude(&self.source_path, &self.source, true)
+                        })
+                        .map_err(anyhow::Error::from)?
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .map(Arc::new)
+                .map_err(|error| format!("{error:#}"))?;
+                retain_scoped_prelude(&self.source, &compiled);
+                Ok(compiled)
+            })
+            .as_deref()
+            .map_err(|message| anyhow!("{message}"))
+    }
+
+    fn compiled_if_ready(&self) -> Option<&CompiledPrelude> {
+        self.compiled.compiled.get()?.as_deref().ok()
+    }
+
+    /// Target kind schemas, without compiling the prelude when persisted ones
+    /// for the same source describe them.
+    pub(crate) fn target_kind_schemas(&self) -> Result<&[TargetKindSchema]> {
+        if let Some(compiled) = self.compiled_if_ready() {
+            return Ok(&compiled.target_kind_schemas);
+        }
+        let exports = self
+            .compiled
+            .exports
+            .get_or_init(|| crate::graph::prelude_exports(&self.source));
+        match &exports.target_kinds {
+            Ok(schemas) => Ok(schemas),
+            Err(_) => Ok(&self.compiled()?.target_kind_schemas),
+        }
+    }
+
+    fn target_kind_schema(&self, kind: &str) -> Option<&TargetKindSchema> {
+        self.target_kind_schemas()
+            .ok()?
+            .iter()
+            .find(|schema| schema.kind == kind)
     }
 
     #[must_use]
@@ -424,30 +496,38 @@ impl AnalysisEngine {
 
     #[must_use]
     pub fn target_kind_has_impl(&self, kind: &str) -> bool {
-        self.compiled.target_kind_callbacks.has_impl(kind)
+        match self.compiled_if_ready() {
+            Some(compiled) => compiled.target_kind_callbacks.has_impl(kind),
+            None => self
+                .target_kind_schema(kind)
+                .is_some_and(|schema| schema.has_impl),
+        }
     }
 
     pub fn target_kind_accepts_ready_dependencies(&self, kind: &str) -> bool {
-        self.compiled
-            .target_kind_callbacks
-            .by_kind
-            .get(kind)
-            .is_some_and(|flags| flags.accepts_ready_dependencies)
+        match self.compiled_if_ready() {
+            Some(compiled) => compiled
+                .target_kind_callbacks
+                .by_kind
+                .get(kind)
+                .is_some_and(|flags| flags.accepts_ready_dependencies),
+            None => self
+                .target_kind_schema(kind)
+                .is_some_and(|schema| schema.accepts_ready_dependencies),
+        }
     }
 
     #[must_use]
     pub fn target_kind_has_resolver(&self, kind: &str) -> bool {
-        self.compiled
-            .target_kind_schemas
-            .iter()
-            .any(|schema| schema.kind == kind && schema.has_resolver())
+        self.target_kind_schema(kind)
+            .is_some_and(TargetKindSchema::has_resolver)
     }
 
     pub fn load_graph_workspace(&self, root: &Path) -> Result<Vec<GraphTarget>> {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
             crate::graph::load_graph_workspace_with_compiled_schemas(
                 root,
-                &self.compiled.target_kind_schemas,
+                &self.compiled()?.target_kind_schemas,
                 &self.options,
                 &self.configuration,
                 self.graph_loading_inputs(false)?,
@@ -491,7 +571,7 @@ impl AnalysisEngine {
         super::with_analysis_resources_blocking(Arc::clone(&self.host_cache.resources), || {
             crate::graph::load_graph_workspace_with_context(
                 root,
-                &self.compiled.target_kind_schemas,
+                &self.compiled()?.target_kind_schemas,
                 targets,
                 deferred,
                 &self.options,
@@ -795,9 +875,10 @@ impl AnalysisEngine {
             configuration: &self.configuration,
             configuration_path_suffix: &self.configuration_path_suffix,
         };
+        let compiled = self.compiled()?;
         analyze_target_with_host_cache(
-            &self.compiled.module,
-            &self.compiled.target_kind_callbacks,
+            &compiled.module,
+            &compiled.target_kind_callbacks,
             self.host_cache.clone(),
             &analysis,
         )
@@ -1621,6 +1702,49 @@ mod tests {
     }
 
     #[test]
+    fn target_kind_metadata_does_not_compile_the_prelude() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(
+            workspace.path().join("struo.toml"),
+            "[modules]\npaths = ['local.star']\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.path().join("local.star"),
+            "def _impl(ctx):\n    return {}\nlocal = target_kind(impl = _impl, accepts_ready_dependencies = True)\nbare = target_kind()\n",
+        )
+        .unwrap();
+        let kinds = BTreeSet::from(["local".into(), "bare".into(), "rust_binary".into()]);
+        let engine = AnalysisEngine::for_target_kinds_recorded(
+            workspace.path(),
+            AnalysisOptions::default(),
+            &kinds,
+            crate::LoadingInputs::default(),
+        )
+        .unwrap();
+        let flags = |engine: &AnalysisEngine| {
+            ["local", "bare", "rust_binary", "cargo_workspace", "missing"].map(|kind| {
+                (
+                    engine.target_kind_has_impl(kind),
+                    engine.target_kind_accepts_ready_dependencies(kind),
+                    engine.target_kind_has_resolver(kind),
+                )
+            })
+        };
+        let lazy_flags = flags(&engine);
+        let lazy_schemas = engine.target_kind_schemas().unwrap().to_vec();
+        assert!(engine.validate_graph(workspace.path(), &[]).is_empty());
+        assert!(engine.compiled_if_ready().is_none());
+        assert_eq!(lazy_flags[0], (true, true, false));
+        assert_eq!(lazy_flags[1], (false, false, false));
+        assert!(lazy_flags[2].0);
+
+        let compiled = engine.compiled().unwrap();
+        assert_eq!(lazy_schemas, compiled.target_kind_schemas);
+        assert_eq!(lazy_flags, flags(&engine));
+    }
+
+    #[test]
     fn unrecorded_resolver_releases_loading_memory_before_expanding() {
         let workspace = tempfile::tempdir().unwrap();
         let capacity = 256 * 1024 * 1024;
@@ -1658,7 +1782,10 @@ mod tests {
         )
         .unwrap();
         let second = AnalysisEngine::for_workspace(workspace.path()).unwrap();
-        assert!(Arc::ptr_eq(&first.compiled, &second.compiled));
+        assert!(std::ptr::eq(
+            first.compiled().unwrap(),
+            second.compiled().unwrap()
+        ));
         assert_ne!(
             first.implementation_fingerprint(),
             second.implementation_fingerprint()

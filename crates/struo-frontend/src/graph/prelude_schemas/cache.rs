@@ -27,7 +27,7 @@ pub(super) fn load(source: &str) -> PreludeExports {
 
 fn key(source: &str, executable: &str) -> String {
     let mut hash = blake3::Hasher::new();
-    hash.update(b"struo.schemas.v5\0");
+    hash.update(b"struo.schemas.v6\0");
     hash.update(&(executable.len() as u64).to_le_bytes());
     hash.update(executable.as_bytes());
     hash.update(source.as_bytes());
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn cache_key_uses_versioned_and_framed_content() {
-        let framed = b"struo.schemas.v5\0\x02\0\0\0\0\0\0\0abc";
+        let framed = b"struo.schemas.v6\0\x02\0\0\0\0\0\0\0abc";
         assert_eq!(key("c", "ab"), blake3::hash(framed).to_hex().as_str());
         assert_ne!(key("c", "ab"), key("bc", "a"));
     }

@@ -15,7 +15,7 @@ type Chunk = (&'static str, Cow<'static, str>);
 
 /// Compiling deeply nested expressions recurses, and this runs on a thread
 /// that does not get the main thread's stack.
-const EVALUATOR_STACK_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const EVALUATOR_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 /// Evaluates on a thread of its own and returns as soon as the declarations
 /// are read. Releasing a module that holds every prelude function takes a
