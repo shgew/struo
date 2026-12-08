@@ -710,7 +710,9 @@ jobs:
           env -i "$STRUO_BAZEL_PYTHON" --version
           USE_BAZEL_VERSION=9.3.3 mise exec -- bazelisk --batch --install_base="$STRUO_BAZEL_INSTALL_BASE" --output_base="$scratch/output" version
           "$STRUO_BAZEL_PYTHON" packages/bazel/build.py --install-base "$STRUO_BAZEL_INSTALL_BASE" --javac "$JAVA_HOME/bin/javac" --output "$STRUO_BAZEL_BRIDGE_CLASSPATH"
-          mapfile -t spec_files < apple-spec-files.txt
+          # macOS ships bash 3.2, which has no mapfile.
+          spec_files=()
+          while IFS= read -r spec_file; do spec_files+=("$spec_file"); done < apple-spec-files.txt
           mise exec -- shellspec --output junit --reportdir report/shellspec "${spec_files[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
