@@ -39,6 +39,36 @@ pub(super) fn attach(
     Ok(())
 }
 
+/// Install the same filter `attach` hands bubblewrap on this process, for a
+/// traced command: bubblewrap's filter would deny the tracer `ptrace`, so the
+/// traced child installs it itself before running the command.
+pub(super) fn install(allow_network_bind: bool) -> io::Result<()> {
+    let program = instructions(allow_network_bind)?
+        .into_iter()
+        .map(|(code, jt, jf, k)| libc::sock_filter { code, jt, jf, k })
+        .collect::<Vec<_>>();
+    let filter = libc::sock_fprog {
+        len: u16::try_from(program.len()).map_err(|_| invalid("seccomp filter too long"))?,
+        filter: program.as_ptr().cast_mut(),
+    };
+    // SAFETY: `filter` points at `program`, which outlives both calls. The
+    // kernel copies the program before returning.
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+            || libc::prctl(
+                libc::PR_SET_SECCOMP,
+                libc::SECCOMP_MODE_FILTER,
+                &raw const filter,
+                0,
+                0,
+            ) != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 fn instructions(allow_network_bind: bool) -> io::Result<Vec<(u16, u8, u8, u32)>> {
     let arch = if cfg!(all(target_arch = "x86_64", target_pointer_width = "64")) {
         0xc000_003e

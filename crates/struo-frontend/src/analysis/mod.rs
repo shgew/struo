@@ -29,7 +29,7 @@ pub use resources::{
 
 pub use globals::{
     flush_host_tree_digest_caches, inherited_environment_sha256, is_command,
-    receipt_observation_holds, recorded_commands_hold,
+    receipt_observation_holds, recorded_commands_hold, tracked_read_observations,
 };
 mod store;
 mod transitive_set;

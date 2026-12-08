@@ -496,8 +496,13 @@ pub(in crate::analysis) fn observe_recorded_paths(
 pub fn receipt_observation_holds(observation: &Observation) -> bool {
     use crate::analysis::store::which_on_path;
     match observation {
-        Observation::ReadDir { path, names } => {
-            let (actual, complete) = read_host_dir_names(path);
+        Observation::ReadDir {
+            path,
+            names,
+            excluded,
+        } => {
+            let (mut actual, complete) = read_host_dir_names(path);
+            actual.retain(|name| !excluded.contains(name));
             complete && &actual == names
         }
         Observation::Which { name, resolved } => {

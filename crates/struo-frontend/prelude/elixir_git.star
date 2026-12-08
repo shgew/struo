@@ -73,7 +73,7 @@ def _mix_git_metadata_impl(ctx):
         inputs = [script, lock, stage], outputs = [output],
         env = _mix_dependency_action_env(ctx, toolchain, {"MIX_HOME": toolchain["mix_home"], "MIX_ARCHIVES": toolchain["mix_home"] + "/archives", "MIX_ENV": attrs["mix_env"], "MIX_TARGET": attrs["mix_target"], "HEX_OFFLINE": "true", "STRUO_MIX_SOURCE_APP": attrs["_mix_source_app"], "STRUO_MIX_SOURCE_MANAGER": attrs.get("_mix_source_manager") or ""}),
         stdout = output, cacheable = False,
-        sandbox = "read-only-workspace", network = "deny",
+        sandbox = "read-only-workspace", network = "deny", track_reads = True, untracked_entries = ["_build"],
         toolchain_identity = toolchain["identity"] + "\x00mix-git-manifest.v1",
     )
     return {}

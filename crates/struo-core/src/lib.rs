@@ -6,7 +6,10 @@
 //! buffered.
 
 mod access_trace;
-pub use access_trace::{run_helper as run_access_trace_helper, HELPER_VERB as ACCESS_TRACE_VERB};
+pub use access_trace::tracked::{track_reads, TrackedAccess};
+pub use access_trace::{
+    run_helper as run_access_trace_helper, Op as AccessKind, HELPER_VERB as ACCESS_TRACE_VERB,
+};
 mod action;
 pub mod artifacts;
 pub use struo_presentation::ActionHistoryKey;

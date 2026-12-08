@@ -11,6 +11,11 @@ pub(super) struct Spec {
     pub program: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// Install the seccomp filter in the helper instead of through
+    /// bubblewrap, with network binding allowed when true. Set for a traced
+    /// command, whose tracer runs between bubblewrap and the helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seccomp: Option<bool>,
 }
 
 pub(super) fn write(path: &Path, spec: &Spec) -> io::Result<()> {
@@ -93,6 +98,7 @@ mod tests {
             program: "true".into(),
             args: vec!["x".repeat(usize::try_from(MAX_BYTES).unwrap())],
             env: BTreeMap::new(),
+            seccomp: None,
         };
         assert!(write(&path, &spec).is_err());
         assert!(path.metadata().unwrap().len() <= MAX_BYTES);

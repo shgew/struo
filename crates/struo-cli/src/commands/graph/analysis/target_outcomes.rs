@@ -665,6 +665,7 @@ impl Record {
                     action
                 })
                 .collect(),
+            tracked_reads: None,
             cache_keys: self.cache_keys,
             input_layer,
         })

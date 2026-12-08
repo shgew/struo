@@ -272,6 +272,31 @@ def _elixir_host_runtime():
         "path": _parent_dir(elixir) + ":" + _parent_dir(erl) + ":/usr/bin:/bin:/usr/sbin:/sbin",
     }
 
+# Variables that point the runtime at code or configuration outside its
+# installation, which a probe's declared inputs could not cover.
+_ELIXIR_OPAQUE_ENV = ["ERL_LIBS", "ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS", "ERL_COMPILER_OPTIONS", "ELIXIR_ERL_OPTIONS", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"]
+
+def _elixir_install_roots(runtime):
+    roots = []
+    for tool in [runtime["elixir"], runtime["erl"]]:
+        if not tool or not tool.startswith("/"):
+            return None
+        root = _parent_dir(_parent_dir(host_path_canonicalize(tool)))
+        if not root.startswith("/") or root == "/" or not host_path_exists(root + "/bin") or not host_path_exists(root + "/lib"):
+            return None
+        if root not in roots:
+            roots.append(root)
+    return roots
+
+# A toolchain probe whose answer is pinned by the Elixir and Erlang
+# installations, any extra paths it names, and the inherited environment, so a
+# recorded answer stays valid evidence without asking the command again.
+def _elixir_probe(runtime, argv, env = {}, merge_stderr = False, inputs = []):
+    roots = None if any([host_env(name) for name in _ELIXIR_OPAQUE_ENV]) else _elixir_install_roots(runtime)
+    if roots == None:
+        return host_command(argv, env = env, merge_stderr = merge_stderr)
+    return host_cached_command(argv, inputs = roots + [path for path in inputs if host_path_exists(path)], env = env, merge_stderr = merge_stderr)
+
 def _elixir_compiler_toolchain(worker = True):
     remote = _elixir_execution_toolchain() if worker else None
     if remote:
@@ -280,8 +305,8 @@ def _elixir_compiler_toolchain(worker = True):
     elixir = runtime["elixir"]
     elixirc = _elixir_host_tool("elixirc")
     erl = runtime["erl"]
-    version = host_command([elixir, "--version"]).strip()
-    elixirc_version = host_command([elixirc, "--version"]).strip()
+    version = _elixir_probe(runtime, [elixir, "--version"]).strip()
+    elixirc_version = _elixir_probe(runtime, [elixirc, "--version"]).strip()
     identity = "struo.elixir.compiler.v1\x00" + elixir + "\x00" + elixirc + "\x00" + erl + "\x00" + version + "\x00" + elixirc_version
     return {
         "elixir": elixir,
@@ -299,8 +324,9 @@ def _elixir_mix_toolchain(worker = True):
         return remote
     compiler = _elixir_compiler_toolchain(worker = False)
     mix = _elixir_host_tool("mix")
-    mix_version = host_command([mix, "--version"]).strip()
-    mix_home_info = host_command([
+    runtime = {"elixir": compiler["elixir"], "erl": compiler["erl"]}
+    mix_version = _elixir_probe(runtime, [mix, "--version"]).strip()
+    mix_home_info = _elixir_probe(runtime, [
         compiler["elixir"],
         "-e",
         """Mix.start()
@@ -4350,6 +4376,7 @@ mix_source_metadata = target_kind(
         attr("_mix_source_manager", "string", default = "", docs = "Resolver-owned explicit or inherited native build manager.", configurable = False),
         attr("_mix_git_offline", "bool", default = "false", docs = "Resolver-owned cache-only Git acquisition policy.", configurable = False),
         attr("_mix_git_refresh", "string", default = "initial", docs = "Resolver-owned retained Git reference observation generation.", configurable = False),
+        attr("srcs_exclude", "list<string>", default = "[]", docs = "Package-relative globs that test selection and test discovery bindings leave out of `srcs`. Generated local metadata targets list the build, dependency, and `node_modules` trees inside the dependency, which manifest evaluation never reads.", configurable = False),
     ],
     providers = ["mix_metadata", "mix_source"],
     capabilities = [capability("build", ["default"])],

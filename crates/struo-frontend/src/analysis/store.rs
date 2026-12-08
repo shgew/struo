@@ -315,6 +315,16 @@ pub struct DeclaredAction {
     pub intermediate: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub private_artifact_outputs: bool,
+    /// Record every path a read-only-workspace command reads, probes, lists,
+    /// or executes, so its result can serve as replay evidence on hosts that
+    /// trace such commands completely.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub track_reads: bool,
+    /// Directory entry names a tracked command declares its answer ignores,
+    /// such as build output it never reads. They are left out of every
+    /// directory listing its record keeps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untracked_entries: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toolchain_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,6 +580,10 @@ pub enum Observation {
     ReadDir {
         path: String,
         names: Vec<String>,
+        /// Entry names left out of `names` and of any later listing, for a
+        /// command that declared its answer does not depend on them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        excluded: Vec<String>,
     },
     Paths {
         expansion: String,
@@ -666,7 +680,7 @@ impl AnalysisObservations {
         }
     }
 
-    fn record(&mut self, observation: Observation) {
+    pub(super) fn record(&mut self, observation: Observation) {
         // A target that asks the same question twice records it once. Order is
         // otherwise preserved, which keeps a record readable next to the impl
         // that produced it.

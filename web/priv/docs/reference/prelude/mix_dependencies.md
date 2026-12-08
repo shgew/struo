@@ -39,8 +39,19 @@ configuration and nonserializable project values are also unsupported.
 Root and dependency metadata actions use uncached, read-only workspace execution
 with network access denied and private scratch space. Unsupported hosts fail
 closed. Automatic native-project discovery uses the same read-only policy at
-the original project path. Dynamic discovery cannot supply complete persisted
-read observations, so it does not establish affected-query replay authority.
+the original project path. On Linux, Struo traces these metadata commands and
+records every path they read, probed, listed or executed, so a settled graph
+replays for read-only queries and affected-test selection without running
+them; a change to any of those paths makes the query ask for a build first.
+Toolchain probes are keyed by the Elixir and Erlang installation trees, the
+inherited environment and, for the Hex repository probe, the Mix archives and
+Hex configuration.
+When `ERL_LIBS`, `ERL_FLAGS`, `ELIXIR_ERL_OPTIONS` or a similar runtime
+variable points outside the installation, the probes run on every load and do
+not establish replay authority. Other hosts keep running the metadata commands
+and do not replay. Builds that each settle one environment, such as
+`mix-dev-resolved` and then `mix-prod-resolved`, add to the same stored graph,
+which replays once every environment is settled.
 Include the root manifest, lockfile pattern and project-owned manifest helpers in
 `resolver_inputs`. When that attribute is omitted, Struo uses `srcs` instead.
 An absent lockfile is allowed on the public Hex path. Builds produce proposed
@@ -83,7 +94,8 @@ Checked-in graph
 snapshots use the materialized-source compatibility reader, which requires sources under
 `vendor_dir`, normally `deps`, and uses native Mix convergence. Older manager
 metadata retains native source inference and parent-manager inheritance.
-Full native Git/Rebar compatibility and durable query replay still need acceptance.
+Full native Git/Rebar compatibility still needs acceptance. Projects with locked
+Rebar packages probe Rebar on every load and do not replay read-only queries.
 Cross-checkout remote restoration covers pinned Hex and Git source trees with
 independent HOME directories, the origin unavailable and a changed consumer build.
 This does not establish portable compiled-package cache hits. Git acceptance also
@@ -242,9 +254,8 @@ supporting input globs and explicit environment removals. Both evaluations use
 `read-only-workspace`, deny network access and remain uncached. Generated root
 metadata targets set `_mix_root`, `_mix_manifest` and `_mix_lockfile` to evaluate
 the original root lock. `_mix_publication` carries original read and directory
-preconditions through deferred resolution. Query and affected-test replay must
-preserve these volatile producer requirements; durable replay acceptance remains
-unfinished.
+preconditions through deferred resolution. Query and affected-test replay
+check these producers through their tracked reads, as described above.
 Generated Git metadata targets set `_mix_git_submodules = true` when the native
 declaration requests recursive pinned submodule acquisition. Its default is false.
 Generated local and Git metadata targets carry `_mix_source_app` and

@@ -274,7 +274,8 @@ def _mix_hex_repository():
         value = host_env(key)
         if value:
             env[key] = value
-    return json_decode(host_command([runtime["elixir"], "-e", """
+    archives = host_env("MIX_ARCHIVES") or (_elixir_mix_toolchain(worker = False)["mix_home"] + "/archives")
+    return json_decode(_elixir_probe(runtime, [runtime["elixir"], "-e", """
 Mix.start()
 Mix.Local.append_archives()
 result = try do
@@ -292,7 +293,7 @@ rescue
   error -> %{"error" => Exception.message(error)}
 end
 IO.binwrite(:json.encode(result))
-"""], env = env))
+"""], env = env, inputs = [config, archives]))
 
 def _mix_repository_metadata_impl(ctx):
     policy = _json_encode(_mix_hex_repository())
@@ -412,7 +413,7 @@ def _mix_graph_metadata_round(ctx, graph, metadata, repository, round, requests,
         publication = _mix_publication_snapshot(ctx, source_inputs, source_root = declaration["_mix_source_root"])
         graph["publication"] = _mix_merge_publication(graph.get("publication") or {}, publication)
         targets.append({"name": name, "kind": "mix_source_metadata", "srcs": _mix_source_globs(source_root), "attrs": {
-            "source_root": source_root, "mix_env": declaration["env"],
+            "source_root": source_root, "mix_env": declaration["env"], "srcs_exclude": _mix_package_build_trees(source_root),
             "_mix_source_app": declaration["app"], "_mix_source_manager": declaration.get("manager") or declaration.get("_mix_parent_manager") or "",
             "env": environment_attrs["env"], "_mix_env_unset": environment_attrs["_mix_env_unset"],
             "_mix_context_inputs": ctx["attrs"].get("resolver_inputs") or ctx["srcs"],

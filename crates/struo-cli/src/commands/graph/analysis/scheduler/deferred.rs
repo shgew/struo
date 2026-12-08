@@ -107,11 +107,13 @@ impl BuildScheduler<'_> {
                     .is_some_and(|target| target.deferred.is_none())
             {
                 while remembering.join_next().await.is_some() {}
+                self.finish_replay(&state);
                 return Ok(state.builds.outcomes);
             }
             state.schedule_ready(&self, &mut running)?;
             if state.builds.completed == state.reachable.len() {
                 while remembering.join_next().await.is_some() {}
+                self.finish_replay(&state);
                 return Ok(state.builds.outcomes);
             }
             let joined = tokio::select! {
@@ -146,6 +148,18 @@ impl BuildScheduler<'_> {
                     }
                 }
             }
+        }
+    }
+}
+
+impl BuildScheduler<'_> {
+    fn finish_replay(&self, state: &DeferredState) {
+        if let Some(replay) = &self.context.replay {
+            replay.finish(
+                &self.context.analyzer,
+                &self.context.workspace,
+                &state.targets,
+            );
         }
     }
 }

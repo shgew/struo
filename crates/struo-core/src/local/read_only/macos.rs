@@ -10,6 +10,9 @@ pub(super) fn command(
     scratch: &Path,
     network: NetworkPolicy,
     allow_network_bind: bool,
+    // Seatbelt cannot observe reads that succeed, so a traced command runs
+    // untraced and leaves no record.
+    _trace: Option<&crate::access_trace::tracked::TraceDir>,
 ) -> io::Result<Command> {
     if !network.is_denied() {
         return Err(invalid(

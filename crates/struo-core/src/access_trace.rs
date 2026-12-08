@@ -36,6 +36,7 @@ mod macos;
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod tracked;
 
 /// The hidden CLI verb that runs the helper.
 pub const HELPER_VERB: &str = "__trace";
@@ -135,9 +136,10 @@ pub(crate) enum Event {
     Socket { address: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// What a traced call did with a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Op {
+pub enum Op {
     Read,
     Probe,
     List,

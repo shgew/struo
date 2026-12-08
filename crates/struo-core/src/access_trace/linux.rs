@@ -224,12 +224,41 @@ impl<'a> Tracer<'a> {
             }
             return Ok(());
         }
+        let exec = ok && pending.op == Op::Exec;
         self.log.write(&Event::Access {
             op: pending.op,
             path: pending.path,
             ok,
-        })
+        })?;
+        // The kernel opens a script's interpreter and a program's dynamic
+        // loader itself, without a syscall the tracer sees; the new image's
+        // file mappings name them.
+        if exec {
+            for path in mapped_files(pid) {
+                self.log.write(&Event::Access {
+                    op: Op::Exec,
+                    path,
+                    ok: true,
+                })?;
+            }
+        }
+        Ok(())
     }
+}
+
+fn mapped_files(pid: libc::pid_t) -> Vec<PathBuf> {
+    let Ok(maps) = std::fs::read_to_string(format!("/proc/{pid}/maps")) else {
+        return Vec::new();
+    };
+    let mut paths = maps
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(5))
+        .filter(|path| path.starts_with('/'))
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 fn resume(pid: libc::pid_t, signal: libc::c_int) {
@@ -292,9 +321,12 @@ fn at(pid: libc::pid_t, dirfd: libc::c_int, path: u64, op: Op) -> Option<Pending
         };
         base.join(path)
     };
+    // Keep `..` as the program spelled it: collapsing it lexically names
+    // another file when the component before it is a symlink. Readers that
+    // compare paths normalize them themselves.
     Some(Pending {
         op,
-        path: super::normalize(&path),
+        path,
         socket: false,
     })
 }

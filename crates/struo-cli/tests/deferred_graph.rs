@@ -2238,3 +2238,127 @@ project = target_kind(attrs = [attr("_default_test_roots", "list<string>", confi
     ]));
     assert_eq!(workspace.text("executed"), "ranran");
 }
+
+const TRACKED_RECORD: &str = r#"run_action(argv = ["/bin/cat", workspace_root() + "/" + ctx["attr"]["source"]], stdout = out, outputs = [out], env = {"PATH": "/usr/bin:/bin"}, cacheable = False, sandbox = "read-only-workspace", network = "deny", track_reads = True)"#;
+
+/// Whether this host cannot confine read-only workspace commands, in which
+/// case the build failing says so and nothing else can be checked.
+fn confinement_unavailable(output: &std::process::Output) -> bool {
+    let error = String::from_utf8_lossy(&output.stderr);
+    !output.status.success() && cfg!(target_os = "linux") && error.contains("Landlock")
+}
+
+#[test]
+fn tracked_read_only_metadata_supplies_replay_evidence() {
+    for tracked in [true, false] {
+        let record = if tracked {
+            TRACKED_RECORD.to_owned()
+        } else {
+            TRACKED_RECORD.replace(", track_reads = True", "")
+        };
+        let module = CONVERGENCE.replace("copy_path(ctx[\"attr\"][\"source\"], out)", &record);
+        let workspace = Workspace::new(&module);
+        let build = workspace.invoke(&["build", "app"]);
+        if confinement_unavailable(&build) {
+            return;
+        }
+        succeeds(build);
+        assert_eq!(
+            workspace.text(".struo/out/app/result.txt"),
+            "alpha,beta,gamma"
+        );
+        std::fs::remove_dir_all(workspace.root.path().join(".struo/out")).unwrap();
+        let output = workspace.invoke(&["query", "target", "shared"]);
+        assert!(
+            !workspace.root.path().join(".struo/out").exists(),
+            "a read-only query ran metadata producers"
+        );
+        // Only the Linux tracer records every read, so only there does an
+        // uncached producer's answer count as evidence.
+        if !tracked || !cfg!(target_os = "linux") {
+            assert!(
+                !output.status.success(),
+                "untracked uncached evidence replayed"
+            );
+            assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+            continue;
+        }
+        succeeds(output);
+        std::fs::write(workspace.root.path().join("right.json"), "[\"changed\"]").unwrap();
+        let output = workspace.invoke(&["query", "target", "shared"]);
+        assert!(!output.status.success(), "a stale tracked read replayed");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+        assert!(!workspace.root.path().join(".struo/out").exists());
+    }
+}
+
+#[test]
+fn builds_that_each_settle_part_of_a_graph_replay_together() {
+    let module = format!(
+        r#"
+def _seed(ctx):
+    return {{
+        "targets": [
+            {{"name": "left", "kind": "record", "srcs": ["left.json"], "attrs": {{"source": "left.json"}}}},
+            {{"name": "right", "kind": "record", "srcs": ["right.json"], "attrs": {{"source": "right.json"}}}},
+        ],
+        "roots": ["./first", "./second"],
+        "deferred": [
+            defer_graph(key = "first", after = ["./left"], implementation = "define", promises = {{"first": "product"}}, args = "first", read = {{"./left": ["record.json"]}}),
+            defer_graph(key = "second", after = ["./right"], implementation = "define", promises = {{"second": "product"}}, args = "second", read = {{"./right": ["record.json"]}}),
+        ],
+    }}
+
+def define(ctx):
+    features = []
+    for trees in ctx["inputs"].values():
+        for tree in trees:
+            features += json_decode(tree["files"]["record.json"])
+    return {{"targets": [{{"name": ctx["args"], "kind": "product", "deps": ctx["after"], "attrs": {{"value": ",".join(sorted(features))}}}}]}}
+
+def _record(ctx):
+    out = declare_output("record.json")
+    {TRACKED_RECORD}
+    return {{}}
+
+def _product(ctx):
+    write_path(declare_output("value.txt"), ctx["attr"]["value"])
+    return {{"value": ctx["attr"]["value"]}}
+
+def _project(ctx):
+    write_path(declare_output("result.txt"), ",".join([dep["value"] for dep in ctx["deps"]]))
+    return {{}}
+
+record = target_kind(attrs = [attr("source", "string", required = True)], providers = ["metadata"], capabilities = [capability("build", ["default"])], impl = _record)
+product = target_kind(attrs = [attr("value", "string", required = True)], deps = [dep("deps", ["metadata"])], providers = ["product"], capabilities = [capability("build", ["default"])], impl = _product)
+project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capability("build", ["default"])], resolver = _seed, impl = _project)
+"#
+    );
+    let workspace = Workspace::new(&module);
+    let build = workspace.invoke(&["build", "first"]);
+    if confinement_unavailable(&build) || !cfg!(target_os = "linux") {
+        return;
+    }
+    succeeds(build);
+    assert_eq!(workspace.text(".struo/out/first/value.txt"), "alpha,gamma");
+    let output = workspace.invoke(&["query", "target", "first"]);
+    assert!(!output.status.success(), "a partly settled graph replayed");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+    succeeds(workspace.invoke(&["build", "second"]));
+    assert_eq!(workspace.text(".struo/out/second/value.txt"), "alpha,beta");
+    std::fs::remove_dir_all(workspace.root.path().join(".struo/out")).unwrap();
+    for target in ["first", "second"] {
+        succeeds(workspace.invoke(&["query", "target", target]));
+    }
+    assert!(!workspace.root.path().join(".struo/out").exists());
+    // The first build's producer read left.json; its evidence must survive
+    // the second build's record.
+    std::fs::write(workspace.root.path().join("left.json"), "[\"changed\"]").unwrap();
+    let output = workspace.invoke(&["query", "target", "second"]);
+    assert!(
+        !output.status.success(),
+        "the earlier build's stale evidence replayed"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
+    assert!(!workspace.root.path().join(".struo/out").exists());
+}

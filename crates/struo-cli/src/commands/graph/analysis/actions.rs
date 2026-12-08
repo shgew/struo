@@ -15,7 +15,7 @@ use struo_core::{
     InputFingerprintComponent, InputFingerprintManifest, ResourcePool, SandboxMode, WorkspacePath,
 };
 use struo_frontend::analysis::{
-    AnalysisResult, DeclaredAction, DeclaredActionOperation, DeclaredArgFile,
+    AnalysisObservations, AnalysisResult, DeclaredAction, DeclaredActionOperation, DeclaredArgFile,
     DeclaredInputDiscovery, DeclaredPreparePathMode,
 };
 use struo_frontend::GraphTarget;
@@ -95,6 +95,10 @@ struct DeclaredActionOutcome {
     artifacts: BTreeMap<String, Digest>,
     evidence_record: Option<EvidenceRecord>,
     restored_outputs: pending_outputs::Restoration,
+    /// The host's answers for every path an uncached action that tracks its
+    /// reads touched, or `None` when it does not track them or its record is
+    /// incomplete.
+    tracked_reads: Option<AnalysisObservations>,
     /// Wall time spent hashing inputs and building the action digest
     /// (the "prepare" phase). Rendered as
     /// a distinct sub-span so cache-hit runs still show what
@@ -122,6 +126,9 @@ struct DeclaredActionsState {
     intermediate_outputs: BTreeSet<String>,
     evidence_records: Vec<EvidenceRecord>,
     per_action_outcomes: Vec<PerActionOutcome>,
+    /// The tracked reads of every uncached action so far, or `None` once one
+    /// ran without a complete record.
+    tracked_reads: Option<AnalysisObservations>,
 }
 
 impl DeclaredActionsState {
@@ -145,6 +152,7 @@ impl DeclaredActionsState {
             intermediate_outputs: BTreeSet::new(),
             evidence_records: Vec::new(),
             per_action_outcomes: Vec::new(),
+            tracked_reads: Some(AnalysisObservations::default()),
         }
     }
 
@@ -164,13 +172,23 @@ impl DeclaredActionsState {
 
     fn record(
         &mut self,
-        outcome: DeclaredActionOutcome,
+        mut outcome: DeclaredActionOutcome,
         streams: bool,
         per_action: Option<PerActionOutcome>,
         policy: &CachedResultPolicy,
     ) {
         pending_outputs::mark_restored(self, &outcome.restored_outputs);
         self.per_action_outcomes.extend(per_action);
+        if outcome.cache_state == EvidenceCacheState::Bypass {
+            self.tracked_reads = self
+                .tracked_reads
+                .take()
+                .zip(outcome.tracked_reads.take())
+                .map(|(mut all, reads)| {
+                    all.absorb(reads);
+                    all
+                });
+        }
         self.prior_actions_digest = Some(extend_prior_actions_digest(
             self.prior_actions_digest,
             self.action_digests.len(),
@@ -282,6 +300,7 @@ impl DeclaredActionsState {
             cached_results: self.cached_results,
             intermediate_outputs: self.intermediate_outputs,
             per_action_outcomes: self.per_action_outcomes,
+            tracked_reads: self.tracked_reads,
             input_layer: None,
         }
     }
@@ -1284,6 +1303,7 @@ async fn run_cacheable_declared_action(
         artifacts: BTreeMap::new(),
         evidence_record,
         restored_outputs,
+        tracked_reads: None,
         // The outer `run_declared_action` fills these in after
         // observing prepare + execute spans from the outside.
         prepare_ms: 0,
@@ -1894,39 +1914,73 @@ async fn run_uncacheable_declared_action(
                         preparation::setup(context, action, declared, &lease).await?;
                     }
                     let mut artifacts = BTreeMap::new();
-                    let result = uncached::execute_declared(
+                    let execution = uncached::execute_declared(
                         context,
                         action,
                         declared,
                         &lease,
                         &requested,
                         &mut artifacts,
-                    )
-                    .await?;
-                    Ok((result, artifacts))
+                    );
+                    let (result, reads) = if declared.track_reads {
+                        let (result, reads) = struo_core::track_reads(execution).await;
+                        (result?, reads)
+                    } else {
+                        (execution.await?, None)
+                    };
+                    let reads = match reads {
+                        Some(reads) if result.exit_code == 0 => {
+                            let workspace = context.workspace.to_path_buf();
+                            let written = declared
+                                .outputs
+                                .iter()
+                                .chain(&declared.clean_paths)
+                                .chain(&declared.create_dirs)
+                                .map(|path| workspace.join(path))
+                                .collect::<Vec<_>>();
+                            let untracked = declared.untracked_entries.clone();
+                            lease
+                                .run_blocking(move || {
+                                    let state = workspace.join(".struo");
+                                    struo_frontend::analysis::tracked_read_observations(
+                                        &reads,
+                                        &untracked,
+                                        |path| {
+                                            path.starts_with(&state)
+                                                || written.iter().any(|w| path.starts_with(w))
+                                        },
+                                    )
+                                })
+                                .await?
+                        }
+                        _ => None,
+                    };
+                    Ok((result, artifacts, reads))
                 }
             },
         )
     };
     // An action without outputs exists for its side effect, so each
-    // declaration runs it.
-    let (result, artifacts) = if declared.outputs.is_empty() || !requested.is_empty() {
-        run(requested).await
-    } else {
-        context
-            .producers
-            .run_uncached_once(context.workspace, action_digest, || async {
-                run(requested).await.map(|(result, _)| result)
-            })
-            .await
-            .map(|result| (result, BTreeMap::new()))
-    }
-    .with_context(|| {
-        format!(
-            "executing action {} for {} ({})",
-            context.index, context.target_id, context.identifier
-        )
-    })?;
+    // declaration runs it. An action that tracks its reads runs for each
+    // declaration too, so each one has its own record.
+    let (result, artifacts, tracked_reads) =
+        if declared.outputs.is_empty() || !requested.is_empty() || declared.track_reads {
+            run(requested).await
+        } else {
+            context
+                .producers
+                .run_uncached_once(context.workspace, action_digest, || async {
+                    run(requested).await.map(|(result, _, _)| result)
+                })
+                .await
+                .map(|result| (result, BTreeMap::new(), None))
+        }
+        .with_context(|| {
+            format!(
+                "executing action {} for {} ({})",
+                context.index, context.target_id, context.identifier
+            )
+        })?;
     if result.exit_code != 0 {
         return Err(uncacheable_action_failure(
             &context,
@@ -1967,6 +2021,15 @@ async fn run_uncacheable_declared_action(
         artifacts,
         evidence_record,
         restored_outputs: pending_outputs::Restoration::default(),
+        // Preparing a path removes or creates its operand and reads nothing
+        // else, so it has a complete record with no reads.
+        tracked_reads: tracked_reads.or_else(|| {
+            matches!(
+                declared.operation,
+                Some(DeclaredActionOperation::PreparePath { .. })
+            )
+            .then(AnalysisObservations::default)
+        }),
         prepare_ms: 0,
         execute_ms: 0,
     })

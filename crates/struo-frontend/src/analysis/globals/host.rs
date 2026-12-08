@@ -415,7 +415,6 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             }
         };
         if read_only_workspace {
-            observe_unrecordable();
             let program = argv
                 .first()
                 .context("host_command requires a non-empty argv")?;
@@ -424,23 +423,41 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
             let cwd = cwd.map_or_else(|| workspace.clone(), PathBuf::from);
             let output = std::thread::scope(|scope| {
                 scope
-                    .spawn(|| -> Result<std::process::Output> {
+                    .spawn(|| -> Result<(std::process::Output, Option<Vec<struo_core::TrackedAccess>>)> {
                         let runtime = tokio::runtime::Builder::new_current_thread()
                             .enable_all()
                             .build()?;
-                        Ok(runtime.block_on(struo_core::capture_read_only_command(
-                            &argv,
-                            &env,
-                            &workspace,
-                            &cwd,
-                            300_000,
-                            max_output_bytes,
-                            allow_network_bind,
-                        ))?)
+                        let (output, reads) = runtime.block_on(struo_core::track_reads(
+                            struo_core::capture_read_only_command(
+                                &argv,
+                                &env,
+                                &workspace,
+                                &cwd,
+                                300_000,
+                                max_output_bytes,
+                                allow_network_bind,
+                            ),
+                        ));
+                        Ok((output?, reads))
                     })
                     .join()
                     .map_err(|_| anyhow!("confined host_command worker panicked"))?
             })?;
+            let (output, reads) = output;
+            // The command sees only the environment it was given, so what it
+            // answered follows from the paths it read. Each is recorded as
+            // the host has it now, and a later check asks about each again.
+            let state = workspace.join(".struo");
+            match reads.and_then(|reads| {
+                super::tracked_read_observations(&reads, &[], |path| path.starts_with(&state))
+            }) {
+                Some(observations) => {
+                    for observation in observations.entries() {
+                        observe(observation.clone());
+                    }
+                }
+                None => observe_unrecordable(),
+            }
             if check && !output.status.success() {
                 anyhow::bail!(
                     "confined host_command exited with {}: {}",
@@ -933,22 +950,31 @@ pub(super) fn host_globals(builder: &mut GlobalsBuilder) {
     /// non-directory paths (and schema parsing) return an empty list.
     /// Names are bare file names, letting rules enumerate host toolchains
     /// (for example SDK version directories) without a host shell.
-    #[allow(clippy::unnecessary_wraps)]
+    /// `exclude` names entries the caller ignores: they are left out of the
+    /// result and of the recorded answer, so one appearing later does not
+    /// invalidate it.
     fn host_read_dir<'v>(
         path: &str,
+        #[starlark(require = named)] exclude: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let heap = eval.heap();
         if !analysis_active() {
             return Ok(heap.alloc(Vec::<String>::new()));
         }
-        let (names, complete) = read_host_dir_names(path);
+        let excluded = exclude
+            .map(|value| unpack_string_list(value, "exclude"))
+            .transpose()?
+            .unwrap_or_default();
+        let (mut names, complete) = read_host_dir_names(path);
         if !complete {
             observe_unrecordable();
         }
+        names.retain(|name| !excluded.contains(name));
         observe(Observation::ReadDir {
             path: path.to_string(),
             names: names.clone(),
+            excluded,
         });
         Ok(heap.alloc(names))
     }

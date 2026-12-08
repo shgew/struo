@@ -461,9 +461,9 @@ EX
     for environment in dev prod test; do
       native_struo -C "$WORKSPACE" build "app/mix-$environment-resolved" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
     done
-    native_struo -C "$WORKSPACE" query 'MATCH (t:Target)-[:DEPENDS_ON]->(d:Target) WHERE t.id CONTAINS "/mix-" AND t.kind = "mix_package" RETURN t.id, d.id' > "$SPEC_ROOT/edges.json" 2> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err" >&2; return 1; }
+    native_struo query 'MATCH (t:Target)-[:DEPENDS_ON]->(d:Target) WHERE t.id CONTAINS "/mix-" AND t.kind = "mix_package" AND d.kind = "mix_package" RETURN t.id, d.id' > "$SPEC_ROOT/edges.json" 2> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err" >&2; return 1; }
     grep -q '"rows":\[\["app/mix-test-first","app/mix-test-second"\]\]' "$SPEC_ROOT/edges.json" || { cat "$SPEC_ROOT/edges.json"; return 1; }
-    native_struo -C "$WORKSPACE" query targets > "$SPEC_ROOT/targets.json" 2>> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err"; return 1; }
+    native_struo query targets > "$SPEC_ROOT/targets.json" 2>> "$SPEC_ROOT/edges.err" || { cat "$SPEC_ROOT/edges.err"; return 1; }
     grep -q '"id":"app/mix-dev-first"' "$SPEC_ROOT/targets.json" || { cat "$SPEC_ROOT/targets.json"; return 1; }
     grep -q '"id":"app/mix-test-second"' "$SPEC_ROOT/targets.json" || { cat "$SPEC_ROOT/targets.json"; return 1; }
     ! grep -q '"id":"app/mix-dev-second"' "$SPEC_ROOT/targets.json" || { cat "$SPEC_ROOT/targets.json"; return 1; }
@@ -656,8 +656,8 @@ PY
     native_struo query 'MATCH (a:Target {id: "apps/helper/mix_application_dev"})-[:DEPENDS_ON]->(d:Target) RETURN d.id' > "$SPEC_ROOT/helper-deps.json" 2>&1
     ! grep -q locked "$SPEC_ROOT/helper-deps.json" || { echo "a dependency for another target reached the host build" >&2; return 1; }
     for path in config/config.exs mix.lock; do
-      selected="$(native_struo query affected-tests --changed-path "$path" 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
-      [ "$selected" = apps/greeter/mix_tests ] || { echo "a change to the umbrella's $path selected '$selected'" >&2; return 1; }
+      selected="$(native_struo query affected-tests --changed-path "app/$path" 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
+      [ "$selected" = app/apps/greeter/mix_tests ] || { echo "a change to the umbrella's $path selected '$selected'" >&2; return 1; }
     done
   }
 
@@ -706,8 +706,8 @@ PY
       native_struo build "mix-$environment-resolved" > "$SPEC_ROOT/settled-$environment.json" 2> "$SPEC_ROOT/settled.err" || { cat "$SPEC_ROOT/settled.err" >&2; return 1; }
     done
     native_struo query targets > /dev/null 2> "$SPEC_ROOT/targets.err" || { cat "$SPEC_ROOT/targets.err" >&2; return 1; }
-    selected="$(native_struo query affected-tests --changed-path libs/shared/lib/shared.ex 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
-    [ "$selected" = apps/greeter/mix_tests ] || { echo "a change to the path dependency selected '$selected'" >&2; cat "$SPEC_ROOT/affected.err" >&2; return 1; }
+    selected="$(native_struo query affected-tests --changed-path app/libs/shared/lib/shared.ex 2> "$SPEC_ROOT/affected.err" | "$SPEC_PYTHON3" -c 'import json, sys; print(" ".join(test["id"] for test in json.load(sys.stdin)))')"
+    [ "$selected" = app/apps/greeter/mix_tests ] || { echo "a change to the path dependency selected '$selected'" >&2; cat "$SPEC_ROOT/affected.err" >&2; return 1; }
   }
 
   It 'builds an umbrella child path dependency from the root lockfile'
@@ -838,8 +838,8 @@ PY
     mkdir -p "$WORKSPACE/app/deps/locked_greeting/_build/prod"
     printf 'build output' > "$WORKSPACE/app/deps/locked_greeting/_build/prod/output"
     [ "$(test_binding)" = "$before" ] || { echo "a dependency build directory changed the test binding" >&2; return 1; }
-    [ -z "$(selected_tests deps/locked_greeting/_build/prod/output)" ] || { echo "a dependency build directory selected tests" >&2; return 1; }
-    [ "$(selected_tests deps/locked_greeting/lib/locked_greeting.ex)" = mix_tests ] || { echo "a dependency source did not select tests" >&2; return 1; }
+    [ -z "$(selected_tests app/deps/locked_greeting/_build/prod/output)" ] || { echo "a dependency build directory selected tests" >&2; return 1; }
+    [ "$(selected_tests app/deps/locked_greeting/lib/locked_greeting.ex)" = app/mix_tests ] || { echo "a dependency source did not select tests" >&2; return 1; }
   }
 
   It 'keeps local dependency build directories out of test bindings and selection'

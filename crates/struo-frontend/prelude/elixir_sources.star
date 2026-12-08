@@ -89,7 +89,7 @@ def _mix_source_metadata_impl(ctx):
         inputs = inputs + [script, lock, guards], outputs = [native],
         env = _mix_dependency_action_env(ctx, toolchain, dict(env, STRUO_MIX_WORKSPACE_VIEW = ".")),
         stdout = native, cacheable = False,
-        sandbox = "read-only-workspace", network = "deny",
+        sandbox = "read-only-workspace", network = "deny", track_reads = True, untracked_entries = ["_build"],
         toolchain_identity = toolchain["identity"] + "\x00mix-native-manifest.v2",
     )
     run_action(
@@ -97,7 +97,7 @@ def _mix_source_metadata_impl(ctx):
         inputs = [script, lock, guards, stage, native], outputs = [output],
         env = _mix_dependency_action_env(ctx, toolchain, dict(env, STRUO_MIX_WORKSPACE_VIEW = stage, STRUO_MIX_EXPECTED_MANIFEST = native)),
         stdout = output, cacheable = False,
-        sandbox = "read-only-workspace", network = "deny",
+        sandbox = "read-only-workspace", network = "deny", track_reads = True, untracked_entries = ["_build"],
         toolchain_identity = toolchain["identity"] + "\x00mix-manifest.v3",
     )
     return {}

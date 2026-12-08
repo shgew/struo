@@ -273,6 +273,7 @@ pub(crate) async fn execute_command_observed(
 /// The cached and streaming paths differ only in how the two pipes are
 /// drained, so they share this body; keeping them as separate copies let
 /// the spawn setup drift between them.
+#[allow(clippy::too_many_lines)]
 async fn spawn_and_capture(
     invocation: Invocation<'_>,
     workspace_root: &Path,
@@ -296,7 +297,7 @@ async fn spawn_and_capture(
     let (program, rest) = argv.split_first().ok_or(Error::EmptyArgv)?;
     tracing::Span::current().record("program", tracing::field::display(program));
 
-    let mut command = if let Some(scratch) = scratch_path.filter(|_| read_only_workspace) {
+    let (mut command, reads) = if let Some(scratch) = scratch_path.filter(|_| read_only_workspace) {
         if trace.is_some() {
             return Err(
                 crate::Executor::Local.unsupported("read-only-workspace with access tracing")
@@ -305,8 +306,11 @@ async fn spawn_and_capture(
         read_only_command(program, rest, workspace_root, scratch, network, &mut env)?
     } else {
         match trace {
-            Some(helper) => isolation::traced_command(network, helper, program, rest)?,
-            None => isolation::command(network, program, rest)?,
+            Some(helper) => (
+                isolation::traced_command(network, helper, program, rest)?,
+                None,
+            ),
+            None => (isolation::command(network, program, rest)?, None),
         }
     };
     if !read_only_workspace {
@@ -351,6 +355,9 @@ async fn spawn_and_capture(
     let pipes = capture::capture_pipes(capture, &local_cache, stdout_pipe, stderr_pipe, redirect);
     let (status, (mut stdout, mut stderr)) =
         Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
+    if let Some(scratch) = scratch_path {
+        crate::access_trace::tracked::complete(reads, scratch);
+    }
     if read_only_workspace {
         restore_redirects(redirect, &mut stdout, &mut stderr, workspace_root, cache).await?;
     }
@@ -404,13 +411,17 @@ fn read_only_command(
     scratch: &Path,
     network: NetworkPolicy,
     env: &mut BTreeMap<String, String>,
-) -> Result<Command> {
+) -> Result<(Command, Option<crate::access_trace::tracked::TraceDir>)> {
     let path = scratch.to_string_lossy().into_owned();
     env.insert("TMPDIR".into(), path.clone());
     env.insert("TMP".into(), path.clone());
     env.insert("TEMP".into(), path.clone());
     env.entry("HOME".into()).or_insert(path);
-    read_only::command(
+    let reads = crate::access_trace::tracked::start(scratch).map_err(|source| Error::Spawn {
+        program: program.to_string(),
+        source,
+    })?;
+    let command = read_only::command(
         program,
         arguments,
         workspace,
@@ -418,7 +429,9 @@ fn read_only_command(
         network,
         env,
         network == NetworkPolicy::BindOnly,
-    )
+        reads.as_ref(),
+    )?;
+    Ok((command, reads))
 }
 
 async fn restore_redirects(

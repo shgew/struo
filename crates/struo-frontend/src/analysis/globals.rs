@@ -33,6 +33,7 @@ mod ignore_files;
 mod observation;
 mod paths;
 mod test_actions;
+mod tracked_reads;
 mod walked_paths;
 mod xml;
 
@@ -47,6 +48,7 @@ pub(super) use observation::{observe_recorded_paths, validate_observations};
 pub(super) use expansion::{expand_globs, walk_package_files};
 pub use expansion::{expand_globs_reporting_external_links, expand_globs_with_excludes};
 pub use ignore_files::retain_unignored;
+pub use tracked_reads::tracked_read_observations;
 
 const CMD_ARGS_MARKER: &str = "_struo_cmd_args";
 const EXECUTION_ROOT_MARKER: &str = "{{struo.execution_root}}";

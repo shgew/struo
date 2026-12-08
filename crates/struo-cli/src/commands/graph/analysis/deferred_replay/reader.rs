@@ -5,7 +5,7 @@ use std::path::Path;
 use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, Observation, UnchangedWorkspace};
 use struo_frontend::GraphTarget;
 
-use super::{key, shared, Snapshot, MAX_BYTES, MEMORY_BYTES, SCHEMA};
+use super::{key, shared, Evidence, Snapshot, MAX_BYTES, MEMORY_BYTES, SCHEMA};
 
 pub(crate) fn replay(
     engine: &AnalysisEngine,
@@ -41,7 +41,7 @@ pub(in crate::commands::graph::analysis) fn settled(
         .ok_or("this checkout cannot share one")
         .and_then(|slot| {
             let (snapshot, text) = slot.read()?;
-            let graph = validate(engine, workspace, snapshot, Producers::Awaited)?;
+            let (graph, _) = validate(engine, workspace, snapshot, Producers::Awaited, false)?;
             if let Some(local) = key(engine, workspace, seed) {
                 slot.adopt(workspace, text, &local);
             }
@@ -86,11 +86,55 @@ fn read_settled(
     workspace: &Path,
     seed: &[GraphTarget],
 ) -> Result<Vec<GraphTarget>, &'static str> {
+    let key = key(engine, workspace, seed).ok_or("stored graph settled another derivation")?;
+    read(engine, workspace, super::SETTLED, &key, false).map(|(graph, _)| graph)
+}
+
+/// The graph and evidence an earlier build of the derivation `key` stored with
+/// some of its targets still deferred, when everything it observed still
+/// holds. Only a later build that adds what it settled itself reads it; no
+/// command starts from a graph that is still deferred.
+pub(super) fn prior(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    key: &str,
+) -> Option<(Vec<GraphTarget>, Evidence)> {
+    read(engine, workspace, super::PARTIAL, key, true).ok()
+}
+
+/// Whether the workspace stores partial progress of a derivation other than
+/// `key`, which this derivation's progress must not replace.
+pub(super) fn stores_other(workspace: &Path, key: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Key {
+        key: String,
+    }
+    let resources = struo_frontend::analysis::analysis_resource_pool();
+    let Some(_permit) = resources.try_reserve_memory(MEMORY_BYTES) else {
+        return true;
+    };
+    let Ok(file) = std::fs::File::open(workspace.join(".struo").join(super::PARTIAL)) else {
+        return false;
+    };
+    let mut text = Vec::new();
+    if file.take(MAX_BYTES + 1).read_to_end(&mut text).is_err() {
+        return true;
+    }
+    serde_json::from_slice::<Key>(&text).map_or(true, |stored| stored.key != key)
+}
+
+fn read(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    name: &str,
+    key: &str,
+    partial: bool,
+) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
     let resources = struo_frontend::analysis::analysis_resource_pool();
     let _permit = resources
         .try_reserve_memory(MEMORY_BYTES)
         .ok_or("memory reservation unavailable")?;
-    let file = std::fs::File::open(workspace.join(".struo/deferred-graph.json"))
+    let file = std::fs::File::open(workspace.join(".struo").join(name))
         .map_err(|_| "no settled graph is stored")?;
     if file
         .metadata()
@@ -112,10 +156,10 @@ fn read_settled(
     if snapshot.schema != SCHEMA {
         return Err("stored graph has another schema");
     }
-    if Some(&snapshot.key) != key(engine, workspace, seed).as_ref() {
+    if snapshot.key != key {
         return Err("stored graph settled another derivation");
     }
-    validate(engine, workspace, snapshot, Producers::Ran)
+    validate(engine, workspace, snapshot, Producers::Ran, partial)
 }
 
 /// The graph `snapshot` holds, or the first reason it does not describe
@@ -125,7 +169,8 @@ fn validate(
     workspace: &Path,
     snapshot: Snapshot,
     producers: Producers,
-) -> Result<Vec<GraphTarget>, &'static str> {
+    partial: bool,
+) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
     if snapshot.schema != SCHEMA {
         return Err("stored graph has another schema");
     }
@@ -133,7 +178,7 @@ fn validate(
         .graph
         .decode()
         .ok_or("stored graph is unreadable")?;
-    if graph.iter().any(|target| target.deferred.is_some()) {
+    if !partial && graph.iter().any(|target| target.deferred.is_some()) {
         return Err("stored graph still has deferred targets");
     }
     let awaited = Awaited::of(workspace, &snapshot.evidence.outputs, producers);
@@ -194,12 +239,13 @@ fn validate(
                 .retaining(|entry| !entry.path().is_some_and(|path| awaited.holds(path)));
             &asked
         };
-        if !engine.observations_hold(
+        if let Some(stale) = engine.first_stale_observation(
             workspace,
             observations,
             CommandPolicy::TrustDeclaredInputs,
             &UnchangedWorkspace::Unknown,
         ) {
+            tracing::debug!(%stale, "stored graph observation no longer holds");
             return Err("host observations changed");
         }
     }
@@ -209,7 +255,7 @@ fn validate(
     {
         return Err("stored graph no longer validates");
     }
-    Ok(graph)
+    Ok((graph, snapshot.evidence))
 }
 
 /// The producer outputs a record names that this workspace does not have yet.

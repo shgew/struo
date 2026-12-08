@@ -132,6 +132,12 @@ pub(super) struct BuildOutcome {
     /// One entry per declared action, retained with memoized target outcomes
     /// so subsequent runs can report each reused action as a cache hit.
     pub per_action_outcomes: Vec<PerActionOutcome>,
+    /// What the host said, after they ran, about every path this build's
+    /// uncached actions read, when each of them asked for its reads to be
+    /// tracked and the record was complete. A replay that checks these can
+    /// rely on the actions' answers without running them again.
+    #[serde(skip)]
+    pub tracked_reads: Option<struo_frontend::analysis::AnalysisObservations>,
     /// Cache keys of every action behind the outcome, including Struo's own
     /// file plumbing that `per_action_outcomes` leaves out, so reusing the
     /// outcome can count each of them as used.
@@ -2043,6 +2049,7 @@ mod handoff_tests {
                 cached_results: Vec::new(),
                 intermediate_outputs: BTreeSet::new(),
                 per_action_outcomes: Vec::new(),
+                tracked_reads: None,
                 cache_keys: Vec::new(),
                 input_layer: None,
             },

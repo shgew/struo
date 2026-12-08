@@ -45,6 +45,7 @@ pub async fn capture_read_only_command(
     }
     env.entry("HOME".into())
         .or_insert_with(|| scratch_text.into());
+    let reads = crate::access_trace::tracked::start(&scratch_path).map_err(spawn_error)?;
     let mut command = super::command(
         program,
         arguments,
@@ -53,6 +54,7 @@ pub async fn capture_read_only_command(
         NetworkPolicy::Deny,
         &env,
         allow_network_bind,
+        reads.as_ref(),
     )?;
     let resolved_cwd = super::private_cwd(cwd, &scratch_path).map_err(spawn_error)?;
     if !resolved_cwd.is_absolute() {
@@ -80,6 +82,7 @@ pub async fn capture_read_only_command(
     };
     let (status, (stdout, stderr)) =
         supervise::supervise(group, program, Some(timeout_ms), capture).await?;
+    crate::access_trace::tracked::complete(reads, &scratch_path);
     drop(scratch);
     Ok(Output {
         status,

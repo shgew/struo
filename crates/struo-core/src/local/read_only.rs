@@ -41,6 +41,7 @@ use macos::command as platform_command;
 /// remote execution and access tracing. Do not change the launcher's environment:
 /// the confined helper restores `env` only after installing the write policy.
 /// Parent-owned redirects must consume pipes, never pass writable files.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn command(
     program: &str,
     args: &[String],
@@ -49,6 +50,7 @@ pub(crate) fn command(
     network: NetworkPolicy,
     env: &BTreeMap<String, String>,
     allow_network_bind: bool,
+    trace: Option<&crate::access_trace::tracked::TraceDir>,
 ) -> Result<Command> {
     let build = || -> io::Result<Command> {
         validate_roots(workspace_root, scratch_root)?;
@@ -68,6 +70,7 @@ pub(crate) fn command(
             scratch_root,
             network,
             allow_network_bind,
+            trace,
         )?;
         let spec = spec::Spec {
             scratch: scratch_root.into(),
@@ -80,6 +83,9 @@ pub(crate) fn command(
                 .iter()
                 .map(|(key, value)| (key.clone(), paths::expand(value, scratch_root)))
                 .collect(),
+            seccomp: trace
+                .filter(|_| cfg!(target_os = "linux"))
+                .map(|_| allow_network_bind),
         };
         spec::write(&spec_path, &spec)?;
         command.env_clear();
@@ -125,6 +131,10 @@ fn run_helper(path: &Path) -> io::Result<()> {
     let spec = spec::read(path)?;
     #[cfg(target_os = "linux")]
     landlock::restrict(&spec.scratch)?;
+    #[cfg(target_os = "linux")]
+    if let Some(allow_network_bind) = spec.seccomp {
+        seccomp::install(allow_network_bind)?;
+    }
     Err(std::process::Command::new(spec.program)
         .args(spec.args)
         .env_clear()
@@ -179,6 +189,7 @@ fn platform_command(
     _: &Path,
     _: NetworkPolicy,
     _: bool,
+    _: Option<&crate::access_trace::tracked::TraceDir>,
 ) -> io::Result<Command> {
     Err(invalid(
         "original-path read-only execution is unavailable on this platform",

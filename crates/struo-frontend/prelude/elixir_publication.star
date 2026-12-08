@@ -42,7 +42,7 @@ def _mix_publication_snapshot(ctx, inputs, patterns = None, source_root = None):
         if not host_path_exists(absolute):
             reads[directory] = {"kind": "absent"}
             continue
-        entries = sorted([name for name in host_read_dir(absolute) if name not in _MIX_SOURCE_EXCLUDES])
+        entries = sorted(host_read_dir(absolute, exclude = _MIX_SOURCE_EXCLUDES))
         directories[directory] = {"path": directory, "entries": entries, "exclude": _MIX_SOURCE_EXCLUDES}
         if posix_modes:
             directories[directory]["mode"] = host_path_mode(absolute)

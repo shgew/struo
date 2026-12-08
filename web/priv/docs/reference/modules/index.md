@@ -2656,16 +2656,23 @@ separate update workflow.
   `TMPDIR`, `TMP` and `TEMP` point to scratch, and `HOME` defaults there unless
   supplied. Scratch is removed after supervised process-group cleanup. Output
   uses bounded pipes rather than inherited writable files. This mode never
-  memoizes output and marks analysis observations incomplete, so it cannot
-  establish persistent graph or affected-query replay authority. Deferred
+  memoizes output. On Linux (x86-64 and arm64) the command runs under Struo's
+  ptrace tracer, and every path it read, probed, listed or executed, including
+  paths it looked for and did not find, becomes an analysis observation in the
+  form `run_action(track_reads = True)` describes. Later validation asks about
+  each of those paths again instead of running the command, so the analysis
+  can establish persistent graph and affected-query replay authority. On other
+  hosts, or when a path cannot be described that way, the observations are
+  marked incomplete and the analysis cannot establish that authority. Deferred
   callbacks still cannot launch host processes.
   `allow_network_bind = True` requires this confined mode and permits IP socket
   creation and binding without granting connections, listening or traffic.
   macOS adds only the Seatbelt bind permission; Linux retains an isolated network
   namespace and filters traffic and delegation syscalls. The inherited-descriptor
   sweep remains essential, since a preexisting listening socket can otherwise
-  bypass a bind restriction. This option does not relax source-write confinement,
-  change action policy, or establish replay authority.
+  bypass a bind restriction. This option does not relax source-write confinement
+  or change action policy. A command that connects a socket leaves its
+  observations incomplete.
 - `host_with_lock(name, callback)` is available only to graph resolvers. It runs a zero-argument callback while holding
   a workspace-local, cross-process lock. Use the same name for all readers
   and writers of a shared discovery directory. Return values and failures
@@ -2749,6 +2756,11 @@ separate update workflow.
 - `host_directory_exists(path, no_follow = False)` checks whether a host path
   is a directory. Set `no_follow = True` to reject a symbolic link at the final
   path component. The answer is recorded and rechecked with the same policy.
+- `host_read_dir(path, exclude = [])` returns the sorted entry names of a host
+  directory, or an empty list when it is missing. Names in `exclude` are left
+  out of the result and of the recorded answer, so replay ignores one of them
+  appearing or disappearing later. Use it for entries the caller never reads,
+  such as build output directories.
 - `host_path_exists(path)` checks whether a host path currently exists,
   including directories and symbolic links. Use it when a resolver probes a
   source tree rather than reads a regular file.
@@ -3475,6 +3487,25 @@ and includes its identity in the action's cache key.
   restrictions as `private_path`. The file is not a workspace output and cannot
   restore or truncate a linked workspace file. Private paths beginning with
   `.struo-` are reserved for invocation setup.
+- `track_reads`: `False` by default. With `sandbox = "read-only-workspace"`,
+  `True` records every path the command reads, probes, lists or executes,
+  including paths it looked for and did not find. After a successful run,
+  Struo describes each path as the host has it then: whether it exists, a
+  link's target, a file or directory's kind and mode, a read or executed
+  file's content digest, a probed file's size and a listed directory's
+  entries. A query that replays a deferred graph checks each of those again,
+  so the uncached action's result can serve as replay evidence without the
+  query running it. Paths under the workspace `.struo` directory and the
+  action's own outputs are left out. The record is complete only on Linux
+  (x86-64 and arm64), where the command runs under Struo's ptrace tracer; on
+  other hosts, or when a path cannot be described this way, the action runs
+  as before and its result does not count as replay evidence. Other sandbox
+  modes reject the flag.
+- `untracked_entries`: with `track_reads = True`, an optional list of plain
+  directory entry names, such as `["_build"]`, that the command's answer does
+  not depend on. Directory listings in its record leave those names out, so
+  one appearing or disappearing later does not invalidate replay. Reads and
+  probes of paths beneath them are still recorded.
 - `timeout_ms`: optional positive integer execution deadline in milliseconds.
   Applies to both cacheable and uncacheable commands, including output draining.
   Omit it for no action deadline. It does not bound time waiting for scheduler

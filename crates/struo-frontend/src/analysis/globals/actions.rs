@@ -128,6 +128,8 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                     depends_on_prior_actions: true,
                     intermediate: false,
                     private_artifact_outputs: false,
+                    track_reads: false,
+                    untracked_entries: Vec::new(),
                     toolchain_identity: None,
                     identifier: Some(format!("expand_actions:{implementation}")),
                     display_name: None,
@@ -217,6 +219,12 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
     /// key when the command runs locally without a sandbox. A cached result
     /// is then reused only while every workspace file the depfile named, or
     /// every candidate when the command wrote none, is unchanged.
+    /// `track_reads`: optional bool for `"read-only-workspace"` commands; on
+    /// hosts that trace such commands completely, every path the command
+    /// reads, probes, lists, or executes becomes replay evidence.
+    /// `untracked_entries`: optional entry names, with `track_reads`, that the
+    /// command's answer does not depend on; directory listings in its record
+    /// leave them out.
     #[allow(
         clippy::too_many_arguments,
         reason = "run_action mirrors the declared-action fields, including optional stream redirection"
@@ -250,6 +258,8 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] timeout_ms: Option<i64>,
         #[starlark(require = named)] ready_outputs: Option<Value<'v>>,
         #[starlark(require = named)] local_state: Option<Value<'v>>,
+        #[starlark(require = named)] track_reads: Option<bool>,
+        #[starlark(require = named)] untracked_entries: Option<Value<'v>>,
     ) -> anyhow::Result<NoneType> {
         validate_sandbox(sandbox.as_deref())?;
         validate_network(network.as_deref())?;
@@ -327,6 +337,25 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
                 "read-only-workspace requires cacheable = False, network = \"deny\" or \"bind-only\", explicit environment, outputs under .struo/out/, and no filesystem setup or intermediate outputs"
             );
         }
+        let track_reads = track_reads.unwrap_or(false);
+        anyhow::ensure!(
+            !track_reads || sandbox.as_deref() == Some("read-only-workspace"),
+            "track_reads requires sandbox = \"read-only-workspace\""
+        );
+        let untracked_entries = untracked_entries
+            .map(|value| unpack_string_list(value, "untracked_entries"))
+            .transpose()?
+            .unwrap_or_default();
+        anyhow::ensure!(
+            untracked_entries.is_empty() || track_reads,
+            "untracked_entries requires track_reads = True"
+        );
+        anyhow::ensure!(
+            untracked_entries
+                .iter()
+                .all(|name| !name.is_empty() && name != "." && name != ".." && !name.contains('/')),
+            "untracked_entries must be plain directory entry names"
+        );
         if inherit_parent_env && sandbox.as_deref().is_some_and(|mode| mode != "off") {
             return Err(anyhow!(
                 "run_action inherit_parent_env requires sandbox = \"off\""
@@ -420,6 +449,8 @@ pub(super) fn action_globals(builder: &mut GlobalsBuilder) {
             depends_on_prior_actions: depends_on_prior_actions.unwrap_or(true),
             intermediate: intermediate.unwrap_or(false),
             private_artifact_outputs,
+            track_reads,
+            untracked_entries,
             toolchain_identity,
             identifier,
             display_name,

@@ -10,6 +10,7 @@ pub(super) fn command(
     scratch: &Path,
     network: NetworkPolicy,
     allow_network_bind: bool,
+    trace: Option<&crate::access_trace::tracked::TraceDir>,
 ) -> io::Result<Command> {
     if !network.is_denied() {
         return Err(invalid(
@@ -44,8 +45,20 @@ pub(super) fn command(
     command.arg("--bind").arg(scratch).arg(scratch);
     command.args(["--ro-bind", helper, "/run/struo-read-only-helper"]);
     descriptors::arm(&mut command)?;
-    seccomp::attach(&mut command, scratch, allow_network_bind)?;
-    command.args(["--", "/run/struo-read-only-helper"]);
+    // A traced command runs under the tracer, which bubblewrap's filter would
+    // deny `ptrace`; the helper the tracer starts installs the same filter
+    // before running the command instead.
+    if let Some(trace) = trace {
+        command.arg("--bind").arg(trace.path()).arg(trace.path());
+        command.args(["--", "/run/struo-read-only-helper"]);
+        command
+            .arg(crate::access_trace::HELPER_VERB)
+            .arg(trace.spec())
+            .args(["--", "/run/struo-read-only-helper"]);
+    } else {
+        seccomp::attach(&mut command, scratch, allow_network_bind)?;
+        command.args(["--", "/run/struo-read-only-helper"]);
+    }
     #[cfg(not(test))]
     command.args(args);
     #[cfg(test)]
