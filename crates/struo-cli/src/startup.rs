@@ -60,11 +60,32 @@ pub(crate) fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    #[cfg(target_os = "linux")]
+    prime_fd_table();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("creating CLI runtime")
         .block_on(run_cli(cli))
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn prime_fd_table() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    // Open the first descriptor beyond Linux's initial 64 slots while the
+    // table is still unshared. Growing a shared table can wait for an RCU
+    // grace period while opening prerequisite locks. Closing the duplicate
+    // leaves the capacity in place without retaining a descriptor.
+    // SAFETY: fcntl checks the input descriptor; on success it returns a
+    // new descriptor owned by this process, which we close exactly once.
+    unsafe {
+        let fd = libc::fcntl(libc::STDERR_FILENO, libc::F_DUPFD_CLOEXEC, 64);
+        if fd >= 0 {
+            drop(OwnedFd::from_raw_fd(fd));
+        }
+    }
 }
 
 async fn run_cli(cli: Cli) -> ExitCode {
