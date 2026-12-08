@@ -18,8 +18,8 @@ def host_path_exists(path):
     return path.endswith("/project")
 def host_symlink_target(path):
     return ""
-def host_read_dir(path):
-    return ["mix.exs", "_build", "data.txt"]
+def host_read_dir(path, exclude = []):
+    return [name for name in ["mix.exs", "_build", "data.txt"] if name not in exclude]
 def host_file_sha256(path):
     if not path.endswith("/project/data.txt"):
         fail("Unexpected file hash: " + path)
@@ -279,7 +279,9 @@ def host_file_exists(path):
     return False
 def host_env(name):
     return {{"HOME": "/home/user", "HEX_OFFLINE": "true", "HEX_UNSAFE_REGISTRY": "1"}}.get(name, "")
-def host_command(argv, env = None):
+def host_command(argv, env = None, merge_stderr = False):
+    if argv == ["/tools/elixir", "-e", "Mix.start()\nIO.write(Mix.path_for(:archives))"]:
+        return "/home/user/.mix/archives"
     if len(argv) != 3 or argv[:2] != ["/tools/elixir", "-e"] or "Hex.Repo.get_repo" not in argv[2]:
         fail("unexpected command: " + str(argv[:2]))
     if env.get("PATH") != "/tools:/tools:/usr/bin:/bin:/usr/sbin:/sbin" or env.get("HEX_HOME") != "/home/user/.hex" or env.get("HEX_OFFLINE") != "true" or env.get("HEX_UNSAFE_REGISTRY") != "1":

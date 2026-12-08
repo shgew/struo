@@ -274,7 +274,7 @@ def _mix_hex_repository():
         value = host_env(key)
         if value:
             env[key] = value
-    archives = host_env("MIX_ARCHIVES") or (_elixir_mix_toolchain(worker = False)["mix_home"] + "/archives")
+    archives = host_env("MIX_ARCHIVES") or _elixir_probe(runtime, [runtime["elixir"], "-e", "Mix.start()\nIO.write(Mix.path_for(:archives))"], env = env)
     return json_decode(_elixir_probe(runtime, [runtime["elixir"], "-e", """
 Mix.start()
 Mix.Local.append_archives()

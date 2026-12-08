@@ -112,7 +112,13 @@ const TEST_HELPER: &str = "local::read_only::tests::helper_entry";
 #[doc(hidden)]
 pub fn maybe_run_helper() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new(HELPER_VERB)) {
+    let verb = args.next();
+    // A command that tracks its reads starts the confinement helper under the
+    // access tracer, which runs from the same executable.
+    if verb.as_deref() == Some(std::ffi::OsStr::new(crate::access_trace::HELPER_VERB)) {
+        return Some(crate::access_trace::run_helper(&args.collect::<Vec<_>>()).into());
+    }
+    if verb.as_deref() != Some(std::ffi::OsStr::new(HELPER_VERB)) {
         return None;
     }
     let result = args
