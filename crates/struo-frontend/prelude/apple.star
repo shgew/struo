@@ -5497,11 +5497,17 @@ def _apple_framework_impl(ctx):
     # Keep authored output kinds and nonstandard object formats on the combined
     # path. Explicit-module expansion cannot publish target products early.
     split = (
-        batch and len(swift_srcs) > 25 and
+        batch and len(swift_srcs) >= 8 and
         not attrs.get("explicit_modules") and
         not attrs.get("prepackage_actions") and not attrs.get("postbuild_actions") and
         _apple_swift_can_split_framework(swift_flags)
     )
+    separate_small_link = False
+    if split and len(swift_srcs) <= 25:
+        small_link_flags = _apple_small_framework_driver_link_flags(swift_flags)
+        instrumentation = _apple_small_framework_link_instrumentation(effective_linkopts)
+        split = small_link_flags != None and instrumentation != None and not response and not attrs.get("prebuild_actions")
+        separate_small_link = split
     swift_inputs = _unique(swift_srcs + dep_modulemaps + dep_hmaps)
     swiftmodule_inputs = _apple_swiftmodule_inputs_for_arch(dep_swiftmodule_inputs, arch)
     swiftplugin_inputs = _apple_swift_plugin_inputs(plugin_dylibs, plugin_executables)
@@ -5520,19 +5526,21 @@ def _apple_framework_impl(ctx):
             if flag in ["-profile-generate", "-profile-coverage-mapping"] and
             (i == 0 or effective_linkopts[i - 1] not in _APPLE_SWIFT_DRIVER_ONE_OPERAND)
         ]
+        if separate_small_link:
+            swift_link_compile_flags = instrumentation
         shared_compile = list(swiftc["argv"]) + swift_identity + swift_target + ["-parse-as-library"] + testing_search + swift_search + swift_definitions + swift_link_compile_flags + _apple_swift_link_flags(swift_flags)
-        module_argv = shared_compile + ["-emit-module"] + swift_module_output + _apple_swift_module_only_flags()
-        if header_name:
-            module_argv.extend(["-emit-objc-header", "-emit-objc-header-path", headers_dir + "/" + header_name])
-        codegen_argv = shared_compile + ["-c", "-enable-batch-mode"] + swift_srcs
+        header_flags = ["-emit-objc-header", "-emit-objc-header-path", headers_dir + "/" + header_name] if header_name else []
+        module_flags = ["-emit-module"] + swift_module_output + header_flags
+        codegen_argv = shared_compile + ["-c", "-enable-batch-mode"] + (module_flags if separate_small_link else []) + swift_srcs
         codegen_inputs = list(compile_inputs)
         swift_object_dir = _apple_swift_link_batch_object_dir(codegen_argv, codegen_inputs, swift_srcs)
+        codegen_dirs = [swift_object_dir] + ([headers_dir] if separate_small_link else [])
         _apple_swift_action(ctx, attrs, swiftc, deps,
             argv = codegen_argv,
             inputs = codegen_inputs,
-            outputs = [swift_object_dir],
-            clean_paths = [swift_object_dir],
-            create_dirs = [swift_object_dir],
+            outputs = [swift_object_dir] + (module_outputs if separate_small_link else []),
+            clean_paths = codegen_dirs,
+            create_dirs = codegen_dirs,
             depends_on_prior_actions = False,
             resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
             env = swiftc["env"],
@@ -5541,24 +5549,33 @@ def _apple_framework_impl(ctx):
             display_name = "Compile Swift framework · " + module_name,
             source_files = _action_source_files(compile_inputs),
         )
-        _apple_swift_action(ctx, attrs, swiftc, deps,
-            argv = module_argv + swift_srcs,
-            inputs = compile_inputs,
-            outputs = module_outputs,
-            clean_paths = [headers_dir],
-            create_dirs = [headers_dir],
-            depends_on_prior_actions = False,
-            resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
-            env = swiftc["env"],
-            toolchain_identity = swiftc["identity"],
-            identifier = "apple_framework_module_" + module_name,
-            display_name = "Emit Swift framework module · " + module_name,
-            source_files = _action_source_files(compile_inputs),
-        )
+        if not separate_small_link:
+            module_argv = shared_compile + ["-emit-module"] + swift_module_output + _apple_swift_module_only_flags() + header_flags
+            _apple_swift_action(ctx, attrs, swiftc, deps,
+                argv = module_argv + swift_srcs,
+                inputs = compile_inputs,
+                outputs = module_outputs,
+                clean_paths = [headers_dir],
+                create_dirs = [headers_dir],
+                depends_on_prior_actions = False,
+                resources = {"memory_bytes": 4 * 1024 * 1024 * 1024},
+                env = swiftc["env"],
+                toolchain_identity = swiftc["identity"],
+                identifier = "apple_framework_module_" + module_name,
+                display_name = "Emit Swift framework module · " + module_name,
+                source_files = _action_source_files(compile_inputs),
+            )
         objects = [swift_object_dir + "/" + str(index) + ".o" for index in range(len(swift_srcs))]
-        link_argv = list(swiftc["argv"]) + swift_identity + swift_target + framework_search + ["-emit-library"] + swift_link_output + swift_reproducible_link + testing_link + linked_frameworks + link_flags + _apple_swift_link_flags(swift_flags) + objects
-        debug_info = [flag for flag in swift_flags if flag in ["-g", "-gdwarf-types", "-gline-tables-only", "-gnone"]]
-        if debug_info and debug_info[-1] == "-g":
+        if separate_small_link:
+            # Keep framework search order identical to the combined invocation.
+            link_argv = list(swiftc["argv"]) + swift_identity + swift_target + ["-emit-library"] + swift_link_output + swift_reproducible_link + testing_link + framework_search + linked_frameworks + link_flags + _apple_swift_link_flags(small_link_flags) + objects
+            # A frontend-only -g emits object DWARF without making a linker AST entry.
+            add_ast_path = _apple_swift_debug_level(small_link_flags) == "-g"
+        else:
+            link_argv = list(swiftc["argv"]) + swift_identity + swift_target + framework_search + ["-emit-library"] + swift_link_output + swift_reproducible_link + testing_link + linked_frameworks + link_flags + _apple_swift_link_flags(swift_flags) + objects
+            debug_info = [flag for flag in swift_flags if flag in _APPLE_SWIFT_DEBUG_LEVELS]
+            add_ast_path = debug_info and debug_info[-1] == "-g"
+        if add_ast_path:
             link_argv.extend(["-Xlinker", "-add_ast_path", "-Xlinker", swiftmodule])
             link_inputs.append(swiftmodule)
         _apple_append_archives(link_argv, dep_archives, alwayslink_archives, linker_only = True)
@@ -6371,6 +6388,53 @@ def _apple_swift_can_split_linkopts(flags):
         else:
             return False
     return not skip
+
+def _apple_small_framework_driver_link_flags(flags):
+    # Only split flags with known phase behavior and no extra file inputs or outputs.
+    link_flags = []
+    skip = False
+    for i, flag in enumerate(flags):
+        if skip:
+            skip = False
+        elif flag in _APPLE_SWIFT_DEBUG_LEVELS or flag in ["-Onone", "-O", "-Osize", "-Ounchecked", "-application-extension", "-profile-generate", "-profile-coverage-mapping"]:
+            link_flags.append(flag)
+        elif flag in ["-D", "-j", "-swift-version", "-package-name", "-default-isolation", "-enable-upcoming-feature", "-enable-experimental-feature", "-driver-batch-count", "-driver-batch-size-limit", "-driver-batch-seed"]:
+            if i + 1 == len(flags) or flags[i + 1].startswith(("-", "@")):
+                return None
+            skip = True
+        elif flag == "-Xfrontend":
+            if i + 1 == len(flags) or flags[i + 1] not in _APPLE_SWIFT_DEBUG_LEVELS:
+                return None
+            skip = True
+        elif flag in ["-enable-batch-mode", "-disable-batch-mode", "-enable-bare-slash-regex", "-warnings-as-errors", "-suppress-warnings", "-enable-testing", "-strict-concurrency=targeted", "-strict-concurrency=complete", "-strict-concurrency=minimal"] or flag.startswith("-D"):
+            continue
+        elif flag.startswith("-j") and flag[2:] and all([digit in "0123456789" for digit in flag[2:].elems()]):
+            continue
+        else:
+            return None
+    return link_flags
+
+def _apple_small_framework_link_instrumentation(flags):
+    instrumentation = []
+    skip = False
+    for i, flag in enumerate(flags):
+        if skip:
+            skip = False
+        elif flag in ["-Xlinker", "-framework", "-L", "-l"]:
+            if i + 1 == len(flags) or flags[i + 1] == "" or (flag == "-Xlinker" and flags[i + 1] in ["-filelist", "-dylib_file"]):
+                return None
+            skip = True
+        elif flag in ["-profile-generate", "-profile-coverage-mapping"]:
+            instrumentation.append(flag)
+        elif flag.split("=", 1)[0] in _APPLE_SWIFT_DRIVER_ONE_OPERAND or flag.startswith(("-ld-path", "-link-objc-runtime", "-load", "-lazy", "-lto")):
+            return None
+        elif flag.startswith(("-L", "-l")):
+            continue
+        elif not flag.startswith("-") and flag.endswith((".a", ".o", ".dylib")):
+            continue
+        else:
+            return None
+    return instrumentation
 
 def _apple_swift_link_batch_object_dir(argv, inputs, swift_srcs, debug = False, insert_before_response = None):
     # Keep batch jobs on stable paths and retain the objects referenced by the

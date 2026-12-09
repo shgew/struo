@@ -410,6 +410,124 @@ fn testable_app_modules_allow_attribute_based_entry_points() {
 }
 
 #[test]
+fn native_swift_framework_splits_small_batch_without_linking_during_compile() {
+    let workspace = TempDir::new().unwrap();
+    for i in 0..26 {
+        std::fs::write(workspace.path().join(format!("Part{i}.swift")), "").unwrap();
+    }
+    for (count, extra, linkopts, split, ast) in [
+        (7, "", "", false, false),
+        (8, r#", "-Xfrontend", "-g""#, "", true, false),
+        (25, r#", "-g""#, "", true, true),
+        (26, "", "", true, false),
+        (8, r#", "-Xfrontend", "-emit-tbd""#, "", false, false),
+        (8, "", r#", "Vendor/Library.tbd""#, false, false),
+    ] {
+        let source = format!(
+            r#"{}
+{XCODE_HOST}
+result = repr(_apple_framework_impl({{
+    "label": {{"package": "", "name": "Kit", "id": "Kit"}},
+    "attr": {{"platform": "ios", "_xcode_batch_swift_framework": True,
+              "swift_flags": ["-enable-batch-mode", "-D", "FEATURE"{extra}],
+              "linkopts": ["-Xlinker", "-u", "-Xlinker", "-profile-coverage-mapping",
+                           "-profile-generate", "Vendor/Extra.o"{linkopts}]}},
+    "deps": [{{"label_id": "Dep", "transitive_archives": ["Vendor/Dep.a"],
+               "transitive_link_framework_bundles": [{{"path": "Vendor/Dep.framework", "module_name": "Dep",
+                   "binary": "Vendor/Dep.framework/Dep",
+                   "files": ["Vendor/Dep.framework/Dep", "Vendor/Dep.framework/Headers", "Vendor/Dep.framework/Modules/module.modulemap"]}}]}}],
+    "srcs": ["Part" + str(i) + ".swift" for i in range({count})],
+    "build_dir": ".struo/out/Kit", "capability": "build",
+}})["action_completion_outputs"])
+"#,
+            macos_prelude_source(),
+        );
+        let (store, result) = with_active_store(store_for(workspace.path(), ""), || {
+            eval_prelude_source_to_repr(source)
+        });
+        let early = result.unwrap();
+        let compile = action_by_identifier(&store, "apple_framework_compile_Kit");
+        let has_action = |identifier: &str| {
+            store
+                .actions
+                .iter()
+                .any(|action| action.identifier.as_deref() == Some(identifier))
+        };
+        assert_eq!(
+            has_action("apple_framework_link_Kit"),
+            split,
+            "{count} {extra} {linkopts}"
+        );
+        assert_eq!(has_action("apple_framework_module_Kit"), count > 25);
+        if !split || count > 25 {
+            continue;
+        }
+        let link = action_by_identifier(&store, "apple_framework_link_Kit");
+        for flag in [
+            "-c",
+            "-emit-module",
+            "-emit-objc-header",
+            "-profile-generate",
+            "FEATURE",
+        ] {
+            assert!(compile.argv.iter().any(|arg| arg == flag), "{flag}");
+        }
+        for flag in [
+            "-emit-library",
+            "-profile-coverage-mapping",
+            "-Xlinker",
+            "Vendor/Extra.o",
+        ] {
+            assert!(!compile.argv.iter().any(|arg| arg == flag), "{flag}");
+        }
+        for suffix in [
+            "/Headers",
+            ".swiftmodule",
+            ".swiftdoc",
+            ".abi.json",
+            "/Objects/Swift",
+        ] {
+            assert!(
+                compile.outputs.iter().any(|path| path.ends_with(suffix)),
+                "{suffix}"
+            );
+        }
+        assert!(early.contains("Kit.framework/Headers") && early.contains(".swiftmodule"));
+        for path in [
+            "Vendor/Dep.framework/Headers",
+            "Vendor/Dep.framework/Modules/module.modulemap",
+            "Part7.swift",
+        ] {
+            assert!(compile.inputs.iter().any(|input| input == path), "{path}");
+            assert!(!link.inputs.iter().any(|input| input == path), "{path}");
+        }
+        for path in ["Vendor/Dep.framework/Dep", "Vendor/Dep.a", "Vendor/Extra.o"] {
+            assert!(link.inputs.iter().any(|input| input == path), "{path}");
+            assert!(!compile.inputs.iter().any(|input| input == path), "{path}");
+        }
+        assert!(link.argv.windows(5).any(|args| args
+            == [
+                "-Xlinker",
+                "-u",
+                "-Xlinker",
+                "-profile-coverage-mapping",
+                "-profile-generate"
+            ]));
+        assert!(!link
+            .argv
+            .iter()
+            .any(|arg| arg == "-Xfrontend" || arg == "FEATURE"));
+        assert_eq!(link.argv.iter().any(|arg| arg == "-add_ast_path"), ast);
+        assert_eq!(
+            link.inputs
+                .iter()
+                .any(|path| path.ends_with(".swiftmodule")),
+            ast
+        );
+    }
+}
+
+#[test]
 fn ios_application_does_not_consume_watch_application_compile_inputs() {
     for (extension, explicit, dependency_check) in [
         ("False", "False", "off"),

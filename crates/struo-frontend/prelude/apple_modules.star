@@ -112,8 +112,9 @@ _APPLE_SWIFT_DRIVER_ONE_OPERAND = {flag: True for flag in ("""
 -windows-sdk-version -working-directory
 """).replace("\n", " ").split(" ") if flag}
 
+_APPLE_SWIFT_DEBUG_LEVELS = ["-g", "-gnone", "-gline-tables-only", "-gdwarf-types"]
+
 def _apple_swift_debug_level(flags):
-    levels = ["-g", "-gnone", "-gline-tables-only", "-gdwarf-types"]
     driver = ""
     frontend = ""
     skip = 0
@@ -124,14 +125,14 @@ def _apple_swift_debug_level(flags):
         elif flag == "--":
             break
         elif flag == "-Xfrontend" and i + 1 < len(flags):
-            if flags[i + 1] in levels:
+            if flags[i + 1] in _APPLE_SWIFT_DEBUG_LEVELS:
                 frontend = flags[i + 1]
             skip = 1
         elif flag == "-scanner-prefix-map-paths":
             skip = 2
         elif flag in _APPLE_SWIFT_DRIVER_ONE_OPERAND:
             skip = 1
-        elif flag in levels:
+        elif flag in _APPLE_SWIFT_DEBUG_LEVELS:
             driver = flag
     # SwiftDriver forwards -Xfrontend options after its own debug level.
     return frontend or driver
