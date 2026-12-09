@@ -8523,7 +8523,7 @@ DYLD_LIBRARY_PATH={usr_lib}${{DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}} DYLD_FALL
 """.format(command = _shell_words(hosted_argv))
             else:
                 external_dirs = {_parent_dir(bundle["path"]): True for bundle in external_frameworks}
-                runtime_dirs = [workspace_root() + "/" + directory for directory in framework_search_dirs if directory in external_dirs]
+                runtime_dirs = [_apple_workspace_absolute(directory) for directory in framework_search_dirs if directory in external_dirs]
                 framework_env = "SIMCTL_CHILD_DYLD_FRAMEWORK_PATH=" + _shell_literal(":".join(runtime_dirs)) + " " if runtime_dirs else ""
                 runner_command = simulator_setup + """
 tmpdir=$(mktemp -d "${{TMPDIR:-/tmp}}/struo-xctest.XXXXXX")
