@@ -153,6 +153,11 @@ impl CacheProvider {
         }
     }
 
+    /// Whether this provider has a remote tier behind the local store.
+    pub fn has_remote(&self) -> bool {
+        !matches!(self, Self::Local(_))
+    }
+
     /// Store a blob already held in memory and return its digest.
     ///
     /// Prefer [`put_stream`](Self::put_stream) for anything file-sized.
@@ -575,11 +580,6 @@ impl CacheProvider {
             .lookup_action_result(action)
             .await?
             .map(|hit| hit.result))
-    }
-
-    /// Whether this provider has a remote tier in addition to its local store.
-    pub fn has_remote(&self) -> bool {
-        !matches!(self, Self::Local(_))
     }
 
     /// Look up an action result, retaining any provider-side availability check

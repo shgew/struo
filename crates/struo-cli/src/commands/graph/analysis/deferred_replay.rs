@@ -16,9 +16,8 @@ use super::{analysis_memo::current_executable_identity, BuildOutcome};
 mod reader;
 mod shared;
 pub(crate) use reader::replay;
-pub(super) use reader::{
-    action_bundle_key_for_slot, settled_by_key, settled_with_cache, SettledGraphLoad,
-};
+pub(super) use reader::{action_bundle_key_for_slot, settled_by_key, settled_with_cache};
+pub(super) use shared::spellings;
 
 pub(super) fn seed_key(
     engine: &AnalysisEngine,
@@ -28,33 +27,12 @@ pub(super) fn seed_key(
     key(engine, workspace, graph)
 }
 
-/// Publish a folded settled graph to the remote cache tier, best-effort.
-pub(super) async fn publish_remote(cache: CacheProvider, key: Digest, folded: Vec<u8>) {
-    if !cache.has_remote() {
-        return;
-    }
-    let result = async {
-        let blob = cache.put_blob(&folded).await?;
-        let record = ActionResult {
-            exit_code: 0,
-            stdout: Some(blob),
-            stderr: None,
-            outputs: BTreeMap::new(),
-        };
-        cache.put_action_result(&key, &record).await?;
-        Ok::<_, struo_cas::Error>(())
-    }
-    .await;
-    if let Err(error) = result {
-        tracing::debug!(%error, "could not publish shared settled graph to remote cache");
-    }
-}
-
 const SCHEMA: &str = "struo.deferred-graph.v4";
 /// The settled graph read-only commands replay.
 const SETTLED: &str = "deferred-graph.json";
 /// Progress toward it from builds that each settled only part of the graph.
-/// Only a later build reads it; no command starts from it.
+/// Builds may start from it and settle remaining targets; read-only queries
+/// never accept it.
 const PARTIAL: &str = "deferred-graph.partial.json";
 
 #[derive(Default)]
@@ -68,7 +46,7 @@ pub(super) struct ReplayState {
 }
 
 #[derive(Default, Deserialize, Serialize)]
-struct Evidence {
+pub(super) struct Evidence {
     #[serde(default)]
     resolution: Option<AnalysisObservations>,
     sources: BTreeMap<String, Digest>,
@@ -137,6 +115,17 @@ impl ReplayState {
 
     pub(super) fn record_loading(&self, loading: &struo_frontend::LoadingInputs) {
         *self.loading.lock().expect("definition loading lock") = Some(loading.clone());
+    }
+
+    /// Seed this session's evidence from a validated partial snapshot loaded
+    /// before scheduling, so settling the remaining targets preserves all
+    /// evidence from the already-settled portion.
+    pub(super) fn seed_evidence(&self, prior: Evidence) {
+        let mut slot = self.evidence.lock().expect("definition evidence lock");
+        *slot = Some(match slot.take() {
+            Some(current) => current.joined(&prior).unwrap_or(prior),
+            None => prior,
+        });
     }
 
     pub(super) fn record_resolution(&self, observations: &AnalysisObservations) {
@@ -347,7 +336,6 @@ impl ReplayState {
         evidence.resolution.as_ref()?;
         let mut graph = targets.collect::<Vec<_>>();
         graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
-        // Only a settled graph answers a query or another checkout.
         let complete = graph.iter().all(|target| target.deferred.is_none());
         let record = SnapshotRef {
             schema: SCHEMA,
@@ -367,19 +355,47 @@ impl ReplayState {
             temporary.persist(&path)?;
             if complete {
                 let _ = std::fs::remove_file(directory.join(PARTIAL));
-                if let Some(shared) = &self.shared {
-                    return Ok(shared.store(&std::fs::read(path)?, &self.key));
-                }
             }
-            Ok(None)
+            let kind = if complete {
+                shared::Kind::Complete
+            } else {
+                shared::Kind::Partial
+            };
+            let remote = self
+                .shared
+                .as_ref()
+                .and_then(|shared| shared.store(kind, &std::fs::read(&path).ok()?, &self.key));
+            Ok(remote)
         })();
         match result {
-            Ok(published) => published,
+            Ok(remote) => remote,
             Err(error) => {
                 tracing::debug!(%error, "could not persist deferred graph replay");
                 None
             }
         }
+    }
+}
+
+/// Publish a folded snapshot (or per-step expansion payload) to the remote
+/// cache under `key`. Best-effort: a remote cache error never fails the build.
+pub(super) async fn publish_remote(cache: CacheProvider, key: Digest, folded: Vec<u8>) {
+    if !cache.has_remote() || folded.len() as u64 > MAX_BYTES {
+        return;
+    }
+    let result = async {
+        let blob = cache.put_blob(&folded).await?;
+        let record = ActionResult {
+            exit_code: 0,
+            stdout: Some(blob),
+            stderr: None,
+            outputs: BTreeMap::new(),
+        };
+        cache.put_action_result(&key, &record).await
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::debug!(%key, %error, "could not publish resolution record to remote cache");
     }
 }
 
@@ -420,7 +436,10 @@ impl Evidence {
             }
         }
         Some(Self {
-            resolution: self.resolution.clone(),
+            resolution: self
+                .resolution
+                .clone()
+                .or_else(|| earlier.resolution.clone()),
             sources,
             observations,
             producers,

@@ -28,18 +28,52 @@ use super::super::analysis_memo::current_executable_identity;
 use super::super::cached_graph::{CachedGraph, MAX_BYTES, MEMORY_BYTES};
 use super::Snapshot;
 
-mod spellings;
+pub(in crate::commands::graph::analysis) mod spellings;
 use spellings::{find, Spellings};
 
 /// Names the folded encoding. A change to how paths fold changes it.
 const SCHEMA: &str = "struo.shared-deferred-graph.v1";
-/// How many snapshots stay stored. Each manifest or lockfile edit adds one.
+const PARTIAL_SCHEMA: &str = "struo.shared-partial-deferred-graph.v1";
+/// How many snapshots stay stored per kind. Each manifest or lockfile edit adds one.
 const RETAINED: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// Every promise in the graph has settled. Readable by builds and queries.
+    Complete,
+    /// Only a subset of promises has settled. Readable by builds, never by
+    /// read-only queries, and stored separately so it never overwrites a
+    /// complete snapshot.
+    Partial,
+}
+
+impl Kind {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Complete => "settled-graphs",
+            Self::Partial => "partial-graphs",
+        }
+    }
+
+    fn remote_prefix(self) -> &'static str {
+        match self {
+            Self::Complete => SCHEMA,
+            Self::Partial => PARTIAL_SCHEMA,
+        }
+    }
+
+    fn local_file(self) -> &'static str {
+        match self {
+            Self::Complete => super::SETTLED,
+            Self::Partial => super::PARTIAL,
+        }
+    }
+}
 
 /// Where one derivation's shared snapshot lives.
 #[derive(Clone)]
 pub(super) struct Slot {
-    path: PathBuf,
+    cache_root: PathBuf,
     key: String,
     remote_key_hex: String,
     workspace: Spellings,
@@ -98,60 +132,68 @@ impl Slot {
         remote_hasher.update(remote_engine_key.as_bytes());
         remote_hasher.update(&folded);
         let remote_key_hex = remote_hasher.finalize().to_hex().to_string();
-        let (shard, rest) = key.split_at(2);
         Some(Self {
-            path: cache_root
-                .join("settled-graphs")
-                .join(shard)
-                .join(format!("{rest}.json.zst")),
+            cache_root: cache_root.to_path_buf(),
             key,
             remote_key_hex,
             workspace,
         })
     }
 
-    /// Remote cache key for this derivation's folded settled graph.
-    pub(super) fn remote_key(&self) -> Digest {
-        Digest::of_bytes(format!("{SCHEMA}\0{}", self.remote_key_hex).as_bytes())
+    fn path(&self, kind: Kind) -> PathBuf {
+        let (shard, rest) = self.key.split_at(2);
+        self.cache_root
+            .join(kind.directory())
+            .join(shard)
+            .join(format!("{rest}.json.zst"))
+    }
+
+    /// The remote action-cache key under which this slot's folded snapshot is
+    /// published for `kind`.
+    pub(super) fn remote_key(&self, kind: Kind) -> Digest {
+        Digest::of_bytes(format!("{}\0{}", kind.remote_prefix(), self.remote_key_hex).as_bytes())
     }
 
     /// Store `snapshot`, the serialized record this workspace keeps under
     /// the name `local`, for other checkouts. Returns the remote key and
-    /// folded payload when the snapshot can be shared across checkouts.
-    pub(super) fn store(&self, snapshot: &[u8], local: &str) -> Option<(Digest, Vec<u8>)> {
+    /// folded bytes when the snapshot folded cleanly and may be published to a
+    /// remote cache.
+    pub(super) fn store(
+        &self,
+        kind: Kind,
+        snapshot: &[u8],
+        local: &str,
+    ) -> Option<(Digest, Vec<u8>)> {
         let Some(folded) = self.workspace.fold(snapshot) else {
             tracing::debug!("settled graph names its checkout; keeping it to this workspace");
             return None;
         };
         let mut local_folded = folded.clone();
-        if let Err(error) = rename(&mut local_folded, local, &self.key)
-            .context("settled graph does not start with its name")
-        {
-            tracing::debug!(%error, "could not share the settled graph");
+        if rename(&mut local_folded, local, &self.key).is_none() {
+            tracing::debug!("settled graph does not start with its name");
             return None;
         }
-        self.store_folded(&local_folded);
+        self.store_folded_local(kind, &local_folded);
         let mut remote_folded = folded;
-        if let Err(error) = rename(&mut remote_folded, local, &self.remote_key_hex)
-            .context("settled graph does not start with its name")
-        {
-            tracing::debug!(%error, "could not prepare remote settled graph");
+        if rename(&mut remote_folded, local, &self.remote_key_hex).is_none() {
+            tracing::debug!("could not prepare remote settled graph");
             return None;
         }
-        Some((self.remote_key(), remote_folded))
+        Some((self.remote_key(kind), remote_folded))
     }
 
-    /// Persist an already-folded shared snapshot under the local cache store.
-    pub(super) fn store_folded(&self, folded: &[u8]) {
+    /// Write already-folded snapshot bytes into this machine's shared slot.
+    pub(super) fn store_folded_local(&self, kind: Kind, folded: &[u8]) {
+        let path = self.path(kind);
         let result = (|| -> Result<()> {
-            let directory = self.path.parent().context("slot has no directory")?;
+            let directory = path.parent().context("slot has no directory")?;
             std::fs::create_dir_all(directory)?;
             let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
             let mut encoder = zstd::Encoder::new(temporary.as_file_mut(), 3)?;
             encoder.write_all(folded)?;
             encoder.finish()?;
-            temporary.persist(&self.path)?;
-            prune(directory.parent().context("slot has no store")?, &self.path);
+            temporary.persist(&path)?;
+            prune(directory.parent().context("slot has no store")?, &path);
             Ok(())
         })();
         if let Err(error) = result {
@@ -193,17 +235,18 @@ impl Slot {
     /// optionally adopt its unfolded record into `workspace`.
     pub(super) fn adopt_remote(
         &self,
+        kind: Kind,
         workspace: &Path,
         mut folded: Vec<u8>,
         mut text: Vec<u8>,
         local: Option<&str>,
     ) {
         if rename(&mut folded, &self.remote_key_hex, &self.key).is_some() {
-            self.store_folded(&folded);
+            self.store_folded_local(kind, &folded);
         }
         if let Some(local) = local {
             if rename(&mut text, &self.remote_key_hex, &self.key).is_some() {
-                self.adopt(workspace, text, local);
+                self.adopt(kind, workspace, text, local);
             }
         }
     }
@@ -211,12 +254,12 @@ impl Slot {
     /// The snapshot another checkout stored for this derivation, with this
     /// workspace's path in place of that checkout's, and the text it was read
     /// from.
-    pub(super) fn read(&self) -> Result<(Snapshot, Vec<u8>), &'static str> {
+    pub(super) fn read(&self, kind: Kind) -> Result<(Snapshot, Vec<u8>), &'static str> {
         let resources = struo_frontend::analysis::analysis_resource_pool();
         let _permit = resources
             .try_reserve_memory(MEMORY_BYTES)
             .ok_or("memory reservation unavailable")?;
-        let file = std::fs::File::open(&self.path).map_err(|_| "no checkout shared one")?;
+        let file = std::fs::File::open(self.path(kind)).map_err(|_| "no checkout shared one")?;
         let mut folded = Vec::new();
         zstd::Decoder::new(file)
             .map_err(|_| "shared graph is unreadable")?
@@ -229,7 +272,7 @@ impl Slot {
     /// Keep `text`, a record `read` returned that describes `workspace`, as
     /// the workspace's own under the name `local`, so that what reads only a
     /// workspace's own record finds one.
-    pub(super) fn adopt(&self, workspace: &Path, mut text: Vec<u8>, local: &str) {
+    pub(super) fn adopt(&self, kind: Kind, workspace: &Path, mut text: Vec<u8>, local: &str) {
         let result = (|| -> Result<()> {
             rename(&mut text, &self.key, local)
                 .context("settled graph does not start with its name")?;
@@ -237,7 +280,7 @@ impl Slot {
             std::fs::create_dir_all(&directory)?;
             let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
             temporary.write_all(&text)?;
-            temporary.persist(directory.join("deferred-graph.json"))?;
+            temporary.persist(directory.join(kind.local_file()))?;
             Ok(())
         })();
         if let Err(error) = result {

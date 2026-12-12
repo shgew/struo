@@ -2362,3 +2362,244 @@ project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capabil
     assert!(String::from_utf8_lossy(&output.stderr).contains("deferred graph"));
     assert!(!workspace.root.path().join(".struo/out").exists());
 }
+
+fn invoke_with_remote(
+    workspace: &Workspace,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_struo"));
+    command
+        .arg("-C")
+        .arg(workspace.root.path())
+        .args(["--format", "json"])
+        .args(args)
+        .env("HOME", workspace.home.path())
+        .env("XDG_CACHE_HOME", workspace.home.path().join("cache"))
+        .env("XDG_STATE_HOME", workspace.home.path().join("state"))
+        .env("STRUO_CHANGE_TRACKER", "0")
+        .env_remove("STRUO_CACHE_PROVIDER")
+        .env_remove("TUIST_TOKEN");
+    for (k, v) in extra_env {
+        command.env(k, v);
+    }
+    command.output().unwrap()
+}
+
+fn write_remote_manifest(workspace: &Workspace, store: &std::path::Path, extra_target: &str) {
+    let manifest = format!(
+        "[infrastructure.cache]\nprovider = \"shared\"\n[infrastructures.shared]\nkind = \"object_store\"\nurl = \"file://{}\"\n\n[modules]\npaths = [\"modules/*.star\"]\n\n[[target]]\nname = \"app\"\nkind = \"project\"\n{extra_target}",
+        store.display()
+    );
+    std::fs::write(workspace.root.path().join("struo.toml"), manifest).unwrap();
+}
+
+#[test]
+fn partial_settled_graph_shares_across_checkouts_and_remote_cache() {
+    let module = r#"
+def _seed(ctx):
+    return {
+        "targets": [
+            {"name": "left", "kind": "record", "srcs": ["left.json"], "attrs": {"source": "left.json"}},
+            {"name": "right", "kind": "record", "srcs": ["right.json"], "attrs": {"source": "right.json"}},
+        ],
+        "roots": ["./first", "./second"],
+        "deferred": [
+            defer_graph(key = "first", after = ["./left"], implementation = "define", promises = {"first": "product"}, args = "first", read = {"./left": ["record.json"]}),
+            defer_graph(key = "second", after = ["./right"], implementation = "define", promises = {"second": "product"}, args = "second", read = {"./right": ["record.json"]}),
+        ],
+    }
+
+def define(ctx):
+    features = []
+    for trees in ctx["inputs"].values():
+        for tree in trees:
+            features += json_decode(tree["files"]["record.json"])
+    return {"targets": [{"name": ctx["args"], "kind": "product", "attrs": {"value": ",".join(sorted(features))}}]}
+
+def _record(ctx):
+    out = declare_output("record.json")
+    copy_path(ctx["attr"]["source"], out)
+    return {}
+
+def _product(ctx):
+    write_path(declare_output("value.txt"), ctx["attr"]["value"])
+    return {"value": ctx["attr"]["value"]}
+
+def _project(ctx):
+    write_path(declare_output("result.txt"), ",".join([dep["value"] for dep in ctx["deps"]]))
+    return {}
+
+record = target_kind(attrs = [attr("source", "string", required = True)], providers = ["metadata"], capabilities = [capability("build", ["default"])], impl = _record)
+product = target_kind(attrs = [attr("value", "string", required = True)], providers = ["product"], capabilities = [capability("build", ["default"])], impl = _product)
+project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capability("build", ["default"])], resolver = _seed, impl = _project)
+"#;
+    let store = tempfile::tempdir().unwrap();
+    let first = Workspace::new(module);
+    write_remote_manifest(&first, store.path(), "");
+
+    // Checkout 1 settles only `first`, publishing a partial snapshot to the remote store.
+    succeeds(invoke_with_remote(&first, &["build", "first"], &[]));
+    assert_eq!(first.text(".struo/out/first/value.txt"), "alpha,gamma");
+    assert!(first.root.path().join(".struo/out/left").exists());
+    assert!(!first.root.path().join(".struo/out/right").exists());
+
+    // Checkout 2 has a completely separate local cache and shares only the remote store.
+    let second = Workspace::new(module);
+    write_remote_manifest(&second, store.path(), "");
+
+    // Read-only queries never accept a partial snapshot.
+    let query = invoke_with_remote(&second, &["query", "target", "first"], &[]);
+    assert!(
+        !query.status.success(),
+        "query accepted a remote partial graph"
+    );
+    assert!(String::from_utf8_lossy(&query.stderr).contains("deferred graph"));
+
+    // Building `first` adopts the remote partial snapshot without running `left`.
+    succeeds(invoke_with_remote(&second, &["build", "first"], &[]));
+    assert_eq!(second.text(".struo/out/first/value.txt"), "alpha,gamma");
+    assert!(
+        !second.root.path().join(".struo/out/left").exists(),
+        "partial graph was not reused from remote cache"
+    );
+
+    // Adopting a partial snapshot still leaves queries rejected until every promise settles.
+    let query = invoke_with_remote(&second, &["query", "target", "first"], &[]);
+    assert!(
+        !query.status.success(),
+        "adopted partial graph answered a query"
+    );
+    assert!(String::from_utf8_lossy(&query.stderr).contains("deferred graph"));
+
+    // Settling `second` merges seeded evidence from `first` and promotes to a complete snapshot.
+    succeeds(invoke_with_remote(&second, &["build", "second"], &[]));
+    assert_eq!(second.text(".struo/out/second/value.txt"), "alpha,beta");
+    std::fs::remove_dir_all(second.root.path().join(".struo/out")).unwrap();
+    for target in ["first", "second"] {
+        succeeds(invoke_with_remote(
+            &second,
+            &["query", "target", target],
+            &[],
+        ));
+    }
+    assert!(!second.root.path().join(".struo/out").exists());
+
+    // Evidence from `first` (`left.json`) survived promotion and invalidates the complete snapshot.
+    std::fs::write(second.root.path().join("left.json"), "[\"changed\"]").unwrap();
+    let stale = invoke_with_remote(&second, &["query", "target", "second"], &[]);
+    assert!(
+        !stale.status.success(),
+        "stale evidence from the remote partial snapshot still replayed"
+    );
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("deferred graph"));
+
+    // Checkout 3 (fresh, empty local cache) adopts the promoted remote complete snapshot.
+    let third = Workspace::new(module);
+    write_remote_manifest(&third, store.path(), "");
+    succeeds(invoke_with_remote(&third, &["build", "first"], &[]));
+    assert!(!third.root.path().join(".struo/out/left").exists());
+    assert!(!third.root.path().join(".struo/out/right").exists());
+    succeeds(invoke_with_remote(
+        &third,
+        &["query", "target", "second"],
+        &[],
+    ));
+}
+
+#[test]
+fn per_step_remote_expansion_reuses_matching_step_and_rejects_stale_observations() {
+    let module = r#"
+def _seed(ctx):
+    return {
+        "targets": [
+            {"name": "left", "kind": "record", "srcs": ["left.json"], "attrs": {"source": "left.json"}},
+        ],
+        "roots": ["./first"],
+        "deferred": [
+            defer_graph(key = "first", after = ["./left"], implementation = "define", promises = {"first": "product"}, args = "first", read = {"./left": ["record.json"]}),
+        ],
+    }
+
+def define(ctx):
+    features = []
+    for trees in ctx["inputs"].values():
+        for tree in trees:
+            features += json_decode(tree["files"]["record.json"])
+    extra = host_file_read(workspace_root() + "/extra.txt").strip()
+    features.append(extra)
+    return {"targets": [{"name": ctx["args"], "kind": "product", "attrs": {"value": ",".join(sorted(features))}}]}
+
+def _record(ctx):
+    out = declare_output("record.json")
+    copy_path(ctx["attr"]["source"], out)
+    return {}
+
+def _product(ctx):
+    write_path(declare_output("value.txt"), ctx["attr"]["value"])
+    return {"value": ctx["attr"]["value"]}
+
+def _project(ctx):
+    write_path(declare_output("result.txt"), ",".join([dep["value"] for dep in ctx["deps"]]))
+    return {}
+
+def _extra(ctx):
+    write_path(declare_output("extra.txt"), "ok")
+    return {}
+
+record = target_kind(attrs = [attr("source", "string", required = True)], providers = ["metadata"], capabilities = [capability("build", ["default"])], impl = _record)
+product = target_kind(attrs = [attr("value", "string", required = True)], providers = ["product"], capabilities = [capability("build", ["default"])], impl = _product)
+project = target_kind(deps = [dep("deps", ["product"])], capabilities = [capability("build", ["default"])], resolver = _seed, impl = _project)
+extra_kind = target_kind(capabilities = [capability("build", ["default"])], impl = _extra)
+"#;
+    let store = tempfile::tempdir().unwrap();
+    let first = Workspace::new(module);
+    write_remote_manifest(&first, store.path(), "");
+    std::fs::write(first.root.path().join("extra.txt"), "one\n").unwrap();
+
+    // Checkout 1 expands `first` and publishes the per-step record to the remote store.
+    let out1 = invoke_with_remote(&first, &["build", "first"], &[("RUST_LOG", "struo=debug")]);
+    succeeds(out1);
+    assert_eq!(first.text(".struo/out/first/value.txt"), "alpha,gamma,one");
+
+    // Checkout 2 has a different workspace seed (extra unrelated target) so whole-graph
+    // replay misses, and an empty local cache so local memo misses, but the same `first`
+    // step and `extra.txt` hit the per-step remote expansion cache.
+    let second = Workspace::new(module);
+    write_remote_manifest(
+        &second,
+        store.path(),
+        "\n[[target]]\nname = \"unrelated\"\nkind = \"extra_kind\"\n",
+    );
+    std::fs::write(second.root.path().join("extra.txt"), "one\n").unwrap();
+    let out2 = invoke_with_remote(&second, &["build", "first"], &[("RUST_LOG", "struo=debug")]);
+    let stderr2 = String::from_utf8_lossy(&out2.stderr).into_owned();
+    succeeds(out2);
+    assert_eq!(second.text(".struo/out/first/value.txt"), "alpha,gamma,one");
+    assert!(
+        stderr2.contains("reused remote deferred graph step"),
+        "expected per-step remote cache hit, stderr:\n{stderr2}"
+    );
+    assert!(
+        !stderr2.contains("expanded deferred graph"),
+        "step ran Starlark instead of reusing the remote record, stderr:\n{stderr2}"
+    );
+
+    // Checkout 3 has different `extra.txt`, so the remote step's host observation fails
+    // validation and Struo re-expands with the new value.
+    let third = Workspace::new(module);
+    write_remote_manifest(
+        &third,
+        store.path(),
+        "\n[[target]]\nname = \"unrelated\"\nkind = \"extra_kind\"\n",
+    );
+    std::fs::write(third.root.path().join("extra.txt"), "two\n").unwrap();
+    let out3 = invoke_with_remote(&third, &["build", "first"], &[("RUST_LOG", "struo=debug")]);
+    let stderr3 = String::from_utf8_lossy(&out3.stderr).into_owned();
+    succeeds(out3);
+    assert_eq!(third.text(".struo/out/first/value.txt"), "alpha,gamma,two");
+    assert!(
+        stderr3.contains("remote deferred graph step no longer holds"),
+        "expected stale remote step rejection, stderr:\n{stderr3}"
+    );
+}

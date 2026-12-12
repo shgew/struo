@@ -4,18 +4,18 @@ use std::path::Path;
 
 /// Stands for the workspace path as commands see it, and as the filesystem
 /// resolves it when that differs.
-pub(super) const WORKSPACE: &str = "{{struo.workspace}}";
+pub(in crate::commands::graph::analysis) const WORKSPACE: &str = "{{struo.workspace}}";
 const MARKERS: [&str; 2] = [WORKSPACE, "{{struo.workspace.resolved}}"];
 
 /// The workspace path as JSON text spells it.
 #[derive(Clone)]
-pub(super) struct Spellings {
+pub(in crate::commands::graph::analysis) struct Spellings {
     /// Each distinct spelling, longest first, with the marker it folds into.
     folds: Vec<(Vec<u8>, &'static str)>,
 }
 
 impl Spellings {
-    pub(super) fn of(workspace: &Path) -> Option<Self> {
+    pub(in crate::commands::graph::analysis) fn of(workspace: &Path) -> Option<Self> {
         let given = struo_core::command_path(workspace);
         let resolved = struo_core::command_path(&std::fs::canonicalize(workspace).ok()?);
         let mut folds = vec![(escaped(&given)?, MARKERS[0])];
@@ -30,7 +30,7 @@ impl Spellings {
     /// its marker. `None` when the text already holds a marker, or still
     /// names the workspace afterwards, so that unfolding restores exactly
     /// what was folded.
-    pub(super) fn fold(&self, json: &[u8]) -> Option<Vec<u8>> {
+    pub(in crate::commands::graph::analysis) fn fold(&self, json: &[u8]) -> Option<Vec<u8>> {
         if MARKERS
             .iter()
             .any(|marker| find(json, marker.as_bytes()).is_some())
@@ -59,7 +59,7 @@ impl Spellings {
             .then_some(folded)
     }
 
-    pub(super) fn unfold(&self, json: &[u8]) -> Vec<u8> {
+    pub(in crate::commands::graph::analysis) fn unfold(&self, json: &[u8]) -> Vec<u8> {
         let mut unfolded = Vec::with_capacity(json.len());
         let mut index = 0;
         'scan: while index < json.len() {
@@ -92,7 +92,7 @@ fn escaped(path: &str) -> Option<Vec<u8>> {
     (!inner.is_empty()).then(|| inner.as_bytes().to_vec())
 }
 
-pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+pub(in crate::commands::graph::analysis) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)

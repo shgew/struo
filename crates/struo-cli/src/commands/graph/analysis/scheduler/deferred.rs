@@ -32,6 +32,7 @@ struct ExpandedCompletion {
     permit: ResourcePermit,
     producers: Vec<String>,
     remember: Option<Box<super::deferred_cache::Remember>>,
+    remote: Option<(Digest, Vec<u8>)>,
 }
 
 enum Completion {
@@ -177,6 +178,7 @@ impl BuildScheduler<'_> {
         let (mut state, mut ready_outputs) = self.init_deferred_state()?;
         let mut running = RunningTasks::new();
         let mut remembering = JoinSet::<()>::new();
+        let mut publishing = JoinSet::<()>::new();
         loop {
             if self.resolve_only
                 && state
@@ -184,11 +186,11 @@ impl BuildScheduler<'_> {
                     .get(self.root_id)
                     .is_some_and(|target| target.deferred.is_none())
             {
-                return Ok(self.finish(state, remembering).await);
+                return Ok(self.finish(state, remembering, publishing).await);
             }
             state.schedule_ready(&self, &mut running)?;
             if state.builds.completed == state.reachable.len() {
-                return Ok(self.finish(state, remembering).await);
+                return Ok(self.finish(state, remembering, publishing).await);
             }
             if running.is_empty() {
                 anyhow::bail!("cyclic or unresolved deferred graph promises");
@@ -224,34 +226,52 @@ impl BuildScheduler<'_> {
                     state.record_completion(&id, *outcome)?;
                 }
                 Completion::Expanded(expanded) => {
-                    let ExpandedCompletion {
-                        target,
-                        result,
-                        fingerprint,
-                        permit,
-                        producers,
-                        remember,
-                    } = *expanded;
-                    if let Some(remember) = remember {
-                        remember.write_on(&mut remembering, permit.clone());
-                    }
-                    state.apply_expansion(&self, &target, result, fingerprint, &producers)?;
-                    drop(permit);
-                    if let Some(replay) = &self.context.replay {
-                        if let Some((key, folded)) =
-                            replay.store(&self.context.workspace, &state.targets)
-                        {
-                            if self.context.cache.has_remote() {
-                                let cache = self.context.cache.clone();
-                                remembering.spawn(super::super::deferred_replay::publish_remote(
-                                    cache, key, folded,
-                                ));
-                            }
-                        }
-                    }
+                    self.record_expanded(&mut state, *expanded, &mut remembering, &mut publishing)?;
                 }
             }
         }
+    }
+
+    fn record_expanded(
+        &self,
+        state: &mut DeferredState,
+        expanded: ExpandedCompletion,
+        remembering: &mut JoinSet<()>,
+        publishing: &mut JoinSet<()>,
+    ) -> Result<()> {
+        let ExpandedCompletion {
+            target,
+            result,
+            fingerprint,
+            permit,
+            producers,
+            remember,
+            remote,
+        } = expanded;
+        if let Some(remember) = remember {
+            remember.write_on(remembering, permit.clone());
+        }
+        if let Some((key, folded)) = remote {
+            self.publish_remote(publishing, key, folded);
+        }
+        state.apply_expansion(self, &target, result, fingerprint, &producers)?;
+        drop(permit);
+        if let Some(replay) = &self.context.replay {
+            if let Some((key, folded)) = replay.store(&self.context.workspace, &state.targets) {
+                self.publish_remote(publishing, key, folded);
+            }
+        }
+        Ok(())
+    }
+
+    fn publish_remote(&self, publishing: &mut JoinSet<()>, key: Digest, folded: Vec<u8>) {
+        if !self.context.cache.has_remote() {
+            return;
+        }
+        let cache = self.context.cache.clone();
+        publishing.spawn(super::super::deferred_replay::publish_remote(
+            cache, key, folded,
+        ));
     }
 }
 
@@ -260,6 +280,7 @@ impl BuildScheduler<'_> {
         &self,
         mut state: DeferredState,
         mut remembering: JoinSet<()>,
+        mut publishing: JoinSet<()>,
     ) -> HashMap<String, BuildOutcome> {
         while remembering.join_next().await.is_some() {}
         state.builds.flush_pending_outcomes(
@@ -268,27 +289,20 @@ impl BuildScheduler<'_> {
             &self.context.target_outcomes,
             &self.context.resources,
         );
-        self.finish_replay(&state).await;
+        if let Some((key, folded)) = self.finish_replay(&state) {
+            self.publish_remote(&mut publishing, key, folded);
+        }
+        while publishing.join_next().await.is_some() {}
         state.builds.outcomes
     }
 
-    async fn finish_replay(&self, state: &DeferredState) {
-        if let Some(replay) = &self.context.replay {
-            if let Some((key, folded)) = replay.finish(
-                &self.context.analyzer,
-                &self.context.workspace,
-                &state.targets,
-            ) {
-                if self.context.cache.has_remote() {
-                    super::super::deferred_replay::publish_remote(
-                        self.context.cache.clone(),
-                        key,
-                        folded,
-                    )
-                    .await;
-                }
-            }
-        }
+    fn finish_replay(&self, state: &DeferredState) -> Option<(Digest, Vec<u8>)> {
+        let replay = self.context.replay.as_ref()?;
+        replay.finish(
+            &self.context.analyzer,
+            &self.context.workspace,
+            &state.targets,
+        )
     }
 }
 
@@ -422,6 +436,7 @@ impl DeferredState {
         let completed = outputs.keys().cloned().collect();
         let engine = scheduler.context.analyzer.clone();
         let memo = scheduler.context.analysis_memo.clone();
+        let cache = scheduler.context.cache.clone();
         let workspace = scheduler.context.workspace.clone();
         let deferred_target = target.clone();
         let resources = scheduler.context.resources.clone();
@@ -437,35 +452,41 @@ impl DeferredState {
                     priority,
                 )
                 .await?;
-            let (result, fingerprint, remember, permit) =
+            let (inputs, fingerprint) = {
+                let workspace = workspace.clone();
+                let deferred_target = Arc::clone(&deferred_target);
                 tokio::task::spawn_blocking(move || -> Result<_> {
                     let mut inputs =
                         super::deferred_inputs::gather(&workspace, &deferred_target, &outputs)?;
                     inputs["digests"] = serde_json::to_value(digests)?;
-                    let (result, remember) = super::deferred_cache::evaluate(
-                        &engine,
-                        &memo,
-                        &workspace,
-                        &deferred_target,
-                        &inputs,
-                    )?;
                     let fingerprint = expansion_fingerprint(
                         deferred_target
                             .deferred
                             .as_ref()
                             .context("missing deferred request")?,
                     )?;
-                    permit.release_cpu_slots();
-                    Ok((result, fingerprint, remember, permit))
+                    Ok((Arc::new(inputs), fingerprint))
                 })
-                .await??;
+                .await??
+            };
+            let step = super::deferred_cache::evaluate_with_cache(
+                engine,
+                memo,
+                cache,
+                workspace,
+                deferred_target,
+                inputs,
+            )
+            .await?;
+            permit.release_cpu_slots();
             Ok(ExpandedCompletion {
                 target,
-                result,
+                result: step.expanded,
                 fingerprint,
                 permit,
                 producers: completed,
-                remember,
+                remember: step.remember,
+                remote: step.remote,
             })
         });
         Ok(())

@@ -1,18 +1,23 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use struo_cas::Digest;
+use struo_cas::{CacheProvider, Digest};
 use struo_frontend::analysis::{
-    AnalysisEngine, AnalysisResult, CommandPolicy, ExpandedGraph, UnchangedWorkspace,
+    AnalysisEngine, AnalysisObservations, AnalysisResult, CommandPolicy, ExpandedGraph,
+    UnchangedWorkspace,
 };
 use struo_frontend::deferred_graph::{DeferredExpansion, DeferredGraph};
 use struo_frontend::GraphTarget;
 
 use super::super::analysis_memo::AnalysisMemo;
+use super::super::cached_graph::MAX_BYTES;
+use super::super::deferred_replay::spellings::{Spellings, WORKSPACE};
+
+const REMOTE_SCHEMA: &str = "struo.deferred-step.v1";
 
 /// What one expansion produced, in the shape it is remembered.
 ///
@@ -246,20 +251,98 @@ impl Remember {
     }
 }
 
-pub(super) fn evaluate(
+#[derive(Deserialize, Serialize)]
+struct RemoteRecord {
+    schema: String,
+    remembered: Remembered,
+    observations: AnalysisObservations,
+}
+
+#[derive(Serialize)]
+struct RemoteRecordRef<'a> {
+    schema: &'static str,
+    remembered: Remembered,
+    observations: &'a AnalysisObservations,
+}
+
+struct RemoteStep {
+    key: Digest,
+    spellings: Spellings,
+}
+
+fn remote_step(
     engine: &AnalysisEngine,
     memo: &AnalysisMemo,
     workspace: &Path,
     target: &GraphTarget,
     inputs: &serde_json::Value,
-) -> Result<(ExpandedGraph, Option<Box<Remember>>)> {
-    let key = memo
-        .is_enabled()
+) -> Option<RemoteStep> {
+    if !memo.is_enabled() {
+        return None;
+    }
+    let expansion = target.deferred.as_ref()?;
+    let spellings = Spellings::of(workspace)?;
+    let blank: GraphTarget = serde_json::from_value(serde_json::json!({
+        "label": {"id": "", "name": "", "package": ""},
+        "kind": "",
+        "capabilities": [],
+    }))
+    .ok()?;
+    let remote_identity = format!(
+        "struo-remote:{}:{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    let engine_key = engine.analysis_key(
+        &blank,
+        Path::new(WORKSPACE),
+        &[],
+        &BTreeMap::new(),
+        REMOTE_SCHEMA,
+        &remote_identity,
+    )?;
+    // Key on the shared deferred expansion itself, not the arbitrary promised
+    // target label that happened to wake it first.
+    let expansion_json = serde_json::to_vec(expansion.as_ref()).ok()?;
+    let folded_expansion = spellings.fold(&expansion_json)?;
+    let inputs_json = serde_json::to_vec(inputs).ok()?;
+    let folded_inputs = spellings.fold(&inputs_json)?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(REMOTE_SCHEMA.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(engine_key.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(&(folded_expansion.len() as u64).to_le_bytes());
+    hasher.update(&folded_expansion);
+    hasher.update(&(folded_inputs.len() as u64).to_le_bytes());
+    hasher.update(&folded_inputs);
+    Some(RemoteStep {
+        key: Digest::of_bytes(hasher.finalize().as_bytes()),
+        spellings,
+    })
+}
+
+fn local_key(
+    engine: &AnalysisEngine,
+    memo: &AnalysisMemo,
+    workspace: &Path,
+    target: &GraphTarget,
+    inputs: &serde_json::Value,
+) -> Option<String> {
+    let expansion = target.deferred.as_ref()?;
+    let mut canonical: GraphTarget = serde_json::from_value(serde_json::json!({
+        "label": {"id": "", "name": "", "package": ""},
+        "kind": "",
+        "capabilities": [],
+    }))
+    .ok()?;
+    canonical.deferred = Some(Arc::clone(expansion));
+    memo.is_enabled()
         .then_some(())
         .and_then(|()| memo.executable_identity())
         .and_then(|identity| {
             let base = engine.analysis_key(
-                target,
+                &canonical,
                 workspace,
                 &[],
                 &BTreeMap::new(),
@@ -267,45 +350,231 @@ pub(super) fn evaluate(
                 identity,
             )?;
             Some(Digest::of_bytes(&serde_json::to_vec(&(base, inputs)).ok()?).to_hex())
-        });
+        })
+}
+
+fn check_local_hit(
+    engine: &AnalysisEngine,
+    memo: &AnalysisMemo,
+    workspace: &Path,
+    target: &GraphTarget,
+    key: Option<&str>,
+) -> Result<Option<ExpandedGraph>> {
     let expansion = target.deferred.as_ref().expect("deferred cache request");
-    if let Some(cached) = key.as_deref().and_then(|key| memo.read(key)) {
-        let remembered = serde_json::from_value::<Remembered>(cached.provider)
-            .ok()
-            .and_then(|remembered| remembered.into_targets(expansion));
-        if let Some(targets) = remembered {
-            let stale = engine
-                .validate_observations(
-                    workspace,
-                    &cached.observations,
-                    CommandPolicy::Rerun,
-                    &UnchangedWorkspace::Unknown,
-                )
-                .err()
-                .map(|stale| stale.to_string());
-            if let Some(stale) = stale {
-                tracing::debug!(
-                    deferred = %target.label.id,
-                    %stale,
-                    "remembered deferred graph no longer holds"
-                );
-            } else {
-                struo_frontend::deferred_graph::validate_promises(expansion, &targets)?;
-                tracing::debug!(
-                    deferred = %target.label.id,
-                    targets = targets.len(),
-                    "reused remembered deferred graph"
-                );
-                return Ok((
-                    ExpandedGraph {
-                        targets,
-                        observations: cached.observations,
-                    },
-                    None,
-                ));
-            }
-        }
+    let Some(cached) = key.and_then(|key| memo.read(key)) else {
+        return Ok(None);
+    };
+    let Some(targets) = serde_json::from_value::<Remembered>(cached.provider)
+        .ok()
+        .and_then(|remembered| remembered.into_targets(expansion))
+    else {
+        return Ok(None);
+    };
+    let stale = engine
+        .validate_observations(
+            workspace,
+            &cached.observations,
+            CommandPolicy::Rerun,
+            &UnchangedWorkspace::Unknown,
+        )
+        .err()
+        .map(|stale| stale.to_string());
+    if let Some(stale) = stale {
+        tracing::debug!(
+            deferred = %target.label.id,
+            %stale,
+            "remembered deferred graph no longer holds"
+        );
+        return Ok(None);
     }
+    struo_frontend::deferred_graph::validate_promises(expansion, &targets)?;
+    tracing::debug!(
+        deferred = %target.label.id,
+        targets = targets.len(),
+        "reused remembered deferred graph"
+    );
+    Ok(Some(ExpandedGraph {
+        targets,
+        observations: cached.observations,
+    }))
+}
+
+fn validate_remote_hit(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    target: &GraphTarget,
+    spellings: &Spellings,
+    folded: &[u8],
+) -> Option<ExpandedGraph> {
+    let expansion = target.deferred.as_ref()?;
+    let unfolded = spellings.unfold(folded);
+    let record: RemoteRecord = serde_json::from_slice(&unfolded).ok()?;
+    if record.schema != REMOTE_SCHEMA {
+        return None;
+    }
+    let targets = record.remembered.into_targets(expansion)?;
+    if let Err(stale) = engine.validate_observations(
+        workspace,
+        &record.observations,
+        CommandPolicy::Rerun,
+        &UnchangedWorkspace::Unknown,
+    ) {
+        tracing::debug!(
+            deferred = %target.label.id,
+            %stale,
+            "remote deferred graph step no longer holds"
+        );
+        return None;
+    }
+    if let Err(error) = struo_frontend::deferred_graph::validate_promises(expansion, &targets) {
+        tracing::debug!(
+            deferred = %target.label.id,
+            %error,
+            "remote deferred graph step failed promise validation"
+        );
+        return None;
+    }
+    tracing::debug!(
+        deferred = %target.label.id,
+        targets = targets.len(),
+        "reused remote deferred graph step"
+    );
+    Some(ExpandedGraph {
+        targets,
+        observations: record.observations,
+    })
+}
+
+fn encode_remote_payload(
+    expansion: &DeferredExpansion,
+    result: &ExpandedGraph,
+    spellings: &Spellings,
+) -> Option<Vec<u8>> {
+    if !result.observations.is_complete() {
+        return None;
+    }
+    let payload = serde_json::to_vec(&RemoteRecordRef {
+        schema: REMOTE_SCHEMA,
+        remembered: Remembered::of(expansion, result.targets.clone()),
+        observations: &result.observations,
+    })
+    .ok()?;
+    if payload.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    let folded = spellings.fold(&payload)?;
+    (folded.len() as u64 <= MAX_BYTES).then_some(folded)
+}
+
+pub(super) struct EvaluatedStep {
+    pub expanded: ExpandedGraph,
+    pub remember: Option<Box<Remember>>,
+    pub remote: Option<(Digest, Vec<u8>)>,
+}
+
+/// Evaluate one deferred expansion, consulting the local analysis memo and
+/// (when configured) the remote cache under a checkout-independent fingerprint.
+/// Returns the expanded graph, an optional local memo write, and an optional
+/// `(remote_key, folded_payload)` to publish to the remote cache.
+pub(super) async fn evaluate_with_cache(
+    engine: AnalysisEngine,
+    memo: AnalysisMemo,
+    cache: CacheProvider,
+    workspace: PathBuf,
+    target: Arc<GraphTarget>,
+    inputs: Arc<serde_json::Value>,
+) -> Result<EvaluatedStep> {
+    let has_remote = cache.has_remote();
+    let local_check = {
+        let engine = engine.clone();
+        let memo = memo.clone();
+        let workspace = workspace.clone();
+        let target = Arc::clone(&target);
+        let inputs = Arc::clone(&inputs);
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let key = local_key(&engine, &memo, &workspace, &target, &inputs);
+            if let Some(hit) = check_local_hit(&engine, &memo, &workspace, &target, key.as_deref())?
+            {
+                return Ok((Some(hit), key, None));
+            }
+            let remote = has_remote
+                .then(|| remote_step(&engine, &memo, &workspace, &target, &inputs))
+                .flatten();
+            Ok((None, key, remote))
+        })
+        .await??
+    };
+    let (local_hit, key, remote) = local_check;
+    if let Some(expanded) = local_hit {
+        return Ok(EvaluatedStep {
+            expanded,
+            remember: None,
+            remote: None,
+        });
+    }
+
+    if let Some(remote) = remote {
+        let fetched = async {
+            let action = cache.get_action_result(&remote.key).await.ok()??;
+            let digest = action.stdout?;
+            let (folded, truncated) = cache
+                .read_blob_limited(&digest, MAX_BYTES, false)
+                .await
+                .ok()?;
+            (!truncated).then_some(folded)
+        }
+        .await;
+        return tokio::task::spawn_blocking(move || -> Result<_> {
+            let expansion = target.deferred.as_ref().expect("deferred cache request");
+            if let Some(folded) = fetched {
+                if let Some(hit) =
+                    validate_remote_hit(&engine, &workspace, &target, &remote.spellings, &folded)
+                {
+                    let remember = key.filter(|_| hit.observations.is_complete()).map(|key| {
+                        Box::new(Remember {
+                            memo,
+                            key,
+                            expansion: Arc::clone(expansion),
+                            targets: hit.targets.clone(),
+                            observations: hit.observations.clone(),
+                        })
+                    });
+                    return Ok(EvaluatedStep {
+                        expanded: hit,
+                        remember,
+                        remote: None,
+                    });
+                }
+            }
+            run_and_prepare(
+                &engine,
+                &memo,
+                &workspace,
+                &target,
+                &inputs,
+                key,
+                Some(remote),
+            )
+        })
+        .await?;
+    }
+
+    tokio::task::spawn_blocking(move || {
+        run_and_prepare(&engine, &memo, &workspace, &target, &inputs, key, None)
+    })
+    .await?
+}
+
+fn run_and_prepare(
+    engine: &AnalysisEngine,
+    memo: &AnalysisMemo,
+    workspace: &Path,
+    target: &GraphTarget,
+    inputs: &serde_json::Value,
+    key: Option<String>,
+    remote: Option<RemoteStep>,
+) -> Result<EvaluatedStep> {
+    let expansion = target.deferred.as_ref().expect("deferred cache request");
     let result = engine.expand_graph(workspace, target, inputs)?;
     let complete = result.observations.is_complete();
     tracing::debug!(
@@ -315,6 +584,10 @@ pub(super) fn evaluate(
         targets = result.targets.len(),
         "expanded deferred graph"
     );
+    let publish = remote.and_then(|remote| {
+        encode_remote_payload(expansion, &result, &remote.spellings)
+            .map(|folded| (remote.key, folded))
+    });
     // An expansion that read something the ledger cannot describe could not
     // be checked later, so it is never remembered.
     let remember = key.filter(|_| complete).map(|key| {
@@ -326,7 +599,11 @@ pub(super) fn evaluate(
             observations: result.observations.clone(),
         })
     });
-    Ok((result, remember))
+    Ok(EvaluatedStep {
+        expanded: result,
+        remember,
+        remote: publish,
+    })
 }
 
 #[cfg(test)]
@@ -491,5 +768,38 @@ mod tests {
         }
         .apply(Some(&shorter))
         .is_none());
+    }
+
+    #[test]
+    fn shared_deferred_expansion_keys_ignore_which_promised_target_woke_it() {
+        let workspace = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let engine = AnalysisEngine::new().expect("analysis engine");
+        let memo = AnalysisMemo::open(
+            workspace.path(),
+            struo_frontend::analysis::TransitiveSets::default(),
+            cache.path(),
+        );
+        let shared = request("shared-step", &serde_json::json!({"crate": "serde"}));
+        let other = request("other-step", &serde_json::json!({"crate": "syn"}));
+        let mut first = target("a");
+        first.deferred = Some(Arc::clone(&shared));
+        let mut second = target("b");
+        second.deferred = Some(Arc::clone(&shared));
+        let mut third = target("a");
+        third.deferred = Some(Arc::clone(&other));
+        let inputs = serde_json::json!({"inputs": {}});
+
+        let r1 = remote_step(&engine, &memo, workspace.path(), &first, &inputs).unwrap();
+        let r2 = remote_step(&engine, &memo, workspace.path(), &second, &inputs).unwrap();
+        let r3 = remote_step(&engine, &memo, workspace.path(), &third, &inputs).unwrap();
+        assert_eq!(r1.key, r2.key);
+        assert_ne!(r1.key, r3.key);
+
+        let l1 = local_key(&engine, &memo, workspace.path(), &first, &inputs).unwrap();
+        let l2 = local_key(&engine, &memo, workspace.path(), &second, &inputs).unwrap();
+        let l3 = local_key(&engine, &memo, workspace.path(), &third, &inputs).unwrap();
+        assert_eq!(l1, l2);
+        assert_ne!(l1, l3);
     }
 }

@@ -276,6 +276,64 @@ struct Resolution {
     seed: Option<Vec<GraphTarget>>,
 }
 
+struct AdoptedGraph {
+    graph: Vec<GraphTarget>,
+    seed: Option<Vec<GraphTarget>>,
+    partial_evidence: Option<deferred_replay::Evidence>,
+    slot_remote_key: Option<Digest>,
+    early_prefetched_bundle: usize,
+}
+
+async fn adopt_settled_graph(
+    analyzer: &AnalysisEngine,
+    workspace: &Path,
+    cache: &CacheProvider,
+    graph: Vec<GraphTarget>,
+    allow: bool,
+    prefetch_roots: &[String],
+) -> AdoptedGraph {
+    if !allow {
+        return AdoptedGraph {
+            graph,
+            seed: None,
+            partial_evidence: None,
+            slot_remote_key: None,
+            early_prefetched_bundle: 0,
+        };
+    }
+    let loaded = Box::pin(deferred_replay::settled_with_cache(
+        analyzer,
+        workspace,
+        cache,
+        &graph,
+        prefetch_roots,
+    ))
+    .await;
+    match loaded.graph {
+        Some(settled) => {
+            tracing::debug!(
+                targets = settled.len(),
+                complete = loaded.complete,
+                "reused the settled graph"
+            );
+            AdoptedGraph {
+                graph: settled,
+                seed: Some(graph),
+                partial_evidence: loaded.partial_evidence,
+                slot_remote_key: loaded.slot_remote_key,
+                early_prefetched_bundle: loaded.prefetched_bundle,
+            }
+        }
+        None => AdoptedGraph {
+            graph,
+            seed: None,
+            partial_evidence: None,
+            slot_remote_key: loaded.slot_remote_key,
+            early_prefetched_bundle: loaded.prefetched_bundle,
+        },
+    }
+}
+
 impl BuildSession {
     pub(super) fn discovery_handoff(
         self,
@@ -456,6 +514,7 @@ impl BuildSession {
         let (
             graph,
             seed,
+            partial_evidence,
             derivation,
             loading,
             resolution_observations,
@@ -467,6 +526,7 @@ impl BuildSession {
             analyzer.retain_resolver_observations(&record.observations);
             (
                 settled,
+                None,
                 None,
                 None,
                 loading,
@@ -524,40 +584,25 @@ impl BuildSession {
                     "bare builds rewrite targets; resolving the graph again"
                 );
             }
-            let settled_load = if bare_builds.is_empty() {
-                Box::pin(deferred_replay::settled_with_cache(
-                    &analyzer,
-                    workspace,
-                    cache,
-                    &graph,
-                    prefetch_roots,
-                ))
-                .await
-            } else {
-                deferred_replay::SettledGraphLoad {
-                    graph: None,
-                    slot_remote_key: None,
-                    prefetched_bundle: 0,
-                }
-            };
-            let slot_remote_key = settled_load.slot_remote_key;
-            let early_prefetched_bundle = settled_load.prefetched_bundle;
-            let (graph, seed) = match settled_load.graph {
-                Some(settled) => {
-                    tracing::debug!(targets = settled.len(), "reused the settled graph");
-                    (settled, Some(graph))
-                }
-                None => (graph, None),
-            };
-            (
+            let adopted = adopt_settled_graph(
+                &analyzer,
+                workspace,
+                cache,
                 graph,
-                seed,
+                bare_builds.is_empty(),
+                prefetch_roots,
+            )
+            .await;
+            (
+                adopted.graph,
+                adopted.seed,
+                adopted.partial_evidence,
                 derivation,
                 loading,
                 resolution_observations,
                 bare_builds,
-                slot_remote_key,
-                early_prefetched_bundle,
+                adopted.slot_remote_key,
+                adopted.early_prefetched_bundle,
             )
         };
         let admission = selection
@@ -577,6 +622,7 @@ impl BuildSession {
         let mut session = Self::new_with_analyzer(workspace, cache, graph, analyzer, sandbox);
         session.slot_remote_key = slot_remote_key;
         session.early_prefetched_bundle = early_prefetched_bundle;
+        session.configure_replay(seed.as_deref(), partial_evidence);
         session.producers.set_discovery_admission(admission);
         session.record_loading(loading);
         if let Some(replay) = &session.replay {
@@ -664,8 +710,28 @@ impl BuildSession {
             &target_kinds,
             loading.clone(),
         )?
-        .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone())
-        .with_tool_cache(
+        .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone());
+        if let Some(observations) = &resolved.resolution_observations {
+            analyzer.retain_resolver_observations(observations);
+        }
+        let adopted = adopt_settled_graph(
+            &analyzer,
+            workspace,
+            cache,
+            graph,
+            discovery_outcomes.is_none(),
+            &[],
+        )
+        .await;
+        let graph = adopted.graph;
+        let seed = adopted.seed;
+        let partial_evidence = adopted.partial_evidence;
+        let resolved_tools = if seed.is_some() {
+            resolve_graph_tools(workspace, &graph).await?
+        } else {
+            resolved_tools
+        };
+        let analyzer = analyzer.with_tool_cache(
             resolved_tools.paths.clone(),
             resolved_tools.commands.clone(),
         );
@@ -674,6 +740,9 @@ impl BuildSession {
             &loading,
         )?;
         let mut session = Self::new_with_analyzer(workspace, cache, graph, analyzer, sandbox);
+        session.slot_remote_key = adopted.slot_remote_key;
+        session.early_prefetched_bundle = adopted.early_prefetched_bundle;
+        session.configure_replay(seed.as_deref(), partial_evidence);
         session.producers.set_discovery_admission(admission);
         session.record_loading(loading);
         if let (Some(replay), Some(observations)) =
@@ -691,48 +760,60 @@ impl BuildSession {
         session.cached_tool_commands = resolved_tools.commands.into();
         session.configure_local_reuse(local_state).await?;
         if let Some((discovery_outcomes, fingerprints)) = discovery_outcomes {
-            session.replay = None;
-            session.discovery_memory = resolved.discovery.clone();
-            for fingerprint in fingerprints {
-                let kind = if fingerprint.symlink {
-                    actions::legacy_outputs::FingerprintKind::Symlink
-                } else {
-                    actions::legacy_outputs::FingerprintKind::Directory
-                };
-                session.producers.record_fingerprint(
-                    &fingerprint.path,
-                    fingerprint.digest,
-                    kind,
-                    &fingerprint.producer,
-                );
-            }
-            let mut outcomes = HashMap::new();
-            for (id, mut outcome) in discovery_outcomes {
-                outcome.cache_tag = outcome.cache_state.as_str();
-                if outcome.workspace_local {
-                    session.producers.mark_workspace_target(&id);
-                    session
-                        .producers
-                        .mark_workspace_outputs(outcome.result.outputs.keys());
-                }
-                if has_uncached_actions(outcome.cache_state, &outcome.per_action_outcomes) {
-                    session.uncached_work.store(true, Ordering::Relaxed);
-                }
-                session
-                    .repair()
-                    .restore(&outcome.result)
-                    .await
-                    .with_context(|| {
-                        format!("restoring invocation discovery outputs for `{id}`")
-                    })?;
-                outcomes.insert(id, outcome);
-            }
-            *session
-                .discovery_outcomes
-                .lock()
-                .expect("discovery outcomes lock") = outcomes;
+            session
+                .restore_discovery_outcomes(
+                    resolved.discovery.clone(),
+                    discovery_outcomes,
+                    fingerprints,
+                )
+                .await?;
         }
         Ok(session)
+    }
+
+    async fn restore_discovery_outcomes(
+        &mut self,
+        discovery: crate::commands::test_schedule::DiscoveryHandoff,
+        discovery_outcomes: BTreeMap<String, BuildOutcome>,
+        fingerprints: Vec<DiscoveryFingerprint>,
+    ) -> Result<()> {
+        self.replay = None;
+        self.discovery_memory = discovery;
+        for fingerprint in fingerprints {
+            let kind = if fingerprint.symlink {
+                actions::legacy_outputs::FingerprintKind::Symlink
+            } else {
+                actions::legacy_outputs::FingerprintKind::Directory
+            };
+            self.producers.record_fingerprint(
+                &fingerprint.path,
+                fingerprint.digest,
+                kind,
+                &fingerprint.producer,
+            );
+        }
+        let mut outcomes = HashMap::new();
+        for (id, mut outcome) in discovery_outcomes {
+            outcome.cache_tag = outcome.cache_state.as_str();
+            if outcome.workspace_local {
+                self.producers.mark_workspace_target(&id);
+                self.producers
+                    .mark_workspace_outputs(outcome.result.outputs.keys());
+            }
+            if has_uncached_actions(outcome.cache_state, &outcome.per_action_outcomes) {
+                self.uncached_work.store(true, Ordering::Relaxed);
+            }
+            self.repair()
+                .restore(&outcome.result)
+                .await
+                .with_context(|| format!("restoring invocation discovery outputs for `{id}`"))?;
+            outcomes.insert(id, outcome);
+        }
+        *self
+            .discovery_outcomes
+            .lock()
+            .expect("discovery outcomes lock") = outcomes;
+        Ok(())
     }
 
     async fn configure_local_reuse(
@@ -841,6 +922,32 @@ impl BuildSession {
             producers: Producers::default(),
             slot_remote_key: None,
             early_prefetched_bundle: 0,
+        }
+    }
+
+    fn configure_replay(
+        &mut self,
+        replay_seed: Option<&[GraphTarget]>,
+        partial_evidence: Option<deferred_replay::Evidence>,
+    ) {
+        if let Some(seed) = replay_seed {
+            let has_deferred = self
+                .targets
+                .values()
+                .any(|target| target.deferred.is_some());
+            self.replay = has_deferred
+                .then(|| {
+                    deferred_replay::ReplayState::new(
+                        &self.analyzer,
+                        &self.workspace,
+                        self.cache.root(),
+                        seed,
+                    )
+                })
+                .flatten();
+        }
+        if let (Some(replay), Some(evidence)) = (&self.replay, partial_evidence) {
+            replay.seed_evidence(evidence);
         }
     }
 

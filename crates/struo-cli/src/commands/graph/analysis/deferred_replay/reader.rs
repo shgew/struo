@@ -8,79 +8,37 @@ use struo_frontend::GraphTarget;
 
 use super::{key, shared, Evidence, Snapshot, MAX_BYTES, MEMORY_BYTES, SCHEMA};
 
+/// Result of attempting to load a settled graph alongside eager remote action
+/// bundle prefetching.
+pub(in crate::commands::graph::analysis) struct SettledGraphLoad {
+    pub(in crate::commands::graph::analysis) graph: Option<Vec<GraphTarget>>,
+    pub(in crate::commands::graph::analysis) complete: bool,
+    pub(in crate::commands::graph::analysis) partial_evidence: Option<Evidence>,
+    pub(in crate::commands::graph::analysis) slot_remote_key: Option<struo_cas::Digest>,
+    pub(in crate::commands::graph::analysis) prefetched_bundle: usize,
+}
+
+impl SettledGraphLoad {
+    fn none(slot_remote_key: Option<struo_cas::Digest>, prefetched_bundle: usize) -> Self {
+        Self {
+            graph: None,
+            complete: false,
+            partial_evidence: None,
+            slot_remote_key,
+            prefetched_bundle,
+        }
+    }
+}
+
 pub(crate) fn replay(
     engine: &AnalysisEngine,
     workspace: &Path,
     seed: Vec<GraphTarget>,
 ) -> Vec<GraphTarget> {
-    settled(engine, workspace, None, &seed).unwrap_or(seed)
-}
-
-/// The graph `seed` settled into the last time every promise in it was
-/// resolved, when everything that resolution observed still holds. Checking
-/// the observations against `engine` also records them there, so what a
-/// session then reports having observed includes what the resolution read.
-///
-/// A workspace without a usable record of its own takes the one another
-/// checkout of the same sources shared under `cache_root`, checked the same
-/// way at this workspace's path, and keeps it as its own.
-pub(in crate::commands::graph::analysis) fn settled(
-    engine: &AnalysisEngine,
-    workspace: &Path,
-    cache_root: Option<&Path>,
-    seed: &[GraphTarget],
-) -> Option<Vec<GraphTarget>> {
     if !seed.iter().any(|target| target.deferred.is_some()) {
-        return None;
+        return seed;
     }
-    let reason = match read_settled(engine, workspace, seed) {
-        Ok(graph) => return Some(graph),
-        Err(reason) => reason,
-    };
-    let shared = cache_root
-        .and_then(|root| shared::Slot::open(engine, workspace, root, seed))
-        .ok_or("this checkout cannot share one")
-        .and_then(|slot| {
-            let (snapshot, text) = slot.read()?;
-            let (graph, _) = validate(
-                engine,
-                workspace,
-                snapshot,
-                Producers::Awaited,
-                false,
-                &UnchangedWorkspace::Unknown,
-            )?;
-            if let Some(local) = key(engine, workspace, seed) {
-                slot.adopt(workspace, text, &local);
-            }
-            Ok(graph)
-        });
-    match shared {
-        Ok(graph) => {
-            tracing::debug!(
-                reason,
-                targets = graph.len(),
-                "reused the settled graph another checkout shared"
-            );
-            Some(graph)
-        }
-        Err(shared) => {
-            tracing::debug!(
-                reason,
-                shared,
-                "settled graph is not reusable; resolving the graph again"
-            );
-            None
-        }
-    }
-}
-
-/// Result of attempting to load a settled graph alongside eager remote action
-/// bundle prefetching.
-pub(in crate::commands::graph::analysis) struct SettledGraphLoad {
-    pub(in crate::commands::graph::analysis) graph: Option<Vec<GraphTarget>>,
-    pub(in crate::commands::graph::analysis) slot_remote_key: Option<struo_cas::Digest>,
-    pub(in crate::commands::graph::analysis) prefetched_bundle: usize,
+    read_settled(engine, workspace, &seed).unwrap_or(seed)
 }
 
 /// Deterministic remote action-bundle key derived from the settled-graph slot
@@ -98,9 +56,13 @@ pub(in crate::commands::graph::analysis) fn action_bundle_key_for_slot(
     struo_cas::Digest::from_bytes(*hasher.finalize().as_bytes())
 }
 
-/// Like [`settled`], also checking the remote cache tier when no local settled
-/// graph is stored yet, and overlapping remote action-bundle + output-blob
-/// prefetching for `prefetch_roots` with the settled-graph fetch.
+/// The graph `seed` settled into, when everything that resolution observed
+/// still holds. Complete snapshots are tried first (workspace, local shared
+/// cache, remote cache overlapped with remote action-bundle prefetching for
+/// `prefetch_roots`); if none holds, partially settled snapshots are tried in
+/// the same order so a build can reuse already-settled targets and only expand
+/// the remaining deferred targets on demand. Read-only queries never call this;
+/// they call [`replay`], which requires a complete local snapshot.
 #[allow(clippy::too_many_lines)]
 pub(in crate::commands::graph::analysis) async fn settled_with_cache(
     engine: &AnalysisEngine,
@@ -110,152 +72,249 @@ pub(in crate::commands::graph::analysis) async fn settled_with_cache(
     prefetch_roots: &[String],
 ) -> SettledGraphLoad {
     if !seed.iter().any(|target| target.deferred.is_some()) {
-        return SettledGraphLoad {
-            graph: None,
-            slot_remote_key: None,
-            prefetched_bundle: 0,
-        };
+        return SettledGraphLoad::none(None, 0);
     }
-    let reason = match read_settled(engine, workspace, seed) {
-        Ok(graph) => {
+    let complete_reason = match read_settled(engine, workspace, seed) {
+        Ok(targets) => {
             return SettledGraphLoad {
-                graph: Some(graph),
+                graph: Some(targets),
+                complete: true,
+                partial_evidence: None,
                 slot_remote_key: None,
                 prefetched_bundle: 0,
             };
         }
         Err(reason) => reason,
     };
-    let Some(slot) = shared::Slot::open(engine, workspace, cache.root(), seed) else {
-        tracing::debug!(
-            reason,
-            shared = "this checkout cannot share one",
-            "settled graph is not reusable; resolving the graph again"
-        );
-        return SettledGraphLoad {
-            graph: None,
-            slot_remote_key: None,
-            prefetched_bundle: 0,
-        };
-    };
-    let slot_remote_key = Some(slot.remote_key());
-    let local_shared = slot.read().and_then(|(snapshot, text)| {
-        let (graph, _) = validate(
+    let local_key = key(engine, workspace, seed);
+    let slot = shared::Slot::open(engine, workspace, cache.root(), seed);
+    let slot_remote_key = slot
+        .as_ref()
+        .map(|slot| slot.remote_key(shared::Kind::Complete));
+    let mut prefetched_bundle = 0usize;
+
+    if let Some(slot) = &slot {
+        if let Ok((targets, _)) = try_shared_local(
             engine,
             workspace,
-            snapshot,
-            Producers::Awaited,
-            false,
-            &UnchangedWorkspace::Unknown,
-        )?;
-        if let Some(local) = key(engine, workspace, seed) {
-            slot.adopt(workspace, text, &local);
-        }
-        Ok(graph)
-    });
-    if let Ok(graph) = local_shared {
-        tracing::debug!(
-            reason,
-            targets = graph.len(),
-            "reused the settled graph another checkout shared"
-        );
-        return SettledGraphLoad {
-            graph: Some(graph),
-            slot_remote_key,
-            prefetched_bundle: 0,
-        };
-    }
-    let shared_err = local_shared.unwrap_err();
-    if cache.has_remote() {
-        let remote_key = slot.remote_key();
-        let staging_dir = workspace.join(".struo/out");
-        let strip_header = Some(struo_core::file_blob_prefetch_header());
-        let bundle_prefetch = async {
-            let mut total = 0usize;
-            for root_id in prefetch_roots.iter().take(4) {
-                let bundle_key = action_bundle_key_for_slot(&remote_key, root_id);
-                total += cache
-                    .prefetch_action_bundle_with_outputs(
-                        &bundle_key,
-                        Some(staging_dir.clone()),
-                        strip_header,
-                    )
-                    .await
-                    .unwrap_or(0);
-            }
-            total
-        };
-        let (graph, prefetched_bundle) = tokio::join!(
-            read_remote_settled(engine, workspace, cache, seed, &slot),
-            bundle_prefetch,
-        );
-        if let Some(graph) = graph {
+            slot,
+            shared::Kind::Complete,
+            local_key.as_deref(),
+        ) {
             tracing::debug!(
-                reason,
-                targets = graph.len(),
-                "reused the settled graph from remote cache"
+                reason = complete_reason,
+                complete = true,
+                targets = targets.len(),
+                "reused the settled graph another checkout shared"
             );
             return SettledGraphLoad {
-                graph: Some(graph),
+                graph: Some(targets),
+                complete: true,
+                partial_evidence: None,
+                slot_remote_key,
+                prefetched_bundle: 0,
+            };
+        }
+        if cache.has_remote() {
+            let remote_key = slot.remote_key(shared::Kind::Complete);
+            let staging_dir = workspace.join(".struo/out");
+            let strip_header = Some(struo_core::file_blob_prefetch_header());
+            let bundle_prefetch = async {
+                let mut total = 0usize;
+                for root_id in prefetch_roots.iter().take(4) {
+                    let bundle_key = action_bundle_key_for_slot(&remote_key, root_id);
+                    total += cache
+                        .prefetch_action_bundle_with_outputs(
+                            &bundle_key,
+                            Some(staging_dir.clone()),
+                            strip_header,
+                        )
+                        .await
+                        .unwrap_or(0);
+                }
+                total
+            };
+            let (remote_complete, fetched_bundle) = tokio::join!(
+                try_shared_remote(
+                    engine,
+                    workspace,
+                    cache,
+                    slot,
+                    shared::Kind::Complete,
+                    local_key.as_deref(),
+                ),
+                bundle_prefetch,
+            );
+            prefetched_bundle = fetched_bundle;
+            if let Ok((targets, _)) = remote_complete {
+                tracing::debug!(
+                    reason = complete_reason,
+                    complete = true,
+                    targets = targets.len(),
+                    "reused the settled graph from the remote cache"
+                );
+                return SettledGraphLoad {
+                    graph: Some(targets),
+                    complete: true,
+                    partial_evidence: None,
+                    slot_remote_key,
+                    prefetched_bundle,
+                };
+            }
+        }
+    }
+
+    if let Some(local_key) = local_key.as_deref() {
+        if let Ok((targets, evidence)) = read(
+            engine,
+            workspace,
+            super::PARTIAL,
+            local_key,
+            Producers::Awaited,
+            true,
+            &UnchangedWorkspace::Unknown,
+        ) {
+            tracing::debug!(
+                reason = complete_reason,
+                targets = targets.len(),
+                "reused the workspace's partially settled graph"
+            );
+            return SettledGraphLoad {
+                graph: Some(targets),
+                complete: false,
+                partial_evidence: Some(evidence),
                 slot_remote_key,
                 prefetched_bundle,
             };
         }
-        tracing::debug!(
-            reason,
-            shared = shared_err,
-            "settled graph is not reusable; resolving the graph again"
-        );
-        return SettledGraphLoad {
-            graph: None,
-            slot_remote_key,
-            prefetched_bundle,
-        };
     }
+
+    if let Some(slot) = &slot {
+        if let Ok((targets, evidence)) = try_shared_local(
+            engine,
+            workspace,
+            slot,
+            shared::Kind::Partial,
+            local_key.as_deref(),
+        ) {
+            tracing::debug!(
+                reason = complete_reason,
+                complete = false,
+                targets = targets.len(),
+                "reused the settled graph another checkout shared"
+            );
+            return SettledGraphLoad {
+                graph: Some(targets),
+                complete: false,
+                partial_evidence: Some(evidence),
+                slot_remote_key,
+                prefetched_bundle,
+            };
+        }
+        if cache.has_remote() {
+            if let Ok((targets, evidence)) = try_shared_remote(
+                engine,
+                workspace,
+                cache,
+                slot,
+                shared::Kind::Partial,
+                local_key.as_deref(),
+            )
+            .await
+            {
+                tracing::debug!(
+                    reason = complete_reason,
+                    complete = false,
+                    targets = targets.len(),
+                    "reused the settled graph from the remote cache"
+                );
+                return SettledGraphLoad {
+                    graph: Some(targets),
+                    complete: false,
+                    partial_evidence: Some(evidence),
+                    slot_remote_key,
+                    prefetched_bundle,
+                };
+            }
+        }
+    }
+
     tracing::debug!(
-        reason,
-        shared = shared_err,
+        reason = complete_reason,
         "settled graph is not reusable; resolving the graph again"
     );
-    SettledGraphLoad {
-        graph: None,
-        slot_remote_key,
-        prefetched_bundle: 0,
-    }
+    SettledGraphLoad::none(slot_remote_key, prefetched_bundle)
 }
 
-async fn read_remote_settled(
+fn try_shared_local(
     engine: &AnalysisEngine,
     workspace: &Path,
-    cache: &CacheProvider,
-    seed: &[GraphTarget],
     slot: &shared::Slot,
-) -> Option<Vec<GraphTarget>> {
-    let hit = cache
-        .lookup_action_result_lazy(&slot.remote_key())
-        .await
-        .ok()??;
-    let blob = hit.result.stdout?;
-    let folded = cache.get_blob(&blob).await.ok()?;
-    let resources = struo_frontend::analysis::analysis_resource_pool();
-    let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
-    let (snapshot, text) = slot.decode_remote_folded(&folded).ok()?;
-    let (graph, _) = validate(
+    kind: shared::Kind,
+    local_key: Option<&str>,
+) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
+    let partial = kind == shared::Kind::Partial;
+    let (snapshot, text) = slot.read(kind)?;
+    let (targets, evidence) = validate(
         engine,
         workspace,
         snapshot,
         Producers::Awaited,
-        false,
+        partial,
         &UnchangedWorkspace::Unknown,
-    )
-    .ok()?;
-    let local_key = key(engine, workspace, seed);
+    )?;
+    if let Some(local) = local_key {
+        slot.adopt(kind, workspace, text, local);
+    }
+    Ok((targets, evidence))
+}
+
+async fn try_shared_remote(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    cache: &CacheProvider,
+    slot: &shared::Slot,
+    kind: shared::Kind,
+    local_key: Option<&str>,
+) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
+    let partial = kind == shared::Kind::Partial;
+    let remote_key = slot.remote_key(kind);
+    let hit = cache
+        .lookup_action_result_lazy(&remote_key)
+        .await
+        .map_err(|_| "remote cache lookup failed")?
+        .ok_or("no remote settled graph")?;
+    let digest = hit
+        .result
+        .stdout
+        .ok_or("remote settled graph has no payload")?;
+    let (folded, truncated) = cache
+        .read_blob_limited(&digest, MAX_BYTES, false)
+        .await
+        .map_err(|_| "remote settled graph blob unavailable")?;
+    if truncated {
+        return Err("remote settled graph exceeds its size limit");
+    }
+    let resources = struo_frontend::analysis::analysis_resource_pool();
+    let _permit = resources
+        .try_reserve_memory(MEMORY_BYTES)
+        .ok_or("memory reservation unavailable")?;
+    let (snapshot, text) = slot.decode_remote_folded(&folded)?;
+    let (targets, evidence) = validate(
+        engine,
+        workspace,
+        snapshot,
+        Producers::Awaited,
+        partial,
+        &UnchangedWorkspace::Unknown,
+    )?;
     let slot_bg = slot.clone();
     let workspace_bg = workspace.to_path_buf();
+    let local_key_bg = local_key.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        slot_bg.adopt_remote(&workspace_bg, folded, text, local_key.as_deref());
+        slot_bg.adopt_remote(kind, &workspace_bg, folded, text, local_key_bg.as_deref());
     });
-    Some(graph)
+    Ok((targets, evidence))
 }
 
 /// Whether the targets whose outputs a resolution read have run in the
@@ -279,9 +338,17 @@ pub(in crate::commands::graph::analysis) fn settled_by_key(
     key: &str,
     unchanged: &UnchangedWorkspace,
 ) -> Option<Vec<GraphTarget>> {
-    read(engine, workspace, super::SETTLED, key, false, unchanged)
-        .map(|(graph, _)| graph)
-        .ok()
+    read(
+        engine,
+        workspace,
+        super::SETTLED,
+        key,
+        Producers::Ran,
+        false,
+        unchanged,
+    )
+    .map(|(graph, _)| graph)
+    .ok()
 }
 
 /// The stored settled graph, or the first reason it no longer answers `seed`.
@@ -296,6 +363,7 @@ fn read_settled(
         workspace,
         super::SETTLED,
         &key,
+        Producers::Ran,
         false,
         &UnchangedWorkspace::Unknown,
     )
@@ -304,8 +372,8 @@ fn read_settled(
 
 /// The graph and evidence an earlier build of the derivation `key` stored with
 /// some of its targets still deferred, when everything it observed still
-/// holds. Only a later build that adds what it settled itself reads it; no
-/// command starts from a graph that is still deferred.
+/// holds. Only a later build that adds what it settled itself reads it;
+/// read-only queries never start from a graph that is still deferred.
 pub(super) fn prior(
     engine: &AnalysisEngine,
     workspace: &Path,
@@ -316,6 +384,7 @@ pub(super) fn prior(
         workspace,
         super::PARTIAL,
         key,
+        Producers::Awaited,
         true,
         &UnchangedWorkspace::Unknown,
     )
@@ -348,6 +417,7 @@ fn read(
     workspace: &Path,
     name: &str,
     key: &str,
+    producers: Producers,
     partial: bool,
     unchanged: &UnchangedWorkspace,
 ) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
@@ -383,14 +453,7 @@ fn read(
     if snapshot.key != key {
         return Err("stored graph settled another derivation");
     }
-    let result = validate(
-        engine,
-        workspace,
-        snapshot,
-        Producers::Ran,
-        partial,
-        unchanged,
-    );
+    let result = validate(engine, workspace, snapshot, producers, partial, unchanged);
     tracing::debug!(
         name,
         read_ms,
