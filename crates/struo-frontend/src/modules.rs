@@ -217,7 +217,7 @@ pub(crate) fn combined_analysis_module_source_for_workspace_recorded(
     root: &Path,
     required_target_kinds: &BTreeSet<String>,
     loading: &mut crate::LoadingInputs,
-) -> Result<String> {
+) -> Result<(String, Option<BTreeSet<&'static str>>)> {
     let module_files = load_module_files_recorded(root, loading)?;
     let mut required = required_target_kinds.clone();
     for module_file in &module_files {
@@ -226,10 +226,17 @@ pub(crate) fn combined_analysis_module_source_for_workspace_recorded(
             &module_file.source,
         )?);
     }
-    let mut source = built_in_analysis_module_source(&required);
+    let (mut source, selected) = built_in_analysis_module_source_with_files(&required);
     source.reserve_exact(module_source_suffix_len(&module_files));
     append_module_sources(&mut source, &module_files);
-    Ok(source)
+    Ok((source, module_files.is_empty().then_some(selected)))
+}
+
+pub(crate) fn target_kind_in_built_in_files(kind: &str, files: &BTreeSet<&'static str>) -> bool {
+    PRELUDE_INDEX
+        .source_by_target_kind
+        .get(kind)
+        .is_some_and(|path| files.contains(path.as_str()))
 }
 
 pub(crate) fn module_schema_context(
@@ -573,6 +580,12 @@ fn compose_built_in_module_source(sources: &[String]) -> String {
 }
 
 fn built_in_analysis_module_source(required_target_kinds: &BTreeSet<String>) -> String {
+    built_in_analysis_module_source_with_files(required_target_kinds).0
+}
+
+fn built_in_analysis_module_source_with_files(
+    required_target_kinds: &BTreeSet<String>,
+) -> (String, BTreeSet<&'static str>) {
     let mut selected = BTreeSet::from([COMMON_PRELUDE_PATH]);
     for kind in required_target_kinds {
         if let Some(path) = PRELUDE_INDEX
@@ -606,7 +619,7 @@ fn built_in_analysis_module_source(required_target_kinds: &BTreeSet<String>) -> 
             source.push('\n');
         }
     }
-    source
+    (source, selected)
 }
 
 #[cfg(test)]

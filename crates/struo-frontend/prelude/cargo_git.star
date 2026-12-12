@@ -32,7 +32,10 @@ def _cargo_git_round(args, request, repository):
     targets = []
     emitted = dict(args.get("git_emitted") or {})
     if name not in emitted:
-        targets.append({"name": name, "kind": "cargo_source", "attrs": {"url": url, "revision": revision, "checksum": ""}})
+        git_attrs = {"url": url, "revision": revision, "checksum": ""}
+        if _rust_attr(args["ctx"], "build_script_sources", {}):
+            git_attrs["_materialize_before_dependent_analysis"] = True
+        targets.append({"name": name, "kind": "cargo_source", "attrs": git_attrs})
         emitted[name] = True
     paths = ["**/Cargo.toml", "Cargo.toml"] if request.get("git", False) else ([_cargo_graph_index_path(request["name"])] if request["name"] else ["config.json"])
     return {"targets": targets, "deferred": [defer_graph(key = _cargo_graph_name(args["ctx"], ["git-read", request["key"]]), after = ["./" + name], read = {"./" + name: paths}, implementation = "cargo_git_metadata", promises = args["promises"], build_deps = _cargo_graph_committed(args), args = dict(args, git_request = request, git_repository = repository, git_revision = revision, git_producer = name, git_emitted = emitted))]}

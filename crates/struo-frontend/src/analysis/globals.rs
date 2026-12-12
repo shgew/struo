@@ -44,7 +44,9 @@ pub use observation::{
     expansion_could_differ, receipt_observation_holds, StaleObservation, UnchangedWorkspace,
 };
 use observation::{observe_absent_link_target, observe_host_path, observed_which};
-pub(super) use observation::{observe_recorded_paths, validate_observations};
+pub(super) use observation::{
+    observe_recorded_paths, validate_observations, validate_observations_serial,
+};
 
 #[cfg(test)]
 pub(super) use expansion::{expand_globs, walk_package_files};

@@ -199,9 +199,15 @@ def _rust_materialized_cargo_sources(ctx):
         inputs.append(destination)
     return inputs
 
+def _rust_source_dep_roots(ctx):
+    return _unique([dep["source_root"] for dep in _rust_dependency_role(ctx, "source_deps") if dep.get("source_root")])
+
 def _rust_sources(ctx, crate_root, materialized_sources = []):
     if materialized_sources:
         return _unique(materialized_sources)
+    dep_roots = _rust_source_dep_roots(ctx)
+    if dep_roots:
+        return dep_roots
     resolved = ctx["attr"].get("_resolved_sources")
     srcs = _filter_by_extensions(resolved if resolved != None else _rust_package_glob(ctx, ctx["srcs"]), [".rs"])
     if crate_root not in srcs:
@@ -211,6 +217,9 @@ def _rust_sources(ctx, crate_root, materialized_sources = []):
 def _rust_source_inputs(ctx, materialized_sources = []):
     if materialized_sources:
         return _unique(materialized_sources)
+    dep_roots = _rust_source_dep_roots(ctx)
+    if dep_roots:
+        return dep_roots
     resolved = ctx["attr"].get("_resolved_source_inputs")
     if resolved != None:
         return resolved
@@ -251,6 +260,9 @@ def _rust_build_script_inputs(ctx):
     resolved = ctx["attr"].get("_resolved_build_script_inputs")
     if resolved != None:
         return resolved
+    dep_roots = _rust_source_dep_roots(ctx)
+    if dep_roots:
+        return _unique(dep_roots + _rust_glob_attr(ctx, "build_script_data"))
     return _unique(
         _rust_package_glob(ctx, _rust_attr(ctx, "_build_script_inputs", [])) +
         _rust_glob_attr(ctx, "build_script_data")
@@ -2080,7 +2092,7 @@ def _rust_local_state(ctx, crate_type, test, materialized_sources, rustc, identi
             "dependencies": [[dep.get("label_id"), dep.get("crate_name"), dep.get("package_name"), dep.get("version"), dep.get("source"), dep.get("target"), dep.get("crate_type")] for dep in deps],
             "dependency_paths": dependency_paths,
         },
-        estimated_growth_bytes = 256 * 1024 * 1024,
+        estimated_growth_bytes = 64 * 1024 * 1024,
         compatibility_inputs = compatibility_inputs,
     )
 

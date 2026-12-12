@@ -94,7 +94,9 @@ def _cargo_source_impl(ctx):
         git_acquire(url = ctx["attr"]["url"], revision = ctx["attr"]["revision"], destination = output, submodules = "recursive")
     else:
         download(urls = ctx["attr"].get("cache_urls", []) + [ctx["attr"]["url"]], destination = output, integrity = {"sha256": ctx["attr"]["checksum"]}, extract = "tar.gz", strip_components = 1, memory_bytes = _CARGO_ARCHIVE_DOWNLOAD_MEMORY)
-    return {"source_root": output, "materialize_before_dependent_analysis": True}
+    if ctx["attr"].get("_materialize_before_dependent_analysis", False):
+        return {"source_root": output, "materialize_before_dependent_analysis": True}
+    return {"source_root": output}
 
 cargo_registry_metadata = target_kind(
     docs = "Bounded registry metadata observation used by Cargo graph resolution.",
@@ -107,7 +109,7 @@ cargo_registry_metadata = target_kind(
 
 cargo_source = target_kind(
     docs = "One Cargo source acquired by its native archive checksum or exact Git commit.",
-    attrs = [attr("url", "string", required = True, configurable = False), attr("checksum", "string", required = True, configurable = False), attr("directory", "string", docs = "Workspace-relative selected package directory to snapshot for deferred checksum validation.", configurable = False), attr("revision", "string", docs = "Exact Git commit instead of an archive checksum, including recursively pinned Git submodules.", configurable = False), attr("cache_urls", "list<string>", default = "[]", configurable = False)],
+    attrs = [attr("url", "string", required = True, configurable = False), attr("checksum", "string", required = True, configurable = False), attr("directory", "string", docs = "Workspace-relative selected package directory to snapshot for deferred checksum validation.", configurable = False), attr("revision", "string", docs = "Exact Git commit instead of an archive checksum, including recursively pinned Git submodules.", configurable = False), attr("cache_urls", "list<string>", default = "[]", configurable = False), attr("_materialize_before_dependent_analysis", "bool", default = "false", configurable = False)],
     providers = ["cargo_source"],
     capabilities = [capability("build", [])],
     examples = [example("cargo-registry-package", name = "Cargo registry package graph", use_when = "Acquire a checksum-pinned crate as an explicit compiler input.")],
@@ -274,6 +276,8 @@ def _cargo_graph_source_target(ctx, registry, package):
     if "{" in url or "}" in url:
         fail("unsupported Cargo registry download placeholder")
     attrs = {"url": url, "checksum": package["checksum"]}
+    if ctx.get("_cargo_materialize_sources") or (ctx.get("attr") or {}).get("build_script_sources"):
+        attrs["_materialize_before_dependent_analysis"] = True
     cache_root = ctx.get("_cargo_cache_root")
     if cache_root and package["source"] in _CARGO_CRATES_IO_SOURCES and url.startswith("https://static.crates.io/"):
         root_url = "file://" + cache_root.replace("%", "%25").replace("#", "%23").replace("?", "%3F").replace("\\", "%5C")

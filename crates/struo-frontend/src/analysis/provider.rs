@@ -76,6 +76,12 @@ impl SharedProvider {
     }
 }
 
+impl PartialEq for SharedProvider {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || **self == **other
+    }
+}
+
 impl Deref for SharedProvider {
     type Target = Value;
 

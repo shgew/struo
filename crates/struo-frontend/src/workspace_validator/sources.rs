@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -15,6 +16,7 @@ pub(super) fn validate_sources(
     workspace: &Path,
     graph: &[&GraphTarget],
     awaited: &dyn Fn(&str) -> bool,
+    changed_paths: Option<&BTreeSet<String>>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut questions = Vec::new();
@@ -30,12 +32,20 @@ pub(super) fn validate_sources(
             } else {
                 target.label.package.as_str()
             };
+            if let Some(changed) = changed_paths {
+                if !pattern_affected_by(package, source, changed) {
+                    continue;
+                }
+            }
             let question = *asked.entry((package, source.as_str())).or_insert_with(|| {
                 questions.push((package, source.as_str()));
                 questions.len() - 1
             });
             uses.push((*target, source.as_str(), question));
         }
+    }
+    if questions.is_empty() {
+        return;
     }
     let answers = answer(workspace, &questions);
     for (target, source, question) in uses {
@@ -49,6 +59,30 @@ pub(super) fn validate_sources(
             Err(error) => diagnostics.push(source_diagnostic(target, source, error)),
         }
     }
+}
+
+fn pattern_affected_by(package: &str, source: &str, changed: &BTreeSet<String>) -> bool {
+    if source.contains("..") {
+        return true;
+    }
+    if changed.is_empty() {
+        return false;
+    }
+    let trimmed = source.trim_start_matches("./");
+    let full: Cow<'_, str> = if package.is_empty() {
+        Cow::Borrowed(trimmed)
+    } else {
+        Cow::Owned(format!("{package}/{trimmed}"))
+    };
+    let prefix_end = full.find(['*', '?', '[', '{']).unwrap_or(full.len());
+    let static_prefix = &full[..prefix_end];
+    if static_prefix.is_empty() {
+        return true;
+    }
+    changed.iter().any(|path| {
+        let path = path.trim_start_matches("./");
+        path == full.as_ref() || path.starts_with(static_prefix) || static_prefix.starts_with(path)
+    })
 }
 
 /// Whether each `(package, source)` pattern matches a file, in order.

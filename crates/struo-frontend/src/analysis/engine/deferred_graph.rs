@@ -24,11 +24,27 @@ impl AnalysisEngine {
         graph: &[GraphTarget],
         awaited: &dyn Fn(&str) -> bool,
     ) -> Vec<Diagnostic> {
+        self.validate_graph_awaiting_changes(workspace, graph, awaited, None)
+    }
+
+    pub fn validate_graph_awaiting_changes(
+        &self,
+        workspace: &Path,
+        graph: &[GraphTarget],
+        awaited: &dyn Fn(&str) -> bool,
+        changed_paths: Option<&std::collections::BTreeSet<String>>,
+    ) -> Vec<Diagnostic> {
         let schemas = match self.target_kind_schemas() {
             Ok(schemas) => schemas,
             Err(error) => return vec![Diagnostic::new("invalid_prelude", format!("{error:#}"))],
         };
-        crate::workspace_validator::validate_graph_awaiting(workspace, graph, schemas, awaited)
+        crate::workspace_validator::validate_graph_awaiting_changes(
+            workspace,
+            graph,
+            schemas,
+            awaited,
+            changed_paths,
+        )
     }
 
     /// Validate only `checked`, resolving its references against `targets`,
@@ -45,6 +61,24 @@ impl AnalysisEngine {
             Err(error) => return vec![Diagnostic::new("invalid_prelude", format!("{error:#}"))],
         };
         crate::workspace_validator::validate_targets(workspace, targets, checked, schemas)
+    }
+
+    /// Validate newly added, replaced, or newly reachable targets (`direct`)
+    /// along with already-validated `dependents` whose edges touch them.
+    pub fn validate_expansion_targets(
+        &self,
+        workspace: &Path,
+        targets: &std::collections::BTreeMap<&str, &GraphTarget>,
+        direct: &[&GraphTarget],
+        dependents: &[&GraphTarget],
+    ) -> Vec<Diagnostic> {
+        let schemas = match self.target_kind_schemas() {
+            Ok(schemas) => schemas,
+            Err(error) => return vec![Diagnostic::new("invalid_prelude", format!("{error:#}"))],
+        };
+        crate::workspace_validator::validate_expansion_targets(
+            workspace, targets, direct, dependents, schemas,
+        )
     }
 
     pub fn expand_graph(

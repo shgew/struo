@@ -354,15 +354,94 @@ pub(in crate::analysis) fn validate_observations<'a>(
     policy: CommandPolicy,
     unchanged: &UnchangedWorkspace,
 ) -> std::result::Result<(), StaleObservation<'a>> {
+    validate_observations_with_parallelism(
+        workspace_root,
+        host_cache,
+        observations,
+        policy,
+        unchanged,
+        true,
+    )
+}
+
+pub(in crate::analysis) fn validate_observations_serial<'a>(
+    workspace_root: &Path,
+    host_cache: &HostCache,
+    observations: &'a AnalysisObservations,
+    policy: CommandPolicy,
+    unchanged: &UnchangedWorkspace,
+) -> std::result::Result<(), StaleObservation<'a>> {
+    validate_observations_with_parallelism(
+        workspace_root,
+        host_cache,
+        observations,
+        policy,
+        unchanged,
+        false,
+    )
+}
+
+fn validate_observations_with_parallelism<'a>(
+    workspace_root: &Path,
+    host_cache: &HostCache,
+    observations: &'a AnalysisObservations,
+    policy: CommandPolicy,
+    unchanged: &UnchangedWorkspace,
+    parallel: bool,
+) -> std::result::Result<(), StaleObservation<'a>> {
     if !observations.is_complete() {
         return Err(StaleObservation::Incomplete);
     }
-    if let Some(observation) = observations.entries().iter().find(|observation| {
-        !observation_holds(workspace_root, host_cache, observation, policy, unchanged)
-    }) {
+    let entries = observations.entries();
+    let stale = if parallel && entries.len() >= 64 {
+        let threads = crate::analysis::analysis_resource_pool()
+            .limits()
+            .cpu_slots
+            .clamp(1, 8)
+            .min(entries.len() / 16);
+        if threads > 1 {
+            let chunk_size = entries.len().div_ceil(threads);
+            let first_stale = std::sync::atomic::AtomicUsize::new(usize::MAX);
+            std::thread::scope(|scope| {
+                for (chunk_idx, chunk) in entries.chunks(chunk_size).enumerate() {
+                    let base = chunk_idx * chunk_size;
+                    let first_stale = &first_stale;
+                    scope.spawn(move || {
+                        for (offset, observation) in chunk.iter().enumerate() {
+                            let idx = base + offset;
+                            if idx >= first_stale.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            if !observation_holds(
+                                workspace_root,
+                                host_cache,
+                                observation,
+                                policy,
+                                unchanged,
+                            ) {
+                                first_stale.fetch_min(idx, std::sync::atomic::Ordering::Relaxed);
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+            let idx = first_stale.into_inner();
+            (idx < entries.len()).then(|| &entries[idx])
+        } else {
+            entries.iter().find(|observation| {
+                !observation_holds(workspace_root, host_cache, observation, policy, unchanged)
+            })
+        }
+    } else {
+        entries.iter().find(|observation| {
+            !observation_holds(workspace_root, host_cache, observation, policy, unchanged)
+        })
+    };
+    if let Some(observation) = stale {
         return Err(StaleObservation::Changed(observation));
     }
-    for observation in observations.entries() {
+    for observation in entries {
         host_cache.record_receipt_observation(observation, policy);
     }
     Ok(())

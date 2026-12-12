@@ -87,7 +87,7 @@ def _cargo_locked_sources_request(args, read):
         read = read,
         implementation = "cargo_locked_sources",
         promises = {name: "cargo_source_set" for name in args["source_sets"].values()},
-        args = {"ctx": {"label": {"name": args["ctx"]["label"]["name"]}, "_cargo_cache_root": args["ctx"].get("_cargo_cache_root")}, "source_sets": args["source_sets"], "consumers": [{"identity": consumer["identity"], "name": consumer["name"]} for consumer in args["consumers"]], "pending": args["pending"], "pinned": args["pinned"], "packages": local, "locked": locked, "roots": args["roots"], "resolver": args["resolver"], "host": args["host"], "target": args["target"]},
+        args = {"ctx": {"label": {"name": args["ctx"]["label"]["name"]}, "_cargo_cache_root": args["ctx"].get("_cargo_cache_root"), "_cargo_materialize_sources": bool(_rust_attr(args["ctx"], "build_script_sources", {}))}, "source_sets": args["source_sets"], "consumers": [{"identity": consumer["identity"], "name": consumer["name"]} for consumer in args["consumers"]], "pending": args["pending"], "pinned": args["pinned"], "packages": local, "locked": locked, "roots": args["roots"], "resolver": args["resolver"], "host": args["host"], "target": args["target"]},
     )
 
 def cargo_locked_sources(ctx):

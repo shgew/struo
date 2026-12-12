@@ -120,6 +120,7 @@ pub struct AnalysisEngine {
     source: Arc<str>,
     analysis_key_prefix: Arc<OnceLock<(String, sha2::Sha256)>>,
     portable_source: Option<&'static str>,
+    built_in_files: Option<Arc<BTreeSet<&'static str>>>,
     compiled: Arc<PreludeCell>,
     host_cache: HostCache,
     options: AnalysisOptions,
@@ -146,6 +147,7 @@ struct CompiledPrelude {
 struct PreludeCell {
     compiled: OnceLock<std::result::Result<Arc<CompiledPrelude>, String>>,
     exports: OnceLock<Arc<crate::graph::PreludeExports>>,
+    warming: std::sync::atomic::AtomicBool,
 }
 
 impl PreludeCell {
@@ -329,6 +331,7 @@ impl AnalysisEngine {
             source,
             analysis_key_prefix: Arc::default(),
             portable_source: None,
+            built_in_files: None,
             compiled: PreludeCell::compiled(compiled),
             host_cache: HostCache::default(),
             options,
@@ -365,17 +368,22 @@ impl AnalysisEngine {
         target_kinds: &BTreeSet<String>,
         mut loading: crate::LoadingInputs,
     ) -> Result<Self> {
-        let source = crate::modules::combined_analysis_module_source_for_workspace_recorded(
-            root,
-            target_kinds,
-            &mut loading,
-        )?;
+        let (source, built_in_files) =
+            crate::modules::combined_analysis_module_source_for_workspace_recorded(
+                root,
+                target_kinds,
+                &mut loading,
+            )?;
         if let Some((source, compiled)) = cached_scoped_prelude(&SCOPED_METADATA_PRELUDES, &source)
             .or_else(|| cached_scoped_prelude(&ENGINE_PRELUDES, &source))
         {
             return Self::from_compiled_workspace(root, options, loading, source, compiled);
         }
         let mut engine = Self::uncompiled(crate::modules::COMBINED_MODULE_PATH, source, options);
+        if let Some(cell) = shared_prelude_cell(&engine.source) {
+            engine.compiled = cell;
+        }
+        engine.built_in_files = built_in_files.map(Arc::new);
         engine.configuration =
             crate::manifest::load_workspace_configuration_recorded(root, &mut loading)?;
         loading.compact();
@@ -426,6 +434,7 @@ impl AnalysisEngine {
             source: source.into(),
             analysis_key_prefix: Arc::default(),
             portable_source: None,
+            built_in_files: None,
             compiled: Arc::default(),
             host_cache: HostCache::default(),
             options,
@@ -434,6 +443,35 @@ impl AnalysisEngine {
             constructor_loading: None,
             loading: None,
         }
+    }
+
+    /// Begin compiling the prelude on a background thread so graph loading can
+    /// overlap with Starlark compilation instead of stalling the first uncached
+    /// target.
+    pub fn warm_compiled_in_background(&self) {
+        if self.compiled.compiled.get().is_some()
+            || self
+                .compiled
+                .warming
+                .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
+        let cell = Arc::clone(&self.compiled);
+        let source_path = Arc::clone(&self.source_path);
+        let source = Arc::clone(&self.source);
+        let _ = std::thread::Builder::new()
+            .name("struo-prelude-warm".to_string())
+            .stack_size(crate::graph::EVALUATOR_STACK_BYTES)
+            .spawn(move || {
+                let _ = cell.compiled.get_or_init(|| {
+                    let compiled = compile_prelude(&source_path, &source, true)
+                        .map(Arc::new)
+                        .map_err(|error| format!("{error:#}"))?;
+                    retain_scoped_prelude(&source, &compiled);
+                    Ok(compiled)
+                });
+            });
     }
 
     /// The compiled prelude, compiling it now if no one has needed it yet.
@@ -472,10 +510,26 @@ impl AnalysisEngine {
         if let Some(compiled) = self.compiled_if_ready() {
             return Ok(&compiled.target_kind_schemas);
         }
-        let exports = self
-            .compiled
-            .exports
-            .get_or_init(|| crate::graph::prelude_exports(&self.source));
+        let exports = self.compiled.exports.get_or_init(|| {
+            if let Some(files) = &self.built_in_files {
+                let full = crate::graph::prelude_exports(crate::modules::built_in_module_source());
+                if let Ok(schemas) = &full.target_kinds {
+                    let filtered = schemas
+                        .iter()
+                        .filter(|schema| {
+                            crate::modules::target_kind_in_built_in_files(&schema.kind, files)
+                        })
+                        .cloned()
+                        .collect();
+                    return Arc::new(crate::graph::PreludeExports {
+                        built_in_target_kinds: None,
+                        target_kinds: Ok(filtered),
+                        native_projects: full.native_projects.clone(),
+                    });
+                }
+            }
+            crate::graph::prelude_exports(&self.source)
+        });
         match &exports.target_kinds {
             Ok(schemas) => Ok(schemas),
             Err(_) => Ok(&self.compiled()?.target_kind_schemas),
@@ -873,6 +927,26 @@ impl AnalysisEngine {
             .map(|stale| stale.to_string())
     }
 
+    /// Like [`Self::first_stale_observation`], without spawning inner worker
+    /// threads, for callers that already parallelize across observation sets.
+    pub fn first_stale_observation_serial(
+        &self,
+        workspace_root: &Path,
+        observations: &AnalysisObservations,
+        policy: CommandPolicy,
+        unchanged: &UnchangedWorkspace,
+    ) -> Option<String> {
+        super::globals::validate_observations_serial(
+            workspace_root,
+            &self.host_cache,
+            observations,
+            policy,
+            unchanged,
+        )
+        .err()
+        .map(|stale| stale.to_string())
+    }
+
     fn analyze_target_capability_with_providers<P: ProviderValue>(
         &self,
         target: &GraphTarget,
@@ -1014,6 +1088,26 @@ static SCOPED_METADATA_PRELUDES: OnceLock<Mutex<ScopedMetadataPreludes>> = OnceL
 /// Preludes compiled for target kind engines, bounded separately so they do
 /// not consume the room metadata inspection relies on.
 static ENGINE_PRELUDES: OnceLock<Mutex<ScopedMetadataPreludes>> = OnceLock::new();
+static SHARED_PRELUDE_CELLS: OnceLock<Mutex<BTreeMap<Arc<str>, Arc<PreludeCell>>>> =
+    OnceLock::new();
+
+fn shared_prelude_cell(source: &Arc<str>) -> Option<Arc<PreludeCell>> {
+    let mut cells = SHARED_PRELUDE_CELLS
+        .get_or_init(Mutex::default)
+        .lock()
+        .ok()?;
+    if let Some(existing) = cells.get(source) {
+        return Some(Arc::clone(existing));
+    }
+    let budget = crate::modules::built_in_module_source().len();
+    if cells.len() >= 8 || cells.keys().map(|key| key.len()).sum::<usize>() + source.len() > budget
+    {
+        return None;
+    }
+    let cell = Arc::new(PreludeCell::default());
+    cells.insert(Arc::clone(source), Arc::clone(&cell));
+    Some(cell)
+}
 
 fn cached_scoped_prelude(
     cache: &OnceLock<Mutex<ScopedMetadataPreludes>>,
