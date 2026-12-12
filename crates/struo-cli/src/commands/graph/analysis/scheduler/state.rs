@@ -1,14 +1,17 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 use struo_cas::Digest;
+use struo_core::ResourcePool;
 use struo_frontend::analysis::SharedProvider;
 use struo_frontend::GraphTarget;
 
 use super::super::input_layers::{InputLayer, InputLayers};
+use super::super::target_outcomes::{self, TargetOutcomes};
+use super::super::PendingTargetOutcome;
 use super::ranking::critical_depths;
 use super::BuildOutcome;
 
@@ -75,7 +78,9 @@ pub(super) struct BuildState {
     scheduled: FxHashMap<String, InputLayers>,
     incomplete_dependencies: FxHashSet<String>,
     released: FxHashMap<String, FxHashSet<Arc<str>>>,
-    pub(super) ready: BinaryHeap<(usize, Reverse<String>)>,
+    completed_dep_meta: FxHashMap<String, (SharedProvider, Digest, Arc<InputLayer>)>,
+    deferred_ids: FxHashSet<String>,
+    pub(super) ready: BinaryHeap<(bool, usize, Reverse<String>)>,
     pub(super) outcomes: HashMap<String, BuildOutcome>,
     pub(super) completed: usize,
 }
@@ -120,14 +125,38 @@ impl BuildState {
             *remaining_readers.entry(target_id.clone()).or_default() += 1;
         }
 
+        let deferred_ids = reachable
+            .iter()
+            .filter(|id| {
+                targets
+                    .get(*id)
+                    .is_some_and(|target| target.deferred.is_some())
+            })
+            .cloned()
+            .collect::<FxHashSet<_>>();
         let critical_depths = critical_depths(reachable, &dependents)?;
         let ready = remaining_deps
             .iter()
             .filter(|(id, count)| **count == 0 && !outcomes.contains_key(*id))
             .map(|(target_id, _)| {
                 (
+                    deferred_ids.contains(target_id),
                     critical_depths.get(target_id).copied().unwrap_or(1),
                     Reverse(target_id.clone()),
+                )
+            })
+            .collect();
+
+        let completed_dep_meta = outcomes
+            .iter()
+            .map(|(target_id, outcome)| {
+                let layer = outcome
+                    .input_layer
+                    .clone()
+                    .unwrap_or_else(|| InputLayer::whole(&outcome.available_inputs));
+                (
+                    target_id.clone(),
+                    (outcome.provider.clone(), outcome.action_digest, layer),
                 )
             })
             .collect();
@@ -142,10 +171,81 @@ impl BuildState {
             scheduled: FxHashMap::default(),
             incomplete_dependencies: FxHashSet::default(),
             released: FxHashMap::default(),
+            completed_dep_meta,
+            deferred_ids,
             ready,
             completed: outcomes.len(),
             outcomes,
         })
+    }
+
+    /// Boost the scheduling priority of targets whose declared sources moved
+    /// (and their transitive prerequisites) so incremental builds start
+    /// recompiling affected leaves immediately instead of replaying unrelated
+    /// unchanged dependency chains first.
+    pub(super) fn prioritize_changed_sources(
+        &mut self,
+        targets: &HashMap<String, Arc<GraphTarget>>,
+        reachable: &HashSet<String>,
+        changed_sources: &std::collections::BTreeSet<String>,
+    ) {
+        if changed_sources.is_empty() {
+            return;
+        }
+        let mut queue = Vec::new();
+        let mut boosted = FxHashSet::default();
+        for target_id in reachable {
+            let Some(target) = targets.get(target_id) else {
+                continue;
+            };
+            if target_matches_changed_source(target, changed_sources)
+                && boosted.insert(target_id.clone())
+            {
+                queue.push(target_id.clone());
+            }
+        }
+        if boosted.is_empty() {
+            return;
+        }
+        // Only boost when the edit touches a narrow slice of the graph; when
+        // every target is affected, the base critical depth is already optimal.
+        while let Some(target_id) = queue.pop() {
+            let Some(target) = targets.get(&target_id) else {
+                continue;
+            };
+            for dep_id in self.waits.dependency_ids(target) {
+                if reachable.contains(dep_id) && boosted.insert(dep_id.clone()) {
+                    queue.push(dep_id.clone());
+                }
+            }
+        }
+        if boosted.len() >= reachable.len() {
+            return;
+        }
+        let bump = self
+            .critical_depths
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(1)
+            .saturating_add(1);
+        for target_id in &boosted {
+            if let Some(depth) = self.critical_depths.get_mut(target_id) {
+                *depth = depth.saturating_add(bump);
+            }
+        }
+        self.ready = self
+            .remaining_deps
+            .iter()
+            .filter(|(id, count)| **count == 0 && !self.outcomes.contains_key(*id))
+            .map(|(target_id, _)| {
+                (
+                    self.deferred_ids.contains(target_id),
+                    self.critical_depths.get(target_id).copied().unwrap_or(1),
+                    Reverse(target_id.clone()),
+                )
+            })
+            .collect();
     }
 
     /// Bring the state up to date after a deferred expansion, instead of
@@ -200,6 +300,11 @@ impl BuildState {
             let target = targets
                 .get(target_id)
                 .with_context(|| format!("target `{target_id}` vanished from graph"))?;
+            if target.deferred.is_some() {
+                self.deferred_ids.insert(target_id.clone());
+            } else {
+                self.deferred_ids.remove(target_id);
+            }
             let label: Arc<str> = Arc::from(target_id.as_str());
             self.dependents.entry(target_id.clone()).or_default();
             self.remaining_readers.entry(target_id.clone()).or_default();
@@ -222,7 +327,31 @@ impl BuildState {
             }
         }
 
-        let mut pending = Vec::with_capacity(changed.len());
+        self.propagate_critical_depths(targets, reachable, changed);
+
+        self.ready = self
+            .remaining_deps
+            .iter()
+            .filter(|(id, count)| **count == 0 && !self.outcomes.contains_key(*id))
+            .map(|(target_id, _)| {
+                (
+                    self.deferred_ids.contains(target_id),
+                    self.critical_depths.get(target_id).copied().unwrap_or(1),
+                    Reverse(target_id.clone()),
+                )
+            })
+            .collect();
+        Ok(())
+    }
+
+    fn propagate_critical_depths(
+        &mut self,
+        targets: &HashMap<String, Arc<GraphTarget>>,
+        reachable: &HashSet<String>,
+        changed: &[String],
+    ) {
+        let mut in_degree: FxHashMap<&str, usize> = FxHashMap::default();
+        let mut explore = Vec::with_capacity(changed.len());
         for target_id in changed {
             let from_dependents = self
                 .dependents
@@ -234,8 +363,32 @@ impl BuildState {
                 .map_or(1, |depth| depth.saturating_add(1));
             let depth = self.critical_depths.entry(target_id.clone()).or_insert(1);
             *depth = (*depth).max(from_dependents);
-            pending.push(target_id.as_str());
+            if in_degree.insert(target_id.as_str(), 0).is_none() {
+                explore.push(target_id.as_str());
+            }
         }
+        while let Some(target_id) = explore.pop() {
+            for dep_id in self
+                .waits
+                .dependency_ids(&targets[target_id])
+                .filter(|dep_id| reachable.contains(*dep_id))
+            {
+                let dep = dep_id.as_str();
+                match in_degree.entry(dep) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(1);
+                        explore.push(dep);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        *entry.get_mut() += 1;
+                    }
+                }
+            }
+        }
+        let mut pending: Vec<&str> = in_degree
+            .iter()
+            .filter_map(|(&id, &degree)| (degree == 0).then_some(id))
+            .collect();
         while let Some(target_id) = pending.pop() {
             let next = self.critical_depths[target_id].saturating_add(1);
             for dep_id in self
@@ -243,38 +396,185 @@ impl BuildState {
                 .dependency_ids(&targets[target_id])
                 .filter(|dep_id| reachable.contains(*dep_id))
             {
+                let dep = dep_id.as_str();
                 let depth = self.critical_depths.entry(dep_id.clone()).or_insert(0);
                 if *depth < next {
                     *depth = next;
-                    pending.push(dep_id);
+                }
+                let degree = in_degree.get_mut(dep).expect("visited dependency");
+                *degree -= 1;
+                if *degree == 0 {
+                    pending.push(dep);
                 }
             }
         }
-
-        self.ready = self
-            .remaining_deps
-            .iter()
-            .filter(|(id, count)| **count == 0 && !self.outcomes.contains_key(*id))
-            .map(|(target_id, _)| {
-                (
-                    self.critical_depths.get(target_id).copied().unwrap_or(1),
-                    Reverse(target_id.clone()),
-                )
-            })
-            .collect();
-        Ok(())
     }
 
     pub(super) fn record_completion(
         &mut self,
         target_id: &str,
-        outcome: BuildOutcome,
+        mut outcome: BuildOutcome,
     ) -> Result<()> {
         self.early.remove(target_id);
         self.scheduled.remove(target_id);
+        let layer = outcome
+            .input_layer
+            .get_or_insert_with(|| InputLayer::whole(&outcome.available_inputs))
+            .clone();
+        self.completed_dep_meta.insert(
+            target_id.to_string(),
+            (outcome.provider.clone(), outcome.action_digest, layer),
+        );
         self.outcomes.insert(target_id.to_string(), outcome);
         self.completed += 1;
         self.release_dependents(target_id, None)
+    }
+
+    /// Record target outcomes for pipelined targets that started while one or
+    /// more dependencies had only published early outputs. Once the build
+    /// settles, every dependency has its final provider, action digest, and
+    /// input layer; if the early providers and inputs still match, the target
+    /// outcome is recorded under its final settled key so the next invocation
+    /// can reuse it directly.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn flush_pending_outcomes(
+        &mut self,
+        reachable: &HashSet<String>,
+        pending: &Mutex<Vec<PendingTargetOutcome>>,
+        target_outcomes: &TargetOutcomes,
+        resources: &Arc<ResourcePool>,
+    ) {
+        let mut items =
+            std::mem::take(&mut *pending.lock().expect("pending outcomes lock poisoned"));
+        if items.is_empty() {
+            return;
+        }
+        // Higher critical depth means strictly upstream in the DAG, so sorting
+        // descending processes every dependency before any of its dependents
+        // and propagates full settled layers down transitive pipelined chains.
+        items.sort_by_key(|item| {
+            Reverse(
+                self.critical_depths
+                    .get(&item.target.label.id)
+                    .copied()
+                    .unwrap_or(0),
+            )
+        });
+        for mut item in items {
+            let mut final_providers = Vec::with_capacity(item.providers.len());
+            let mut final_providers_by_role = BTreeMap::new();
+            let mut final_action_digests = Vec::new();
+            let mut final_layers = Vec::new();
+            let mut complete = true;
+            for dep_id in item
+                .target
+                .deps
+                .iter()
+                .filter(|dep_id| reachable.contains(*dep_id))
+            {
+                let Some((provider, digest, layer)) = self.completed_dep_meta.get(dep_id) else {
+                    complete = false;
+                    break;
+                };
+                final_providers.push(provider.clone());
+                final_action_digests.push((dep_id.clone(), *digest));
+                final_layers.push(Arc::clone(layer));
+            }
+            if !complete {
+                continue;
+            }
+            for (role, dep_ids) in &item.target.dependency_edges {
+                if !self.waits.on_role(&item.target, role) {
+                    continue;
+                }
+                let mut role_providers = Vec::new();
+                for dep_id in dep_ids.iter().filter(|dep_id| reachable.contains(*dep_id)) {
+                    let Some((provider, digest, layer)) = self.completed_dep_meta.get(dep_id)
+                    else {
+                        complete = false;
+                        break;
+                    };
+                    role_providers.push(provider.clone());
+                    final_action_digests.push((dep_id.clone(), *digest));
+                    final_layers.push(Arc::clone(layer));
+                }
+                if !complete {
+                    break;
+                }
+                final_providers_by_role.insert(role.clone(), role_providers);
+            }
+            if !complete {
+                continue;
+            }
+            for dep_id in item
+                .target
+                .definition_deps
+                .iter()
+                .filter(|dep_id| reachable.contains(*dep_id))
+            {
+                let Some((_, digest, layer)) = self.completed_dep_meta.get(dep_id) else {
+                    complete = false;
+                    break;
+                };
+                final_action_digests.push((dep_id.clone(), *digest));
+                final_layers.push(Arc::clone(layer));
+            }
+            if !complete
+                || final_providers != item.providers
+                || final_providers_by_role != item.providers_by_role
+            {
+                continue;
+            }
+            let final_input_layers = InputLayers::new(final_layers);
+            let final_dep_inputs = final_input_layers.flatten();
+            let early_matches = item
+                .early_dependency_inputs
+                .iter()
+                .all(|(path, early_input)| {
+                    final_dep_inputs.get(path).is_some_and(|final_input| {
+                        final_input.blob_digest == early_input.blob_digest
+                            && final_input.same_target == early_input.same_target
+                    })
+                });
+            if !early_matches {
+                continue;
+            }
+            let mut own_added = Vec::new();
+            let mut merged_available = final_dep_inputs.clone();
+            for (path, input) in &item.outcome.available_inputs {
+                let changed = item.early_dependency_inputs.get(path).is_none_or(|base| {
+                    base.blob_digest != input.blob_digest || base.same_target != input.same_target
+                });
+                if changed {
+                    own_added.push((path.clone(), *input));
+                    merged_available.insert(path.clone(), *input);
+                }
+            }
+            item.outcome.available_inputs = merged_available;
+            if let Some(stored) = self.outcomes.get_mut(&item.target.label.id) {
+                stored.available_inputs = item.outcome.available_inputs.clone();
+            }
+            let settled_layer = InputLayer::above(&final_input_layers, own_added);
+            self.completed_dep_meta.insert(
+                item.target.label.id.clone(),
+                (
+                    item.outcome.provider.clone(),
+                    item.outcome.action_digest,
+                    settled_layer,
+                ),
+            );
+            let key =
+                target_outcomes::key(&item.analysis_key, &final_action_digests, &final_dep_inputs);
+            target_outcomes.record_with_inputs(
+                &item.target,
+                key,
+                &item.observations,
+                &item.declared_inputs,
+                &final_dep_inputs,
+                &item.outcome,
+                resources,
+            );
+        }
     }
 
     pub(super) fn record_early(
@@ -324,6 +624,7 @@ impl BuildState {
                 *remaining -= 1;
                 if *remaining == 0 {
                     self.ready.push((
+                        self.deferred_ids.contains(next_id.as_ref()),
                         self.critical_depths
                             .get(next_id.as_ref())
                             .copied()
@@ -342,6 +643,44 @@ impl BuildState {
 
         Ok(())
     }
+}
+
+fn target_matches_changed_source(
+    target: &GraphTarget,
+    changed_sources: &std::collections::BTreeSet<String>,
+) -> bool {
+    let package = target.label.package.as_str();
+    for src in &target.srcs {
+        let full = if package.is_empty() || src.starts_with(".struo/") {
+            std::borrow::Cow::Borrowed(src.as_str())
+        } else {
+            std::borrow::Cow::Owned(format!("{package}/{src}"))
+        };
+        if changed_sources.contains(full.as_ref()) {
+            return true;
+        }
+        if let Some(prefix) = glob_static_prefix(full.as_ref()) {
+            let mut cursor = changed_sources.range(prefix.to_owned()..);
+            if let Some(candidate) = cursor.next() {
+                if candidate == prefix
+                    || candidate
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| prefix.ends_with('/') || rest.starts_with('/'))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn glob_static_prefix(pattern: &str) -> Option<&str> {
+    let wild = pattern.find(['*', '?', '[', '{'])?;
+    let before = &pattern[..wild];
+    let slash = before.rfind('/')?;
+    let dir = &before[..=slash];
+    (!dir.is_empty()).then_some(dir)
 }
 
 #[cfg(test)]

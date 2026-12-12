@@ -76,7 +76,6 @@ pub(super) fn remember(context: &DeclaredActionContext<'_>, digest: Digest) -> R
     std::fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(digest.to_hex().as_bytes())?;
-    file.as_file().sync_all()?;
     file.persist(&path)
         .context("committing workspace working result")?;
     Ok(())
@@ -116,6 +115,7 @@ pub(super) async fn execute(
     lease: struo_core::ExecutionPermit,
     state: Option<&struo_core::LocalStateTransaction>,
 ) -> Result<struo_cas::ActionResult> {
+    let lease = lease.with_local_state_lease(state);
     let mut execute: futures::future::BoxFuture<'_, Result<struo_cas::ActionResult>> =
         Box::pin(readiness::execute(context, action, declared, lease));
     let Some(state) = state else {
@@ -130,6 +130,7 @@ pub(super) async fn execute(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn validate_inputs(
     context: &DeclaredActionContext<'_>,
     declared: &DeclaredAction,
@@ -154,14 +155,85 @@ pub(super) async fn validate_inputs(
             input,
         ));
     }
-    for (path, input) in generated {
+    let generated_items = generated
+        .into_iter()
+        .map(|(path, input)| (path.clone(), input.blob_digest))
+        .collect::<Vec<_>>();
+    let exclusive_lease = context.producers.has_exclusive_execution_lease();
+    if generated_items.len() > 1 {
+        let workspace = context.workspace.to_path_buf();
+        let digest_cache = context.source_digest_cache.cloned();
+        let identifier = context.identifier.to_owned();
+        let failed = tokio::task::spawn_blocking(move || -> Option<String> {
+            let threads = struo_frontend::analysis::analysis_resource_pool()
+                .limits()
+                .cpu_slots
+                .clamp(1, 12)
+                .min(generated_items.len());
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let failed = std::sync::Mutex::new(None::<String>);
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    let items = &generated_items;
+                    let next = &next;
+                    let workspace = &workspace;
+                    let digest_cache = digest_cache.as_ref();
+                    let failed = &failed;
+                    scope.spawn(move || loop {
+                        if failed.lock().expect("validate lock poisoned").is_some() {
+                            return;
+                        }
+                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((path, blob_digest)) = items.get(idx) else {
+                            return;
+                        };
+                        let ok = digest_cache.map_or_else(
+                            || {
+                                struo_core::existing_output_matches_digest(
+                                    &workspace.join(path),
+                                    *blob_digest,
+                                )
+                            },
+                            |cache| {
+                                if exclusive_lease {
+                                    cache.verify_output_in_session(workspace, path, *blob_digest)
+                                } else {
+                                    cache.verify_output(workspace, path, *blob_digest)
+                                }
+                            },
+                        );
+                        if !ok {
+                            let mut slot = failed.lock().expect("validate lock poisoned");
+                            if slot.is_none() {
+                                *slot = Some(path.clone());
+                            }
+                            return;
+                        }
+                    });
+                }
+            });
+            failed.into_inner().expect("validate lock poisoned")
+        })
+        .await?;
+        if let Some(path) = failed {
+            anyhow::bail!(
+                "generated input {path} changed during workspace action {identifier}; run the build again"
+            );
+        }
+    } else if let Some((path, blob_digest)) = generated_items.first() {
         anyhow::ensure!(
             context.source_digest_cache.map_or_else(
                 || struo_core::existing_output_matches_digest(
                     &context.workspace.join(path),
-                    input.blob_digest
+                    *blob_digest
                 ),
-                |cache| cache.verify_output(context.workspace, path, input.blob_digest),
+                |cache| {
+                    if exclusive_lease {
+                        cache.verify_output_in_session(context.workspace, path, *blob_digest)
+                    } else {
+                        cache.verify_output(context.workspace, path, *blob_digest)
+                    }
+                },
             ),
             "generated input {path} changed during workspace action {}; run the build again",
             context.identifier

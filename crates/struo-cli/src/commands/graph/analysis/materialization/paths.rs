@@ -1,7 +1,8 @@
-use std::collections::BTreeSet;
-use std::ops::Bound::{Included, Unbounded};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::path::{Path, PathBuf};
 
+use rustc_hash::FxHashMap;
 use struo_cas::ActionResult;
 use struo_core::WorkspacePath;
 
@@ -132,27 +133,51 @@ pub(super) fn independent_members<'a>(
     if cfg!(windows) {
         return BTreeSet::new();
     }
-    let footprints = paths
-        .iter()
-        .map(|path| {
-            footprint_paths(std::iter::once(path.as_str()), workspace)
-                .map(|footprint| (path.as_str(), footprint))
-        })
-        .collect::<Option<std::collections::BTreeMap<_, _>>>();
-    let Some(footprints) = footprints else {
-        return BTreeSet::new();
-    };
+    let mut dir_cache = FxHashMap::default();
+    let mut footprints =
+        FxHashMap::with_capacity_and_hasher(paths.len(), rustc_hash::FxBuildHasher);
+    let mut owners: BTreeMap<PathBuf, Option<&str>> = BTreeMap::new();
+    for path in paths {
+        let Some(pair) = path_footprint_cached(path, workspace, &mut dir_cache) else {
+            return BTreeSet::new();
+        };
+        for entry in &pair {
+            owners
+                .entry(entry.clone())
+                .and_modify(|owner| {
+                    if *owner != Some(path.as_str()) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(path.as_str()));
+        }
+        footprints.insert(path.as_str(), pair);
+    }
     candidates
         .filter(|path| {
             footprints.get(*path).is_some_and(|own| {
-                footprints.iter().all(|(other, footprint)| {
-                    *other == *path || own.iter().all(|path| !overlaps(footprint, path))
+                own.iter().all(|entry| {
+                    if owners.get(entry.as_path()) != Some(&Some(*path)) {
+                        return false;
+                    }
+                    if entry.ancestors().skip(1).any(|ancestor| {
+                        owners
+                            .get(ancestor)
+                            .is_some_and(|owner| *owner != Some(*path))
+                    }) {
+                        return false;
+                    }
+                    !owners
+                        .range::<Path, _>((Excluded(entry.as_path()), Unbounded))
+                        .take_while(|(descendant, _)| descendant.starts_with(entry))
+                        .any(|(_, owner)| *owner != Some(*path))
                 })
             })
         })
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn creation_conflicts(
     workspace: &Path,
     created: &str,
@@ -182,8 +207,9 @@ fn footprint_paths<'a>(
     workspace: &Path,
 ) -> Option<BTreeSet<PathBuf>> {
     let mut paths = BTreeSet::new();
+    let mut dir_cache = FxHashMap::default();
     for output in outputs {
-        paths.extend(path_footprint(output, workspace)?);
+        paths.extend(path_footprint_cached(output, workspace, &mut dir_cache)?);
     }
     Some(paths)
 }
@@ -200,6 +226,82 @@ fn path_footprint(output: &str, workspace: &Path) -> Option<[PathBuf; 2]> {
         PathBuf::from(logical.to_ascii_lowercase()),
         PathBuf::from(canonical.to_ascii_lowercase()),
     ])
+}
+
+fn path_footprint_cached(
+    output: &str,
+    workspace: &Path,
+    dir_cache: &mut FxHashMap<PathBuf, Option<PathBuf>>,
+) -> Option<[PathBuf; 2]> {
+    let logical = WorkspacePath::try_from(output).ok()?.resolve(workspace);
+    let canonical = resolve_existing_ancestors_cached(&logical, dir_cache)?;
+    let logical = logical.to_str()?;
+    let canonical = canonical.to_str()?;
+    if !logical.is_ascii() || !canonical.is_ascii() {
+        return None;
+    }
+    Some([
+        PathBuf::from(logical.to_ascii_lowercase()),
+        PathBuf::from(canonical.to_ascii_lowercase()),
+    ])
+}
+
+fn resolve_existing_ancestors_cached(
+    path: &Path,
+    dir_cache: &mut FxHashMap<PathBuf, Option<PathBuf>>,
+) -> Option<PathBuf> {
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        // Fast path for non-symlink leaf files/dirs whose parent is already canonicalized.
+        let parent_canonical = if let Some(cached) = dir_cache.get(parent) {
+            cached.clone()
+        } else {
+            let resolved = resolve_parent_canonical(parent);
+            dir_cache.insert(parent.to_path_buf(), resolved.clone());
+            resolved
+        };
+        if let Some(mut canonical_parent) = parent_canonical {
+            match path.symlink_metadata() {
+                Ok(meta) if !meta.file_type().is_symlink() => {
+                    #[cfg(test)]
+                    RESOLUTIONS.set(RESOLUTIONS.get() + 1);
+                    canonical_parent.push(name);
+                    return Some(canonical_parent);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    #[cfg(test)]
+                    RESOLUTIONS.set(RESOLUTIONS.get() + 1);
+                    canonical_parent.push(name);
+                    return Some(canonical_parent);
+                }
+                _ => {}
+            }
+        }
+    }
+    resolve_existing_ancestors(path)
+}
+
+fn resolve_parent_canonical(path: &Path) -> Option<PathBuf> {
+    let mut ancestor = path;
+    let mut suffix = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(mut canonical) => {
+                for component in suffix.iter().rev() {
+                    canonical.push(component);
+                }
+                return Some(canonical);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match ancestor.symlink_metadata() {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return None,
+                }
+                suffix.push(ancestor.file_name()?.to_os_string());
+                ancestor = ancestor.parent()?;
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 fn resolve_existing_ancestors(path: &Path) -> Option<PathBuf> {

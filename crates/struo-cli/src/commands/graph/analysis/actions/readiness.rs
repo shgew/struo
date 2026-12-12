@@ -13,6 +13,51 @@ use super::{completed_outputs, provider, DeclaredActionContext};
 
 const LINE_LIMIT: usize = 64 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EarlyFileStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    mode: u32,
+}
+
+impl EarlyFileStamp {
+    fn of(meta: &std::fs::Metadata) -> Option<Self> {
+        if !meta.is_file() {
+            return None;
+        }
+        let modified = meta.modified().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                len: meta.len(),
+                modified,
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+                dev: meta.dev(),
+                ino: meta.ino(),
+                mode: meta.mode(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                len: meta.len(),
+                modified,
+            })
+        }
+    }
+}
+
 struct Stream {
     line: Vec<u8>,
     oversized: bool,
@@ -163,6 +208,7 @@ impl ActionOutputObserver for Observer<'_> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn execute(
     context: &DeclaredActionContext<'_>,
     action: &Action,
@@ -181,6 +227,28 @@ pub(super) async fn execute(
             }
         );
     let uncompressed_capture = super::local_reuse::uncompressed_capture(context, action, declared)?;
+    let local_uncompressed = local
+        && !context.cache.has_remote()
+        && matches!(
+            action,
+            Action::RunCommand {
+                sandbox: struo_core::SandboxMode::Off,
+                ..
+            }
+        )
+        && declared
+            .local_state
+            .as_ref()
+            .is_none_or(|state| state.outputs.is_empty())
+        && !completed_outputs::enabled(context, action, declared);
+    let use_raw_capture = uncompressed_capture || local_uncompressed;
+    let defer_capture = local
+        && (completed_outputs::enabled(context, action, declared)
+            || declared
+                .local_state
+                .as_ref()
+                .is_some_and(|state| !state.outputs.is_empty())
+            || use_raw_capture);
     let (observer, mut receiver) = Observer::new(&declared.ready_outputs, context.output_observer);
     let execution = provider::execute(
         action,
@@ -198,13 +266,7 @@ pub(super) async fn execute(
         &declared.create_dirs,
         &declared.arg_files,
         struo_core::OutputCapture::Store,
-        local
-            && (completed_outputs::enabled(context, action, declared)
-                || declared
-                    .local_state
-                    .as_ref()
-                    .is_some_and(|state| !state.outputs.is_empty())
-                || uncompressed_capture),
+        defer_capture,
     )
     .instrument(tracing::debug_span!(
         "graph_action",
@@ -213,17 +275,59 @@ pub(super) async fn execute(
         identifier = context.identifier
     ));
     tokio::pin!(execution);
-    let result = loop {
+    let mut early_captured: std::collections::BTreeMap<
+        String,
+        (EarlyFileStamp, struo_cas::Digest),
+    > = std::collections::BTreeMap::new();
+    let mut result = loop {
         tokio::select! {
             biased;
             Some(index) = receiver.recv(), if enabled => {
                 let path = super::workspace_path(&declared.ready_outputs[index].path, "ready output")?;
-                anyhow::ensure!(tokio::fs::symlink_metadata(path.resolve(context.workspace)).await?.is_file(), "ready output must be a regular file");
-                let captured = struo_core::capture_outputs_admitted(
-                    std::slice::from_ref(&path), context.workspace, &context.cache.local_tier(),
-                    OutputSymlinkMode::default(), Some(&lease),
-                ).await?;
-                context.pipeline.unwrap().ready(context.target_id, path.as_str(), captured[path.as_str()]).await?;
+                let resolved = path.resolve(context.workspace);
+                let before_meta = tokio::fs::symlink_metadata(&resolved).await?;
+                anyhow::ensure!(before_meta.is_file(), "ready output must be a regular file");
+                let before_stamp = EarlyFileStamp::of(&before_meta);
+                let digest = if use_raw_capture {
+                    match struo_core::capture_output_file_uncompressed_with_workers(
+                        &path,
+                        context.workspace,
+                        context.cache,
+                        &lease,
+                        2,
+                    )
+                    .await?
+                    {
+                        Some(digest) => digest,
+                        None => {
+                            struo_core::capture_outputs_admitted(
+                                std::slice::from_ref(&path),
+                                context.workspace,
+                                &context.cache.local_tier(),
+                                OutputSymlinkMode::default(),
+                                Some(&lease),
+                            )
+                            .await?[path.as_str()]
+                        }
+                    }
+                } else {
+                    struo_core::capture_outputs_admitted(
+                        std::slice::from_ref(&path),
+                        context.workspace,
+                        &context.cache.local_tier(),
+                        OutputSymlinkMode::default(),
+                        Some(&lease),
+                    )
+                    .await?[path.as_str()]
+                };
+                if let (Some(before), Ok(after_meta)) =
+                    (before_stamp, tokio::fs::symlink_metadata(&resolved).await)
+                {
+                    if EarlyFileStamp::of(&after_meta) == Some(before) {
+                        early_captured.insert(path.as_str().to_owned(), (before, digest));
+                    }
+                }
+                context.pipeline.unwrap().ready(context.target_id, path.as_str(), digest).await?;
                 tracing::debug!(target = context.target_id, path = path.as_str(), "published early action output");
             }
             result = &mut execution => {
@@ -232,6 +336,58 @@ pub(super) async fn execute(
             }
         }
     };
+    if result.exit_code == 0 && uncompressed_capture && !early_captured.is_empty() {
+        for (path, (stamp, digest)) in &early_captured {
+            if let Ok(meta) =
+                tokio::fs::symlink_metadata(context.workspace.join(path.as_str())).await
+            {
+                if EarlyFileStamp::of(&meta) == Some(*stamp) {
+                    result.outputs.insert(path.clone(), *digest);
+                }
+            }
+        }
+    }
+    if result.exit_code == 0 && local_uncompressed && !uncompressed_capture {
+        let outputs = declared
+            .outputs
+            .iter()
+            .map(|path| super::workspace_path(path, "local command output"))
+            .collect::<Result<Vec<_>>>()?;
+        for path in &outputs {
+            if let Some((stamp, digest)) = early_captured.get(path.as_str()) {
+                if let Ok(meta) = tokio::fs::symlink_metadata(path.resolve(context.workspace)).await
+                {
+                    if EarlyFileStamp::of(&meta) == Some(*stamp) {
+                        result.outputs.insert(path.as_str().to_owned(), *digest);
+                        continue;
+                    }
+                }
+            }
+            let digest = if let Some(digest) =
+                struo_core::capture_output_file_uncompressed_with_workers(
+                    path,
+                    context.workspace,
+                    context.cache,
+                    &lease,
+                    2,
+                )
+                .await?
+            {
+                digest
+            } else {
+                let captured = struo_core::capture_outputs_admitted(
+                    std::slice::from_ref(path),
+                    context.workspace,
+                    &context.cache.local_tier(),
+                    OutputSymlinkMode::default(),
+                    Some(&lease),
+                )
+                .await?;
+                captured[path.as_str()]
+            };
+            result.outputs.insert(path.as_str().to_owned(), digest);
+        }
+    }
     if let Some(pipeline) = context.pipeline {
         pipeline.validate(context.target_id, &result.outputs)?;
     }

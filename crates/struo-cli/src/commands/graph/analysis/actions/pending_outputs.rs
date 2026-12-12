@@ -26,8 +26,32 @@ pub(super) struct Restoration {
     ready: BTreeSet<String>,
 }
 
-fn overlaps(left: &str, right: &str) -> bool {
-    Path::new(left).starts_with(right) || Path::new(right).starts_with(left)
+fn overlaps_set(set: &BTreeSet<String>, candidate: &str) -> bool {
+    if set.contains(candidate) {
+        return true;
+    }
+    let candidate_path = Path::new(candidate);
+    if candidate_path
+        .ancestors()
+        .skip(1)
+        .filter_map(Path::to_str)
+        .any(|ancestor| set.contains(ancestor))
+    {
+        return true;
+    }
+    if candidate.is_empty() {
+        return !set.is_empty();
+    }
+    let trimmed = candidate.trim_end_matches('/');
+    let mut prefix = String::with_capacity(trimmed.len() + 1);
+    prefix.push_str(trimmed);
+    prefix.push('/');
+    set.range::<str, _>((
+        std::ops::Bound::Included(prefix.as_str()),
+        std::ops::Bound::Unbounded,
+    ))
+    .next()
+    .is_some_and(|descendant| descendant.starts_with(prefix.as_str()))
 }
 
 #[cfg(test)]
@@ -145,6 +169,7 @@ fn needs_restore(
             })
 }
 
+#[allow(clippy::too_many_lines)]
 async fn restore_with<'a, F, W>(
     workspace: &Path,
     pending: PendingResults<'a>,
@@ -167,27 +192,36 @@ where
         .all()
         .flat_map(|result| result.outputs.keys().cloned())
         .collect::<BTreeSet<_>>();
-    let mutations = super::touched_paths(declared)
-        .into_iter()
-        .filter_map(|path| match path {
-            super::TouchedPath::Replaced(path) => Some(path),
-            super::TouchedPath::Created(path) => {
-                super::super::materialization::creation_conflicts(workspace, &path, &prior)
-                    .then_some(path)
-            }
-        })
-        .collect::<BTreeSet<_>>();
-    let unselected = prior
-        .iter()
-        .filter(|path| !required.iter().any(|input| overlaps(path, input)))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let all = declared.depends_on_prior_actions
-        || !super::super::materialization::disjoint_paths(workspace, &prior, &mutations)
-        || !super::super::materialization::disjoint_paths(workspace, &unselected, &required);
+    let all = if prior.is_empty() {
+        declared.depends_on_prior_actions
+    } else if declared.depends_on_prior_actions {
+        true
+    } else {
+        let prior_footprint = PendingFootprint::new(workspace, prior.iter().map(String::as_str));
+        let mutation_conflict = super::touched_paths(declared)
+            .into_iter()
+            .any(|path| match path {
+                super::TouchedPath::Replaced(path) => {
+                    !prior_footprint.is_disjoint(workspace, &path)
+                }
+                super::TouchedPath::Created(path) => {
+                    !prior_footprint.allows_creation(workspace, &path)
+                }
+            });
+        if mutation_conflict {
+            true
+        } else {
+            let unselected = prior
+                .iter()
+                .filter(|path| !overlaps_set(&required, path))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            !super::super::materialization::disjoint_paths(workspace, &unselected, &required)
+        }
+    };
     let mut restored = BTreeSet::new();
     for result in pending.all() {
-        let selected = |path: &str| all || required.iter().any(|input| overlaps(path, input));
+        let selected = |path: &str| all || overlaps_set(&required, path);
         let result = if result.outputs.keys().all(|path| selected(path)) {
             Cow::Borrowed(result)
         } else {

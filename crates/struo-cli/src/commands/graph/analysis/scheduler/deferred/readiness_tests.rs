@@ -76,7 +76,7 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
         );
         scheduler.resolve_only = true;
         scheduler.max_in_flight = 1;
-        let mut running = JoinSet::new();
+        let mut running = RunningTasks::new();
         for (index, snapshot) in [
             vec![("lazy-pin", r#".{ .dependencies = .{ .renamed = .{ .url = "https://invalid.example/unused.tar.gz", .hash = "leaf-pin", .lazy = true } } }"#), ("stable-pin", ".{}")],
             vec![("eager-pin", r#".{ .dependencies = .{ .leaf = .{ .url = "https://invalid.example/leaf.tar.gz", .hash = "leaf-pin" } } }"#)],
@@ -103,9 +103,19 @@ record = target_kind(capabilities = [capability("build", [])], impl = _record)
                 assert!(running.is_empty(), "an exhausted continuation consumed a partial snapshot");
                 continue;
             }
-            let Completion::Expanded(target, result, permit, producers, ..) =
+            let Completion::Expanded(expanded) =
                 running.join_next().await.unwrap().unwrap().unwrap() else { panic!("expected expansion") };
-            state.apply_expansion(&scheduler, &target, result, &producers).unwrap();
+            let ExpandedCompletion {
+                target,
+                result,
+                fingerprint,
+                permit,
+                producers,
+                ..
+            } = *expanded;
+            state
+                .apply_expansion(&scheduler, &target, result, fingerprint, &producers)
+                .unwrap();
             drop(permit);
             if index == 0 {
                 assert!(state.targets.values().any(|target| target.kind == "zig_package"

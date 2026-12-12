@@ -8,6 +8,7 @@ pub(super) const WORKSPACE: &str = "{{struo.workspace}}";
 const MARKERS: [&str; 2] = [WORKSPACE, "{{struo.workspace.resolved}}"];
 
 /// The workspace path as JSON text spells it.
+#[derive(Clone)]
 pub(super) struct Spellings {
     /// Each distinct spelling, longest first, with the marker it folds into.
     folds: Vec<(Vec<u8>, &'static str)>,

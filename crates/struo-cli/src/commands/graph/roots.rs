@@ -148,8 +148,8 @@ async fn build_roots_on(
         .collect::<Vec<_>>();
     if !pending.is_empty() {
         let changes = analysis::known_changes(initial_snapshot.as_ref(), digest_position.as_ref());
-        let mut session = analysis::BuildSession::load_workspace_with_configuration(
-            workspace, cache, sandbox, resolved, &changes,
+        let mut session = analysis::BuildSession::load_workspace_with_configuration_for_targets(
+            workspace, cache, sandbox, resolved, &changes, &pending,
         )
         .await?
         .with_resource_limits(resource_limits)
@@ -217,7 +217,7 @@ async fn build_roots_on(
                     let actions = session.used_action_digests();
                     for (record, deferred) in &built {
                         let produced = session.recorded_output_digests(&record.outputs);
-                        build_receipt::store(
+                        build_receipt::store_blocking(
                             workspace,
                             &record.target,
                             sandbox,
@@ -235,8 +235,7 @@ async fn build_roots_on(
                                 actions: actions.clone(),
                             },
                             record,
-                        )
-                        .await;
+                        );
                     }
                 }
             }

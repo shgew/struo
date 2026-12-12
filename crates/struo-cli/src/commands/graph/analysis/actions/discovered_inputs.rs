@@ -138,7 +138,10 @@ pub(super) async fn still_valid(
 /// contents share one key; each result is also stored under a key of its own,
 /// and this index lets reverting an edit reuse the result from before it.
 pub(super) async fn variants(cache: &CacheProvider, action: &Digest) -> Vec<Digest> {
-    let index = match cache.lookup_action_result(&variant_index_key(action)).await {
+    let index = match cache
+        .lookup_action_result_lazy(&variant_index_key(action))
+        .await
+    {
         Ok(Some(hit)) => hit.result,
         _ => return Vec::new(),
     };

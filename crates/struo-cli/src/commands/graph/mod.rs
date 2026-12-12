@@ -278,35 +278,55 @@ pub async fn build(
     let digest_position =
         analysis::recorded_digest_position(workspace, resource_limits.memory_bytes);
     let prior_position = earliest_position(receipt_position, digest_position.as_ref());
-    let initial_snapshot =
-        crate::commands::change_tracker::snapshot(workspace, &xdg, &[], prior_position).await;
-    if let Some(record) = build_receipt::load(
-        cache,
-        workspace,
-        target_id,
-        sandbox,
-        &resolved.path_suffix,
-        initial_snapshot.as_ref(),
-        stored_receipt,
-    )
-    .await
+    let (initial_snapshot, changes, session_result) = if stored_receipt.is_none()
+        && digest_position.is_none()
     {
-        let duration_ms: u64 = started_at
-            .elapsed()
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX);
-        bus_events::target_finished(&bus, target_id, duration_ms, &record.cache, 0);
-        write_record(output, &record).await?;
-        reporters.finish().await;
-        return Ok(ExitCode::SUCCESS);
-    }
-    let changes = analysis::known_changes(initial_snapshot.as_ref(), digest_position.as_ref());
-    let mut session = match analysis::BuildSession::load_workspace_with_configuration(
-        workspace, cache, sandbox, resolved, &changes,
-    )
-    .await
-    {
+        let changes = analysis::KnownChanges::Unknown;
+        let targets = [target_id.to_string()];
+        let (initial_snapshot, session_result) = tokio::join!(
+            crate::commands::change_tracker::snapshot(workspace, &xdg, &[], None),
+            analysis::BuildSession::load_workspace_with_configuration_for_targets(
+                workspace, cache, sandbox, resolved, &changes, &targets,
+            )
+        );
+        (initial_snapshot, changes, session_result)
+    } else {
+        let initial_snapshot =
+            crate::commands::change_tracker::snapshot(workspace, &xdg, &[], prior_position).await;
+        if let Some(record) = build_receipt::load(
+            cache,
+            workspace,
+            target_id,
+            sandbox,
+            &resolved.path_suffix,
+            initial_snapshot.as_ref(),
+            stored_receipt,
+        )
+        .await
+        {
+            let duration_ms: u64 = started_at
+                .elapsed()
+                .as_millis()
+                .try_into()
+                .unwrap_or(u64::MAX);
+            bus_events::target_finished(&bus, target_id, duration_ms, &record.cache, 0);
+            write_record(output, &record).await?;
+            reporters.finish().await;
+            return Ok(ExitCode::SUCCESS);
+        }
+        let changes = analysis::known_changes(initial_snapshot.as_ref(), digest_position.as_ref());
+        let session_result = analysis::BuildSession::load_workspace_with_configuration_for_targets(
+            workspace,
+            cache,
+            sandbox,
+            resolved,
+            &changes,
+            &[target_id.to_string()],
+        )
+        .await;
+        (initial_snapshot, changes, session_result)
+    };
+    let mut session = match session_result {
         Ok(session) => session
             .with_resource_limits(resource_limits)
             .with_event_bus(bus.clone())
@@ -409,46 +429,54 @@ pub async fn build(
         // The recorded digests now describe the workspace as of this position,
         // which is what the next invocation asks the watcher about.
         session.record_digest_position(Some(final_snapshot.position.clone()));
-        session.record_resolution(Some(&final_snapshot.position));
-        session.record_target_outcomes(Some(&final_snapshot.position));
-        if initial_snapshot.as_ref().is_some_and(|initial| {
+        let should_write_receipt = initial_snapshot.as_ref().is_some_and(|initial| {
             initial.position.instance_id == final_snapshot.position.instance_id
                 && (initial.position.source_generation == final_snapshot.position.source_generation
                     || session.source_changes_match(final_snapshot.source_changes.as_deref()))
-        }) {
-            let environment = session.observed_environment();
-            let host_paths = session.observed_host_paths();
-            let source_digests =
-                session.observed_source_digests(final_snapshot.source_changes.as_deref());
-            let produced = session.recorded_output_digests(
-                &record
-                    .outputs
-                    .iter()
-                    .chain(&selected)
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            );
-            build_receipt::store(
-                workspace,
-                target_id,
-                sandbox,
-                &resolved.path_suffix,
-                resolved.digest,
-                &final_snapshot,
-                build_receipt::Observations {
-                    environment: &environment,
-                    host_paths: &host_paths,
-                    host_answers: session.receipt_host_observations().as_ref(),
-                    source_digests: &source_digests,
-                    produced: &produced,
-                    deferred: &deferred,
-                    selected: &selected,
-                    actions: session.used_action_digests(),
-                },
-                &record,
-            )
-            .await;
-        }
+        });
+        std::thread::scope(|scope| {
+            let pos = &final_snapshot.position;
+            let s = &session;
+            let h1 = scope.spawn(move || s.record_resolution(Some(pos)));
+            let h2 = scope.spawn(move || s.record_target_outcomes(Some(pos)));
+            let h3 = scope.spawn(move || s.flush_source_digest_cache());
+            if should_write_receipt {
+                let environment = session.observed_environment();
+                let host_paths = session.observed_host_paths();
+                let source_digests =
+                    session.observed_source_digests(final_snapshot.source_changes.as_deref());
+                let produced = session.recorded_output_digests(
+                    &record
+                        .outputs
+                        .iter()
+                        .chain(&selected)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+                build_receipt::store_blocking(
+                    workspace,
+                    target_id,
+                    sandbox,
+                    &resolved.path_suffix,
+                    resolved.digest,
+                    &final_snapshot,
+                    build_receipt::Observations {
+                        environment: &environment,
+                        host_paths: &host_paths,
+                        host_answers: session.receipt_host_observations().as_ref(),
+                        source_digests: &source_digests,
+                        produced: &produced,
+                        deferred: &deferred,
+                        selected: &selected,
+                        actions: session.used_action_digests(),
+                    },
+                    &record,
+                );
+            }
+            let _ = h1.join();
+            let _ = h2.join();
+            let _ = h3.join();
+        });
     }
     bus_events::target_capturing(&bus, target_id);
     bus_events::target_publishing(&bus, target_id);

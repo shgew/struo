@@ -23,15 +23,81 @@ mod readiness_tests;
 
 use partial_readiness::PartialReadiness;
 
+const DEFERRED_PRIORITY_BIAS: usize = 1 << 20;
+
+struct ExpandedCompletion {
+    target: Arc<GraphTarget>,
+    result: ExpandedGraph,
+    fingerprint: Digest,
+    permit: ResourcePermit,
+    producers: Vec<String>,
+    remember: Option<Box<super::deferred_cache::Remember>>,
+}
+
 enum Completion {
     Built(String, Box<BuildOutcome>),
-    Expanded(
-        Arc<GraphTarget>,
-        ExpandedGraph,
-        ResourcePermit,
-        Vec<String>,
-        Option<Box<super::deferred_cache::Remember>>,
-    ),
+    Expanded(Box<ExpandedCompletion>),
+}
+
+struct RunningTasks {
+    builds: JoinSet<Result<(String, Box<BuildOutcome>)>>,
+    expansions: JoinSet<Result<ExpandedCompletion>>,
+}
+
+impl RunningTasks {
+    fn new() -> Self {
+        Self {
+            builds: JoinSet::new(),
+            expansions: JoinSet::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.builds.is_empty() && self.expansions.is_empty()
+    }
+
+    fn holding(&self, window: &super::super::window::Window) -> usize {
+        window.holding(self.builds.len()) + self.expansions.len()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.builds.len() + self.expansions.len()
+    }
+
+    #[cfg(test)]
+    async fn join_next(&mut self) -> Option<Result<Result<Completion>, tokio::task::JoinError>> {
+        if self.is_empty() {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            joined = self.builds.join_next(), if !self.builds.is_empty() => {
+                joined.map(|item| item.map(|result| result.map(|(id, outcome)| Completion::Built(id, outcome))))
+            }
+            joined = self.expansions.join_next(), if !self.expansions.is_empty() => {
+                joined.map(|item| item.map(|result| result.map(|expanded| Completion::Expanded(Box::new(expanded)))))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn try_join_next(&mut self) -> Option<Result<Result<Completion>, tokio::task::JoinError>> {
+        if let Some(joined) = self.builds.try_join_next() {
+            return Some(
+                joined.map(|result| result.map(|(id, outcome)| Completion::Built(id, outcome))),
+            );
+        }
+        self.expansions.try_join_next().map(|joined| {
+            joined.map(|result| result.map(|expanded| Completion::Expanded(Box::new(expanded))))
+        })
+    }
+
+    #[cfg(test)]
+    async fn shutdown(&mut self) {
+        self.builds.shutdown().await;
+        self.expansions.shutdown().await;
+    }
 }
 
 struct DeferredState {
@@ -51,7 +117,12 @@ struct DeferredState {
 }
 
 impl BuildScheduler<'_> {
-    pub(super) async fn run_deferred(mut self) -> Result<HashMap<String, BuildOutcome>> {
+    fn init_deferred_state(
+        &mut self,
+    ) -> Result<(
+        DeferredState,
+        tokio::sync::mpsc::Receiver<super::super::pipeline::EarlyTarget>,
+    )> {
         let targets = self.targets.clone();
         let mut reachable = self.reachable.clone();
         extend_reachable(
@@ -68,8 +139,6 @@ impl BuildScheduler<'_> {
             std::mem::take(&mut self.completed),
             Waits::new(self.context.analyzer.roles_without_waiting()),
         )?;
-        let mut running = JoinSet::<Result<Completion>>::new();
-        let mut remembering = JoinSet::<()>::new();
         let eligible = targets
             .iter()
             .filter(|(_, target)| self.accepts_ready_dependencies(target))
@@ -81,10 +150,10 @@ impl BuildScheduler<'_> {
             .flat_map(|id| targets[id].dependency_ids())
             .cloned()
             .collect();
-        let (pipeline, mut ready_outputs) =
+        let (pipeline, ready_outputs) =
             super::super::pipeline::Pipeline::new(targets.len(), completed_producers);
         self.context.pipeline = Some(Arc::new(pipeline));
-        let mut state = DeferredState {
+        let state = DeferredState {
             partial_requests: PartialReadiness::new(&targets, &reachable, &builds.outcomes),
             targets,
             reachable,
@@ -101,6 +170,13 @@ impl BuildScheduler<'_> {
             validated: false,
         };
         validate_keys(&state.targets)?;
+        Ok((state, ready_outputs))
+    }
+
+    pub(super) async fn run_deferred(mut self) -> Result<HashMap<String, BuildOutcome>> {
+        let (mut state, mut ready_outputs) = self.init_deferred_state()?;
+        let mut running = RunningTasks::new();
+        let mut remembering = JoinSet::<()>::new();
         loop {
             if self.resolve_only
                 && state
@@ -114,16 +190,27 @@ impl BuildScheduler<'_> {
             if state.builds.completed == state.reachable.len() {
                 return Ok(self.finish(state, remembering).await);
             }
+            if running.is_empty() {
+                anyhow::bail!("cyclic or unresolved deferred graph promises");
+            }
             let joined = tokio::select! {
+                biased;
                 event = ready_outputs.recv() => {
                     let event = event.context("output readiness channel closed")?;
                     state.builds.record_early(event, &state.eligible)?;
                     continue;
                 }
-                () = self.window.yielded() => continue,
-                joined = running.join_next() => {
-                    joined.context("cyclic or unresolved deferred graph promises")?
+                joined = running.builds.join_next(), if !running.builds.is_empty() => {
+                    joined
+                        .expect("non-empty builds join set")
+                        .map(|result| result.map(|(id, outcome)| Completion::Built(id, outcome)))
                 }
+                joined = running.expansions.join_next(), if !running.expansions.is_empty() => {
+                    joined
+                        .expect("non-empty expansions join set")
+                        .map(|result| result.map(|expanded| Completion::Expanded(Box::new(expanded))))
+                }
+                () = self.window.yielded() => continue,
             };
             match joined.context("joining deferred graph task")?? {
                 Completion::Built(id, outcome) => {
@@ -136,14 +223,31 @@ impl BuildScheduler<'_> {
                     }
                     state.record_completion(&id, *outcome)?;
                 }
-                Completion::Expanded(target, result, permit, producers, remember) => {
+                Completion::Expanded(expanded) => {
+                    let ExpandedCompletion {
+                        target,
+                        result,
+                        fingerprint,
+                        permit,
+                        producers,
+                        remember,
+                    } = *expanded;
                     if let Some(remember) = remember {
                         remember.write_on(&mut remembering, permit.clone());
                     }
-                    state.apply_expansion(&self, &target, result, &producers)?;
+                    state.apply_expansion(&self, &target, result, fingerprint, &producers)?;
                     drop(permit);
                     if let Some(replay) = &self.context.replay {
-                        replay.store(&self.context.workspace, &state.targets);
+                        if let Some((key, folded)) =
+                            replay.store(&self.context.workspace, &state.targets)
+                        {
+                            if self.context.cache.has_remote() {
+                                let cache = self.context.cache.clone();
+                                remembering.spawn(super::super::deferred_replay::publish_remote(
+                                    cache, key, folded,
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -154,21 +258,36 @@ impl BuildScheduler<'_> {
 impl BuildScheduler<'_> {
     async fn finish(
         &self,
-        state: DeferredState,
+        mut state: DeferredState,
         mut remembering: JoinSet<()>,
     ) -> HashMap<String, BuildOutcome> {
         while remembering.join_next().await.is_some() {}
-        self.finish_replay(&state);
+        state.builds.flush_pending_outcomes(
+            &state.reachable,
+            &self.context.pending_outcomes,
+            &self.context.target_outcomes,
+            &self.context.resources,
+        );
+        self.finish_replay(&state).await;
         state.builds.outcomes
     }
 
-    fn finish_replay(&self, state: &DeferredState) {
+    async fn finish_replay(&self, state: &DeferredState) {
         if let Some(replay) = &self.context.replay {
-            replay.finish(
+            if let Some((key, folded)) = replay.finish(
                 &self.context.analyzer,
                 &self.context.workspace,
                 &state.targets,
-            );
+            ) {
+                if self.context.cache.has_remote() {
+                    super::super::deferred_replay::publish_remote(
+                        self.context.cache.clone(),
+                        key,
+                        folded,
+                    )
+                    .await;
+                }
+            }
         }
     }
 }
@@ -183,9 +302,9 @@ impl DeferredState {
     fn schedule_ready(
         &mut self,
         scheduler: &BuildScheduler<'_>,
-        running: &mut JoinSet<Result<Completion>>,
+        running: &mut RunningTasks,
     ) -> Result<()> {
-        while scheduler.window.holding(running.len()) < scheduler.max_in_flight
+        while running.holding(&scheduler.window) < scheduler.max_in_flight
             && scheduler
                 .context
                 .expansion_budget
@@ -198,11 +317,17 @@ impl DeferredState {
             };
             let key = target.deferred.as_ref().expect("deferred request").id();
             if !self.expanding.contains(&key) && !self.expanded.contains_key(&key) {
-                self.schedule_expansion(scheduler, target, partial, running)?;
+                self.schedule_expansion(
+                    scheduler,
+                    target,
+                    partial,
+                    DEFERRED_PRIORITY_BIAS,
+                    running,
+                )?;
             }
         }
-        while scheduler.window.holding(running.len()) < scheduler.max_in_flight {
-            let Some((_, Reverse(target_id))) = self.builds.ready.pop() else {
+        while running.holding(&scheduler.window) < scheduler.max_in_flight {
+            let Some((_, critical_depth, Reverse(target_id))) = self.builds.ready.pop() else {
                 break;
             };
             if self.active.contains(&target_id) || self.builds.outcomes.contains_key(&target_id) {
@@ -214,20 +339,31 @@ impl DeferredState {
                     .context("missing deferred target")?,
             );
             if target.deferred.is_some() {
-                self.schedule_expansion(scheduler, target, false, running)?;
+                self.schedule_expansion(
+                    scheduler,
+                    target,
+                    false,
+                    critical_depth.saturating_add(DEFERRED_PRIORITY_BIAS),
+                    running,
+                )?;
                 continue;
             }
             let inputs = self.builds.dependency_inputs(&target, &self.reachable)?;
             self.active.insert(target_id.clone());
             let context = scheduler.context.clone();
-            running.spawn(scheduler.window.hold(async move {
-                let (id, outcome) = build_one(context.clone(), target, inputs).await?;
-                materialize_completed(&context, &id, &outcome).await?;
-                if let Some(pipeline) = &context.pipeline {
-                    pipeline.complete(&id, &outcome, true)?;
-                }
-                Ok(Completion::Built(id, Box::new(outcome)))
-            }));
+            running
+                .builds
+                .spawn(scheduler.window.hold(struo_core::with_scheduling_priority(
+                    critical_depth,
+                    async move {
+                        let (id, outcome) = build_one(context.clone(), target, inputs).await?;
+                        materialize_completed(&context, &id, &outcome).await?;
+                        if let Some(pipeline) = &context.pipeline {
+                            pipeline.complete(&id, &outcome, true)?;
+                        }
+                        Ok((id, Box::new(outcome)))
+                    },
+                )));
         }
         Ok(())
     }
@@ -237,7 +373,8 @@ impl DeferredState {
         scheduler: &BuildScheduler<'_>,
         target: Arc<GraphTarget>,
         partial: bool,
-        running: &mut JoinSet<Result<Completion>>,
+        priority: usize,
+        running: &mut RunningTasks,
     ) -> Result<()> {
         let expansion = target
             .deferred
@@ -289,34 +426,47 @@ impl DeferredState {
         let deferred_target = target.clone();
         let resources = scheduler.context.resources.clone();
         let producers = scheduler.context.producers.clone();
-        running.spawn(async move {
+        running.expansions.spawn(async move {
             producers.ensure_memory_admission(
                 &resources,
                 &struo_core::ResourceRequest::new(1, super::deferred_inputs::MEMORY_BYTES),
             )?;
             let permit = resources
-                .acquire_required(struo_core::ResourceRequest::new(
-                    1,
-                    super::deferred_inputs::MEMORY_BYTES,
-                ))
+                .acquire_required_with_priority(
+                    struo_core::ResourceRequest::new(1, super::deferred_inputs::MEMORY_BYTES),
+                    priority,
+                )
                 .await?;
-            let (result, remember, permit) = tokio::task::spawn_blocking(move || -> Result<_> {
-                let mut inputs =
-                    super::deferred_inputs::gather(&workspace, &deferred_target, &outputs)?;
-                inputs["digests"] = serde_json::to_value(digests)?;
-                let (result, remember) = super::deferred_cache::evaluate(
-                    &engine,
-                    &memo,
-                    &workspace,
-                    &deferred_target,
-                    &inputs,
-                )?;
-                Ok((result, remember, permit))
+            let (result, fingerprint, remember, permit) =
+                tokio::task::spawn_blocking(move || -> Result<_> {
+                    let mut inputs =
+                        super::deferred_inputs::gather(&workspace, &deferred_target, &outputs)?;
+                    inputs["digests"] = serde_json::to_value(digests)?;
+                    let (result, remember) = super::deferred_cache::evaluate(
+                        &engine,
+                        &memo,
+                        &workspace,
+                        &deferred_target,
+                        &inputs,
+                    )?;
+                    let fingerprint = expansion_fingerprint(
+                        deferred_target
+                            .deferred
+                            .as_ref()
+                            .context("missing deferred request")?,
+                    )?;
+                    permit.release_cpu_slots();
+                    Ok((result, fingerprint, remember, permit))
+                })
+                .await??;
+            Ok(ExpandedCompletion {
+                target,
+                result,
+                fingerprint,
+                permit,
+                producers: completed,
+                remember,
             })
-            .await??;
-            Ok(Completion::Expanded(
-                target, result, permit, completed, remember,
-            ))
         });
         Ok(())
     }
@@ -326,6 +476,7 @@ impl DeferredState {
         scheduler: &BuildScheduler<'_>,
         target: &GraphTarget,
         result: ExpandedGraph,
+        fingerprint: Digest,
         producers: &[String],
     ) -> Result<()> {
         let expansion = target
@@ -333,7 +484,6 @@ impl DeferredState {
             .as_ref()
             .context("missing deferred request")?;
         let key = expansion.id();
-        let fingerprint = expansion_fingerprint(expansion)?;
         self.expanding.remove(&key);
         if let Some(replay) = &scheduler.context.replay {
             replay.expanded(
@@ -432,24 +582,29 @@ impl DeferredState {
         // Once the reachable graph holds, an expansion can change the
         // diagnostics only of the targets it adds or replaces, of the targets
         // that depend on those, and of the targets it makes reachable; any
-        // cycle it closes passes through one of the targets it adds.
-        let checked = graph
-            .values()
-            .copied()
-            .filter(|target| {
-                let id = &target.label.id;
-                !self.validated
-                    || additions.contains_key(id)
-                    || (next_reachable.contains(id) && !self.reachable.contains(id))
-                    || target
-                        .dependency_ids()
-                        .any(|dependency| additions.contains_key(dependency))
-            })
-            .collect::<Vec<_>>();
+        // cycle it closes passes through one of the targets it adds. Already-
+        // validated dependents only need cross-target checks (dependencies,
+        // visibility, and target-typed attributes), not schema or source checks.
+        let mut direct = Vec::new();
+        let mut dependents = Vec::new();
+        for &target in graph.values() {
+            let id = &target.label.id;
+            if !self.validated
+                || additions.contains_key(id)
+                || (next_reachable.contains(id) && !self.reachable.contains(id))
+            {
+                direct.push(target);
+            } else if target
+                .dependency_ids()
+                .any(|dependency| additions.contains_key(dependency))
+            {
+                dependents.push(target);
+            }
+        }
         if let Some(diagnostic) = scheduler
             .context
             .analyzer
-            .validate_targets(&scheduler.context.workspace, &graph, &checked)
+            .validate_expansion_targets(&scheduler.context.workspace, &graph, &direct, &dependents)
             .into_iter()
             .find(|diagnostic| {
                 diagnostic
@@ -751,20 +906,28 @@ project = target_kind(resolver = _seed)
             &session.uncached_work,
         );
         scheduler.max_in_flight = 1;
-        let mut running = JoinSet::new();
+        let mut running = RunningTasks::new();
         state.schedule_ready(&scheduler, &mut running).unwrap();
         assert_eq!(running.len(), 1);
         state.record_completion("right", right).unwrap();
         state.schedule_ready(&scheduler, &mut running).unwrap();
-        let Completion::Expanded(target, result, permit, producers, ..) =
+        let Completion::Expanded(expanded) =
             running.join_next().await.unwrap().unwrap().unwrap()
         else {
             panic!("expected the shared expansion");
         };
+        let ExpandedCompletion {
+            target,
+            result,
+            fingerprint,
+            permit,
+            producers,
+            ..
+        } = *expanded;
         assert_eq!(target.label.id, "alias");
         assert_eq!(producers, ["left"]);
         state
-            .apply_expansion(&scheduler, &target, result, &producers)
+            .apply_expansion(&scheduler, &target, result, fingerprint, &producers)
             .unwrap();
         drop(permit);
         for name in ["first", "alias"] {
@@ -783,7 +946,7 @@ project = target_kind(resolver = _seed)
             }
         }
         let error = state
-            .schedule_expansion(&scheduler, targets["first"].clone(), false, &mut running)
+            .schedule_expansion(&scheduler, targets["first"].clone(), false, 0, &mut running)
             .unwrap_err();
         assert!(error.to_string().contains("1024 full-snapshot"));
         {
@@ -801,7 +964,7 @@ project = target_kind(resolver = _seed)
             held.push(permit);
         }
         state
-            .schedule_expansion(&scheduler, targets["first"].clone(), true, &mut running)
+            .schedule_expansion(&scheduler, targets["first"].clone(), true, 0, &mut running)
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while !resources.has_queued_memory_pressure() {
@@ -836,7 +999,7 @@ project = target_kind(resolver = _seed)
             &session.uncached_work,
         );
         state
-            .schedule_expansion(&scheduler, targets["first"].clone(), true, &mut running)
+            .schedule_expansion(&scheduler, targets["first"].clone(), true, 0, &mut running)
             .unwrap();
         assert!(
             running.is_empty(),

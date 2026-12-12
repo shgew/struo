@@ -94,6 +94,7 @@ async fn assembled_directory_inputs_include_deferred_children_and_keep_their_key
     }
     digests.with_known_changes(
         super::super::super::source_digest_cache::KnownChanges::Since {
+            position: None,
             sources: Some(BTreeSet::new()),
             outputs: Some(BTreeSet::new()),
         },

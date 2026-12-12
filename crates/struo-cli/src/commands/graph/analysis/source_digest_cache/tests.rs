@@ -152,6 +152,7 @@ async fn restoring_a_tree_preserves_a_matching_newer_child() {
         "old"
     );
     digests.with_known_changes(KnownChanges::Since {
+        position: None,
         sources: Some(BTreeSet::new()),
         outputs: Some(BTreeSet::new()),
     });
@@ -223,6 +224,7 @@ fn watcher_cannot_vouch_for_sources_behind_linked_directories() {
         .unwrap();
     let local = cache.digest(workspace.path(), "local.js").unwrap();
     cache.with_known_changes(KnownChanges::Since {
+        position: None,
         sources: Some(BTreeSet::new()),
         outputs: Some(BTreeSet::new()),
     });
@@ -293,6 +295,7 @@ async fn changed_outputs_do_not_reuse_the_recorded_digest() {
 
     assert!(!cache.output_matches(workspace.path(), relative, expected));
     cache.with_known_changes(KnownChanges::Since {
+        position: None,
         sources: Some(BTreeSet::new()),
         outputs: Some(BTreeSet::new()),
     });
@@ -402,6 +405,7 @@ fn removed_outputs_do_not_reuse_watcher_trusted_digests() {
     let cache = SourceDigestCache::open(workspace.path());
     cache.record_output(workspace.path(), relative, expected);
     cache.with_known_changes(KnownChanges::Since {
+        position: None,
         sources: Some(BTreeSet::new()),
         outputs: Some(BTreeSet::new()),
     });

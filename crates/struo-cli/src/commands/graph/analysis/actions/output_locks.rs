@@ -13,6 +13,7 @@ pub(super) use cache::LockPlanCache;
 pub(super) struct OutputLock {
     file: Arc<LockFile>,
     exclusive: bool,
+    cross_process: bool,
     held: AtomicBool,
 }
 
@@ -23,41 +24,51 @@ pub(super) struct OutputLock {
 /// does; `holders` excludes holders within the process the way separate
 /// descriptors did.
 struct LockFile {
-    file: File,
     holders: Mutex<Holders>,
 }
 
 #[derive(Default)]
 struct Holders {
+    file: Option<File>,
     shared: usize,
+    shared_os: usize,
     exclusive: bool,
 }
 
 static OPEN: Mutex<Option<HashMap<PathBuf, Weak<LockFile>>>> = Mutex::new(None);
 
 impl LockFile {
-    fn open(path: &Path) -> Result<Arc<Self>> {
-        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-        let open = open.get_or_insert_with(HashMap::new);
-        if let Some(file) = open.get(path).and_then(Weak::upgrade) {
-            return Ok(file);
+    fn open(path: &Path, cross_process: bool) -> Result<Arc<Self>> {
+        let entry = {
+            let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+            let open = open.get_or_insert_with(HashMap::new);
+            if let Some(existing) = open.get(path).and_then(Weak::upgrade) {
+                existing
+            } else {
+                let lock = Arc::new(Self {
+                    holders: Mutex::new(Holders::default()),
+                });
+                if open.len() >= 1024 {
+                    open.retain(|_, file| file.strong_count() > 0);
+                }
+                open.insert(path.to_path_buf(), Arc::downgrade(&lock));
+                lock
+            }
+        };
+        if cross_process {
+            let mut holders = entry.holders.lock().unwrap_or_else(PoisonError::into_inner);
+            if holders.file.is_none() {
+                let file = OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true)
+                    .open(path)
+                    .with_context(|| format!("opening action lock `{}`", path.display()))?;
+                holders.file = Some(file);
+            }
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)
-            .with_context(|| format!("opening action lock `{}`", path.display()))?;
-        let file = Arc::new(Self {
-            file,
-            holders: Mutex::new(Holders::default()),
-        });
-        if open.len() >= 1024 {
-            open.retain(|_, file| file.strong_count() > 0);
-        }
-        open.insert(path.to_path_buf(), Arc::downgrade(&file));
-        Ok(file)
+        Ok(entry)
     }
 }
 
@@ -122,14 +133,21 @@ impl OutputLock {
             if holders.exclusive || holders.shared > 0 {
                 return Err(TryLockError::WouldBlock);
             }
-            self.file.file.try_lock()?;
+            if let Some(file) = holders.file.as_ref() {
+                file.try_lock()?;
+            }
             holders.exclusive = true;
         } else {
             if holders.exclusive {
                 return Err(TryLockError::WouldBlock);
             }
-            if holders.shared == 0 {
-                self.file.file.try_lock_shared()?;
+            if self.cross_process {
+                if holders.shared_os == 0 {
+                    if let Some(file) = holders.file.as_ref() {
+                        file.try_lock_shared()?;
+                    }
+                }
+                holders.shared_os += 1;
             }
             holders.shared += 1;
         }
@@ -148,13 +166,21 @@ impl OutputLock {
             .unwrap_or_else(PoisonError::into_inner);
         if self.exclusive {
             holders.exclusive = false;
-        } else {
-            holders.shared = holders.shared.saturating_sub(1);
-            if holders.shared > 0 {
-                return Ok(());
+            if let Some(file) = holders.file.as_ref() {
+                return file.unlock();
+            }
+            return Ok(());
+        }
+        holders.shared = holders.shared.saturating_sub(1);
+        if self.cross_process {
+            holders.shared_os = holders.shared_os.saturating_sub(1);
+            if holders.shared_os == 0 {
+                if let Some(file) = holders.file.as_ref() {
+                    return file.unlock();
+                }
             }
         }
-        self.file.file.unlock()
+        Ok(())
     }
 }
 
@@ -183,18 +209,31 @@ impl LockPlan {
     }
 
     fn open(&self, shared: bool) -> Result<Vec<OutputLock>> {
-        std::fs::create_dir_all(&self.directory).with_context(|| {
-            format!(
-                "creating action lock directory `{}`",
-                self.directory.display()
-            )
-        })?;
+        self.open_with_mode(shared, true)
+    }
+
+    fn open_in_process_shared(&self) -> Result<Vec<OutputLock>> {
+        self.open_with_mode(true, false)
+    }
+
+    fn open_with_mode(&self, shared: bool, cross_process: bool) -> Result<Vec<OutputLock>> {
+        if cross_process {
+            std::fs::create_dir_all(&self.directory).with_context(|| {
+                format!(
+                    "creating action lock directory `{}`",
+                    self.directory.display()
+                )
+            })?;
+        }
         self.paths
             .iter()
             .map(|(path, exclusive)| {
+                let exclusive = *exclusive && !shared;
+                let cross_process = cross_process || exclusive;
                 Ok(OutputLock {
-                    file: LockFile::open(path)?,
-                    exclusive: *exclusive && !shared,
+                    file: LockFile::open(path, cross_process)?,
+                    exclusive,
+                    cross_process,
                     held: AtomicBool::new(false),
                 })
             })

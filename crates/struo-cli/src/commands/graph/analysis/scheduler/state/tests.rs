@@ -261,10 +261,10 @@ fn restored_outcomes_release_all_repeated_edges_but_not_unfinished_dependencies(
     )
     .unwrap();
     assert_eq!(state.completed, 1);
-    assert_eq!(state.ready.pop().unwrap().1 .0, "pending");
+    assert_eq!(state.ready.pop().unwrap().2 .0, "pending");
     assert!(state.ready.is_empty());
     state.record_completion("pending", outcome()).unwrap();
-    assert_eq!(state.ready.pop().unwrap().1 .0, "root");
+    assert_eq!(state.ready.pop().unwrap().2 .0, "root");
     assert!(state.ready.is_empty());
     let inputs = state.dependency_inputs(&root, &reachable).unwrap();
     assert_eq!(inputs.providers.len(), 2);
@@ -549,7 +549,7 @@ fn an_expansion_updates_state_as_a_rebuild_would() {
         state
             .ready
             .iter()
-            .map(|(depth, Reverse(id))| (*depth, id.clone()))
+            .map(|(_, depth, Reverse(id))| (*depth, id.clone()))
             .collect::<BTreeSet<_>>()
     };
     assert_eq!(state.remaining_deps, rebuilt.remaining_deps);
@@ -585,12 +585,12 @@ fn a_target_starts_without_dependencies_on_roles_it_does_not_wait_for() {
     let mut state =
         BuildState::new(&targets, &reachable, &HashSet::new(), HashMap::new(), waits).unwrap();
     let mut ready =
-        std::iter::from_fn(|| state.ready.pop().map(|(_, id)| id.0)).collect::<Vec<_>>();
+        std::iter::from_fn(|| state.ready.pop().map(|(_, _, id)| id.0)).collect::<Vec<_>>();
     ready.sort();
     assert_eq!(ready, ["slow", "source"]);
 
     state.record_completion("source", outcome()).unwrap();
-    assert_eq!(state.ready.pop().unwrap().1 .0, "compile");
+    assert_eq!(state.ready.pop().unwrap().2 .0, "compile");
     assert!(
         state.ready.is_empty(),
         "the other kind still waits on the gate"
@@ -608,11 +608,80 @@ fn a_target_starts_without_dependencies_on_roles_it_does_not_wait_for() {
 
     state.record_completion("compile", outcome()).unwrap();
     state.record_completion("slow", outcome()).unwrap();
-    assert_eq!(state.ready.pop().unwrap().1 .0, "gate");
+    assert_eq!(state.ready.pop().unwrap().2 .0, "gate");
     state.record_completion("gate", outcome()).unwrap();
-    assert_eq!(state.ready.pop().unwrap().1 .0, "other");
+    assert_eq!(state.ready.pop().unwrap().2 .0, "other");
     assert!(
         state.completed < reachable.len(),
         "the build waits for every target"
     );
+}
+
+#[test]
+fn apply_expansion_computes_exact_diamond_depths_and_ranks_deferred_first() {
+    let mut deferred_target: GraphTarget = serde_json::from_value(serde_json::json!({
+        "label": {"package": "", "name": "expand", "id": "expand"},
+        "kind": "test",
+        "capabilities": []
+    }))
+    .unwrap();
+    deferred_target.deferred = Some(Arc::new(
+        serde_json::from_value(serde_json::json!({
+            "owner": {"package": "", "name": "expand", "id": "expand"},
+            "request": {
+                "key": "k",
+                "after": [],
+                "implementation": "expand",
+                "promises": {"expand": "test"},
+                "args": {}
+            }
+        }))
+        .unwrap(),
+    ));
+    let targets = HashMap::from([
+        (
+            "root".to_string(),
+            target("root", &["long_a", "short"], &[]),
+        ),
+        ("long_a".to_string(), target("long_a", &["long_b"], &[])),
+        ("long_b".to_string(), target("long_b", &["leaf"], &[])),
+        ("short".to_string(), target("short", &["leaf"], &[])),
+        ("leaf".to_string(), target("leaf", &[], &[])),
+        ("expand".to_string(), Arc::new(deferred_target)),
+    ]);
+    let prev_reachable = HashSet::from(["leaf".to_string(), "expand".to_string()]);
+    let mut state = BuildState::new(
+        &targets,
+        &prev_reachable,
+        &prev_reachable,
+        HashMap::new(),
+        Waits::default(),
+    )
+    .unwrap();
+    let next_reachable = targets.keys().cloned().collect::<HashSet<_>>();
+    let changed = vec![
+        "root".to_string(),
+        "long_a".to_string(),
+        "long_b".to_string(),
+        "short".to_string(),
+    ];
+    state
+        .apply_expansion(&targets, &next_reachable, &prev_reachable, &changed, &[])
+        .unwrap();
+
+    assert_eq!(state.critical_depths["root"], 1);
+    assert_eq!(state.critical_depths["long_a"], 2);
+    assert_eq!(state.critical_depths["long_b"], 3);
+    assert_eq!(state.critical_depths["short"], 2);
+    assert_eq!(state.critical_depths["leaf"], 4);
+
+    // Deferred targets pop before regular targets even when regular targets have
+    // a deeper critical path.
+    let first = state.ready.pop().unwrap();
+    let second = state.ready.pop().unwrap();
+    assert!(first.0);
+    assert_eq!(first.2 .0, "expand");
+    assert!(!second.0);
+    assert_eq!(second.2 .0, "leaf");
+    assert_eq!(second.1, 4);
 }

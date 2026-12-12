@@ -96,6 +96,7 @@ async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_t
             &InputLayers::default(),
             &producers,
             &cache,
+            None,
             |_| true
         )
         .await
@@ -116,6 +117,7 @@ async fn intermediate_replacement_cannot_hide_changed_contents_from_historical_t
             &InputLayers::default(),
             &producers,
             &cache,
+            None,
             |_| true,
         )
         .await
@@ -190,6 +192,7 @@ async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies
             &InputLayers::default(),
             &Producers::default(),
             &cache,
+            None,
             |_| true,
         )
         .await
@@ -208,6 +211,7 @@ async fn a_record_stores_only_what_the_target_changed_on_top_of_its_dependencies
             &InputLayers::default(),
             &Producers::default(),
             &cache,
+            None,
             |_| true,
         )
         .await

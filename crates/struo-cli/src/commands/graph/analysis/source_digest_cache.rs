@@ -31,12 +31,20 @@ pub(crate) enum KnownChanges {
     /// Workspace-relative changes since the cache was written, for each
     /// journal that still covers that window.
     Since {
+        position: Option<ChangePosition>,
         sources: Option<BTreeSet<String>>,
         outputs: Option<BTreeSet<String>>,
     },
 }
 
 impl KnownChanges {
+    pub(super) fn position(&self) -> Option<&ChangePosition> {
+        match self {
+            Self::Unknown => None,
+            Self::Since { position, .. } => position.as_ref(),
+        }
+    }
+
     pub(super) fn sources(&self) -> Option<&BTreeSet<String>> {
         match self {
             Self::Unknown => None,
@@ -100,6 +108,11 @@ struct Inner {
     path: PathBuf,
     entries: RwLock<BTreeMap<String, Entry>>,
     output_entries: RwLock<BTreeMap<String, Entry>>,
+    /// In-memory-only regular-file stamps produced by this process, never
+    /// persisted across invocations. Lets post-action validation under an
+    /// exclusive workspace lease avoid re-hashing gigabytes of freshly built
+    /// outputs whose metadata has not yet left the cross-process settle window.
+    session_outputs: RwLock<std::collections::HashMap<String, (SessionStamp, Digest)>>,
     observed_digests: RwLock<BTreeMap<String, Digest>>,
     /// What the watcher says moved since these entries were written.
     known_changes: RwLock<Arc<KnownChanges>>,
@@ -107,6 +120,52 @@ struct Inner {
     /// which window to ask about.
     position: RwLock<Option<ChangePosition>>,
     dirty: AtomicBool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct SessionStamp {
+    len: u64,
+    modified_seconds: u64,
+    modified_nanos: u32,
+    #[cfg(unix)]
+    changed_seconds: i64,
+    #[cfg(unix)]
+    changed_nanos: i64,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    mode: u32,
+}
+
+impl SessionStamp {
+    fn from_metadata(metadata: &std::fs::Metadata) -> Option<Self> {
+        if !cfg!(unix) || !metadata.is_file() || metadata.file_type().is_symlink() {
+            return None;
+        }
+        let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(Self {
+            len: metadata.len(),
+            modified_seconds: modified.as_secs(),
+            modified_nanos: modified.subsec_nanos(),
+            #[cfg(unix)]
+            changed_seconds: std::os::unix::fs::MetadataExt::ctime(metadata),
+            #[cfg(unix)]
+            changed_nanos: std::os::unix::fs::MetadataExt::ctime_nsec(metadata),
+            #[cfg(unix)]
+            device: std::os::unix::fs::MetadataExt::dev(metadata),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(metadata),
+            #[cfg(unix)]
+            mode: std::os::unix::fs::MetadataExt::mode(metadata),
+        })
+    }
+
+    fn of_path(path: &Path) -> Option<Self> {
+        let metadata = std::fs::symlink_metadata(path).ok()?;
+        Self::from_metadata(&metadata)
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -177,6 +236,7 @@ impl SourceDigestCache {
                 path,
                 entries: RwLock::new(entries),
                 output_entries: RwLock::new(output_entries),
+                session_outputs: RwLock::new(std::collections::HashMap::new()),
                 observed_digests: RwLock::new(BTreeMap::new()),
                 known_changes: RwLock::new(Arc::new(KnownChanges::Unknown)),
                 position: RwLock::new(None),
@@ -438,6 +498,53 @@ impl SourceDigestCache {
         self.check_output(workspace, relative, expected, true)
     }
 
+    /// Like [`Self::verify_output`], first checking in-memory stamps for files
+    /// written by this process under an exclusive workspace lease.
+    pub(crate) fn verify_output_in_session(
+        &self,
+        workspace: &Path,
+        relative: &str,
+        expected: Digest,
+    ) -> bool {
+        if let Some(current) = SessionStamp::of_path(&workspace.join(relative)) {
+            let matched = self
+                .inner
+                .session_outputs
+                .read()
+                .expect("session output cache lock poisoned")
+                .get(relative)
+                .is_some_and(|&(stamp, digest)| digest == expected && stamp == current);
+            if matched {
+                return true;
+            }
+        }
+        self.check_output(workspace, relative, expected, true)
+    }
+
+    pub(crate) fn record_session_output(&self, workspace: &Path, relative: &str, digest: Digest) {
+        if let Some(stamp) = SessionStamp::of_path(&workspace.join(relative)) {
+            self.inner
+                .session_outputs
+                .write()
+                .expect("session output cache lock poisoned")
+                .insert(relative.to_owned(), (stamp, digest));
+        }
+    }
+
+    pub(crate) fn invalidate_session_outputs<'a>(&self, paths: impl IntoIterator<Item = &'a str>) {
+        let mut session = self
+            .inner
+            .session_outputs
+            .write()
+            .expect("session output cache lock poisoned");
+        if session.is_empty() {
+            return;
+        }
+        for path in paths {
+            session.remove(path);
+        }
+    }
+
     fn check_output(
         &self,
         workspace: &Path,
@@ -486,6 +593,37 @@ impl SourceDigestCache {
             tree: described.tree,
             linked: false,
         });
+        if let Some(ref e) = entry {
+            if e.tree.is_none() && cfg!(unix) {
+                let fp = &e.fingerprint;
+                let stamp = SessionStamp {
+                    len: fp.len,
+                    modified_seconds: fp.modified_seconds,
+                    modified_nanos: fp.modified_nanos,
+                    #[cfg(unix)]
+                    changed_seconds: fp.changed_seconds,
+                    #[cfg(unix)]
+                    changed_nanos: fp.changed_nanos,
+                    #[cfg(unix)]
+                    device: fp.device,
+                    #[cfg(unix)]
+                    inode: fp.inode,
+                    #[cfg(unix)]
+                    mode: fp.mode,
+                };
+                self.inner
+                    .session_outputs
+                    .write()
+                    .expect("session output cache lock poisoned")
+                    .insert(relative.to_owned(), (stamp, digest));
+            }
+        } else {
+            self.inner
+                .session_outputs
+                .write()
+                .expect("session output cache lock poisoned")
+                .remove(relative);
+        }
         let mut entries = self
             .inner
             .output_entries
@@ -555,21 +693,30 @@ fn describe_output(workspace: &Path, relative: &str) -> Option<DescribedOutput> 
     })
 }
 
-impl Drop for Inner {
-    fn drop(&mut self) {
-        if !self.dirty.load(Ordering::Relaxed) {
+impl SourceDigestCache {
+    pub(in crate::commands::graph) fn flush(&self) {
+        self.inner.flush();
+    }
+}
+
+impl Inner {
+    fn flush(&self) {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
         let Ok(entries) = self.entries.read() else {
+            self.dirty.store(true, Ordering::Release);
             return;
         };
         let Ok(output_entries) = self.output_entries.read() else {
+            self.dirty.store(true, Ordering::Release);
             return;
         };
         let Some(parent) = self.path.parent() else {
             return;
         };
         let Ok(position) = self.position.read() else {
+            self.dirty.store(true, Ordering::Release);
             return;
         };
         let cache = CacheFileRef {
@@ -582,6 +729,12 @@ impl Drop for Inner {
             return;
         };
         let _ = temporary.persist(&self.path);
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 

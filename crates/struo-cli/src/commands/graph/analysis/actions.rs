@@ -1162,7 +1162,12 @@ async fn run_declared_action(run: DeclaredActionRun<'_>) -> Result<DeclaredActio
     for placed in struo_core::toolchain_placements(&action)? {
         let context = context.clone();
         let attempt = if cacheable {
-            run_cacheable_declared_action(context, placed.clone(), &declared).await
+            Box::pin(run_cacheable_declared_action(
+                context,
+                placed.clone(),
+                &declared,
+            ))
+            .await
         } else {
             let restored_outputs = preparation::restore(&context, &declared).await?;
             run_uncacheable_declared_action(context, placed.clone(), &declared, artifact_paths)
@@ -1435,12 +1440,41 @@ fn record_producer(
     });
 }
 
-async fn resolve_cacheable_declared_action(
-    context: &DeclaredActionContext<'_>,
-    action: &Action,
-    declared: &DeclaredAction,
-) -> Result<(struo_core::Outcome, pending_outputs::Restoration)> {
-    if matches!(action, Action::FetchResponse { .. }) {
+type ResolveActionFuture<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<(struo_core::Outcome, pending_outputs::Restoration)>,
+            > + Send
+            + 'a,
+    >,
+>;
+
+fn resolve_fetch_response_action<'a>(
+    context: &'a DeclaredActionContext<'a>,
+    action: &'a Action,
+) -> ResolveActionFuture<'a> {
+    Box::pin(async move {
+        if matches!(
+            action,
+            Action::FetchResponse {
+                cache_only: false,
+                ..
+            }
+        ) {
+            if let Some(result) =
+                struo_core::lookup_retained_observation(action, context.cache).await?
+            {
+                context.claim_worker().await;
+                return Ok((
+                    struo_core::Outcome {
+                        action: action.digest(),
+                        result,
+                        cache: struo_core::CacheState::Hit,
+                    },
+                    pending_outputs::Restoration::default(),
+                ));
+            }
+        }
         super::window::yield_for_network();
         let resources = context.producers.executors(context.resources)?;
         context
@@ -1458,7 +1492,17 @@ async fn resolve_cacheable_declared_action(
         if let Some(cache) = context.source_digest_cache {
             cache.record_outputs(&outcome.result, context.workspace);
         }
-        return Ok((outcome, pending_outputs::Restoration::default()));
+        Ok((outcome, pending_outputs::Restoration::default()))
+    })
+}
+
+async fn resolve_cacheable_declared_action(
+    context: &DeclaredActionContext<'_>,
+    action: &Action,
+    declared: &DeclaredAction,
+) -> Result<(struo_core::Outcome, pending_outputs::Restoration)> {
+    if matches!(action, Action::FetchResponse { .. }) {
+        return resolve_fetch_response_action(context, action).await;
     }
     // clean_paths and create_dirs model the command's own filesystem
     // setup, so they must only run when the command actually executes.
@@ -1494,6 +1538,22 @@ async fn resolve_cacheable_declared_action(
         context
             .producers
             .ensure_memory_admission(context.resources, action.resource_request())?;
+    }
+    context.producers.invalidate_verified_outputs(
+        declared
+            .outputs
+            .iter()
+            .chain(&declared.clean_paths)
+            .map(String::as_str),
+    );
+    if let Some(cache) = context.source_digest_cache {
+        cache.invalidate_session_outputs(
+            declared
+                .outputs
+                .iter()
+                .chain(&declared.clean_paths)
+                .map(String::as_str),
+        );
     }
     let outcome = recovery::with_action_lock_and_permit(
         context.workspace,
@@ -1626,17 +1686,32 @@ async fn reusable_result(
     context: &DeclaredActionContext<'_>,
     key: &Digest,
 ) -> struo_cas::Result<Option<ActionResult>> {
-    let Some(hit) = context.cache.lookup_action_result(key).await? else {
+    let Some(hit) = context.cache.lookup_action_result_lazy(key).await? else {
         return Ok(None);
     };
-    let available = hit.blobs_available
-        || action_result_blobs_present(
+    let available = if hit.blobs_available {
+        true
+    } else if hit.remote_unchecked && hit.result.exit_code == 0 {
+        // Remote outputs are verified and recovered lazily via `ProducerRegistry`
+        // if evicted, while non-empty stdout/stderr streams must be readable now.
+        let empty = Digest::of_bytes(b"");
+        let mut streams_present = true;
+        for digest in hit.result.stdout.iter().chain(hit.result.stderr.iter()) {
+            if *digest != empty && !context.cache.has_blob(digest).await? {
+                streams_present = false;
+                break;
+            }
+        }
+        streams_present
+    } else {
+        action_result_blobs_present(
             &hit.result,
             context.workspace,
             context.cache,
             context.source_digest_cache,
         )
-        .await?;
+        .await?
+    };
     Ok(available.then_some(hit.result))
 }
 
@@ -1695,6 +1770,7 @@ async fn execute_declared_cache_miss(
     declared: &DeclaredAction,
     lease: struo_core::ExecutionPermit,
 ) -> Result<struo_core::Outcome> {
+    context.cache.cancel_unclaimed_prefetches();
     let started = std::time::Instant::now();
     preparation::setup(context, action, declared, &lease).await?;
     let setup_ms = started.elapsed().as_millis();

@@ -193,7 +193,7 @@ pub(super) async fn load(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn store(
+pub(super) fn store_blocking(
     workspace: &Path,
     target: &str,
     sandbox: SandboxMode,
@@ -211,7 +211,7 @@ pub(super) async fn store(
         .filter(|host| host.answers.is_complete())
         .zip(std::env::current_dir().ok())
     else {
-        clear(workspace, target, sandbox, configuration_path_suffix).await;
+        clear_blocking(workspace, target, sandbox, configuration_path_suffix);
         return;
     };
     let Some(executable_fingerprint) = executable_fingerprint() else {
@@ -241,7 +241,7 @@ pub(super) async fn store(
             target,
             "host path fingerprint failed; build receipt not stored"
         );
-        clear(workspace, target, sandbox, configuration_path_suffix).await;
+        clear_blocking(workspace, target, sandbox, configuration_path_suffix);
         return;
     };
     let receipt = BuildReceipt {
@@ -278,14 +278,37 @@ pub(super) async fn store(
         position: snapshot.position.clone(),
         record: record.clone(),
     };
-    if let Err(error) = write_receipt(
+    if let Err(error) = write_receipt_blocking(
         &receipt_path(workspace, target, sandbox, configuration_path_suffix),
         &receipt,
-    )
-    .await
-    {
+    ) {
         tracing::debug!(%error, target, "failed to persist build receipt");
     }
+}
+
+fn clear_blocking(
+    workspace: &Path,
+    target: &str,
+    sandbox: SandboxMode,
+    configuration_path_suffix: &str,
+) {
+    let path = receipt_path(workspace, target, sandbox, configuration_path_suffix);
+    if let Err(error) = std::fs::remove_file(&path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::debug!(%error, target, "failed to clear build receipt");
+        }
+    }
+}
+
+fn write_receipt_blocking(path: &Path, receipt: &BuildReceipt) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .expect("build receipt path always has a parent");
+    std::fs::create_dir_all(parent)?;
+    let temporary = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&temporary, serde_json::to_vec(receipt)?)?;
+    std::fs::rename(temporary, path)?;
+    Ok(())
 }
 
 /// How often a receipt hit records its actions as used. Far finer than the
@@ -564,6 +587,29 @@ mod tests {
     use super::*;
 
     const TEST_CONFIGURATION_PATH_SUFFIX: &str = "";
+
+    #[allow(clippy::too_many_arguments, clippy::unused_async)]
+    async fn store(
+        workspace: &Path,
+        target: &str,
+        sandbox: SandboxMode,
+        configuration_path_suffix: &str,
+        configuration_digest: Digest,
+        snapshot: &ChangeSnapshot,
+        observations: Observations<'_>,
+        record: &CapabilityRunRecord,
+    ) {
+        store_blocking(
+            workspace,
+            target,
+            sandbox,
+            configuration_path_suffix,
+            configuration_digest,
+            snapshot,
+            observations,
+            record,
+        );
+    }
 
     fn test_configuration_digest() -> Digest {
         Digest::of_bytes(b"test-configuration")

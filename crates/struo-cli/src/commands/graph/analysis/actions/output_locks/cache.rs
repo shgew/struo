@@ -36,6 +36,23 @@ impl LockPlanCache {
         workspace: &Path,
         outputs: &BTreeMap<String, Digest>,
     ) -> Result<Vec<OutputLock>> {
+        self.open_shared_with_mode(workspace, outputs, true)
+    }
+
+    pub(in crate::commands::graph::analysis::actions) fn open_shared_in_process(
+        &self,
+        workspace: &Path,
+        outputs: &BTreeMap<String, Digest>,
+    ) -> Result<Vec<OutputLock>> {
+        self.open_shared_with_mode(workspace, outputs, false)
+    }
+
+    fn open_shared_with_mode(
+        &self,
+        workspace: &Path,
+        outputs: &BTreeMap<String, Digest>,
+        cross_process: bool,
+    ) -> Result<Vec<OutputLock>> {
         let mut key = blake3::Hasher::new();
         for bytes in std::iter::once(workspace.as_os_str().as_encoded_bytes())
             .chain(outputs.keys().map(String::as_bytes))
@@ -53,14 +70,22 @@ impl LockPlanCache {
             .cloned();
         if let Some(cached) = cached {
             tracing::trace!("reused output lock plan");
-            return cached.plan.open(true);
+            return if cross_process {
+                cached.plan.open(true)
+            } else {
+                cached.plan.open_in_process_shared()
+            };
         }
         let plan = LockPlan::new(
             workspace,
             Digest::of_bytes(b"output-validation"),
             outputs.keys().map(String::as_str),
         )?;
-        let locks = plan.open(true)?;
+        let locks = if cross_process {
+            plan.open(true)?
+        } else {
+            plan.open_in_process_shared()?
+        };
         let bytes = plan.storage_bytes() + size_of::<CachedPlan>() + 2 * size_of::<usize>();
         let previous = {
             let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);

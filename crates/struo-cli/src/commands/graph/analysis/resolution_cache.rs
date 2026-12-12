@@ -54,17 +54,91 @@ struct StoredRef<'a> {
     record: &'a ResolutionRecord,
 }
 
+#[derive(Deserialize)]
+struct StoredMeta {
+    schema: String,
+    key: String,
+    position: ChangePosition,
+    seed_key: String,
+    record: ResolutionRecord,
+}
+
+#[derive(Serialize)]
+struct StoredMetaRef<'a> {
+    schema: &'static str,
+    key: &'a str,
+    position: &'a ChangePosition,
+    seed_key: &'a str,
+    record: &'a ResolutionRecord,
+}
+
 pub struct ResolutionCache {
     path: PathBuf,
+    meta_path: PathBuf,
     enabled: bool,
 }
 
 impl ResolutionCache {
     pub fn open(workspace: &Path) -> Self {
+        let dir = workspace.join(".struo");
         Self {
-            path: workspace.join(".struo").join("resolution.json"),
+            path: dir.join("resolution.json"),
+            meta_path: dir.join("resolution.meta.json"),
             enabled: enabled(),
         }
+    }
+
+    /// The stored derivation metadata and settled-graph seed key, avoiding
+    /// decoding the derived graph itself when the settled graph can be reused
+    /// directly.
+    pub fn reuse_metadata(
+        &self,
+        analyzer: &AnalysisEngine,
+        workspace: &Path,
+        key: &str,
+        changes: &KnownChanges,
+    ) -> Option<(ResolutionRecord, String)> {
+        if !self.enabled {
+            return None;
+        }
+        let sources = changes.sources()?;
+        let resources = struo_frontend::analysis::analysis_resource_pool();
+        let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
+        let file = std::fs::File::open(&self.meta_path).ok()?;
+        if file.metadata().ok()?.len() > MAX_BYTES {
+            return None;
+        }
+        let mut text = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut text).ok()?;
+        let stored: StoredMeta = serde_json::from_slice(&text).ok()?;
+        drop(text);
+        if stored.schema != SCHEMA
+            || stored.key != key
+            || stored.seed_key.is_empty()
+            || changes
+                .position()
+                .is_some_and(|expected| &stored.position != expected)
+        {
+            return None;
+        }
+        if stored.record.touched_by(sources) {
+            tracing::debug!("workspace manifests moved; deriving the graph again");
+            return None;
+        }
+        let unchanged = unchanged_workspace(changes);
+        if let Err(stale) = analyzer.validate_observations(
+            workspace,
+            &stored.record.observations,
+            CommandPolicy::TrustDeclaredInputs,
+            &unchanged,
+        ) {
+            tracing::debug!(
+                stale = %stale,
+                "graph derivation no longer describes the host"
+            );
+            return None;
+        }
+        Some((stored.record, stored.seed_key))
     }
 
     /// The stored graph, when it was derived from the same question and nothing
@@ -105,7 +179,12 @@ impl ResolutionCache {
         file.take(MAX_BYTES + 1).read_to_end(&mut text).ok()?;
         let stored: Stored = serde_json::from_slice(&text).ok()?;
         drop(text);
-        if stored.schema != SCHEMA || stored.key != key {
+        if stored.schema != SCHEMA
+            || stored.key != key
+            || changes
+                .position()
+                .is_some_and(|expected| &stored.position != expected)
+        {
             return None;
         }
         if stored.record.touched_by(sources) {
@@ -114,11 +193,12 @@ impl ResolutionCache {
         }
         // Re-running the resolver's own commands is the entire cost this
         // avoids, so they are settled by the program rather than by the answer.
+        let unchanged = unchanged_workspace(changes);
         if let Err(stale) = analyzer.validate_observations(
             workspace,
             &stored.record.observations,
             CommandPolicy::TrustDeclaredInputs,
-            &struo_frontend::analysis::UnchangedWorkspace::Unknown,
+            &unchanged,
         ) {
             tracing::debug!(
                 stale = %stale,
@@ -135,12 +215,24 @@ impl ResolutionCache {
     ///
     /// Without a position there is no window for a later invocation to ask
     /// about, so nothing is written: a record no one can check is dead weight.
+    #[cfg(test)]
     pub fn store(
         &self,
         key: &str,
         position: Option<&ChangePosition>,
         graph: &[GraphTarget],
         record: &ResolutionRecord,
+    ) {
+        self.store_with_seed_key(key, position, graph, record, None);
+    }
+
+    pub fn store_with_seed_key(
+        &self,
+        key: &str,
+        position: Option<&ChangePosition>,
+        graph: &[GraphTarget],
+        record: &ResolutionRecord,
+        seed_key: Option<&str>,
     ) {
         let (true, Some(position)) = (self.enabled, position) else {
             return;
@@ -169,6 +261,24 @@ impl ResolutionCache {
                 .is_ok_and(|metadata| metadata.len() <= MAX_BYTES)
             {
                 let _ = temporary.persist(&self.path);
+            }
+        }
+        if let Some(seed_key) = seed_key {
+            let meta = StoredMetaRef {
+                schema: SCHEMA,
+                key,
+                position,
+                seed_key,
+                record,
+            };
+            if let Ok(temporary) = super::cache_record::stage_json(parent, &meta) {
+                if temporary
+                    .as_file()
+                    .metadata()
+                    .is_ok_and(|metadata| metadata.len() <= MAX_BYTES)
+                {
+                    let _ = temporary.persist(&self.meta_path);
+                }
             }
         }
     }
@@ -200,6 +310,17 @@ pub fn key(
     part(configuration.to_hex().as_bytes());
     part(&serde_json::to_vec(seeds).ok()?);
     Some(Digest::of_bytes(&bytes).to_hex())
+}
+
+fn unchanged_workspace(changes: &KnownChanges) -> struo_frontend::analysis::UnchangedWorkspace {
+    match (changes.sources(), changes.outputs()) {
+        (Some(sources), Some(outputs)) => {
+            let mut paths = sources.clone();
+            paths.extend(outputs.iter().cloned());
+            struo_frontend::analysis::UnchangedWorkspace::Except(paths)
+        }
+        _ => struo_frontend::analysis::UnchangedWorkspace::Unknown,
+    }
 }
 
 /// Turn off reusing derived graphs, to confirm a graph came from the workspace

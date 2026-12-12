@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
+use struo_cas::CacheProvider;
 use struo_frontend::analysis::{AnalysisEngine, CommandPolicy, Observation, UnchangedWorkspace};
 use struo_frontend::GraphTarget;
 
@@ -41,7 +42,14 @@ pub(in crate::commands::graph::analysis) fn settled(
         .ok_or("this checkout cannot share one")
         .and_then(|slot| {
             let (snapshot, text) = slot.read()?;
-            let (graph, _) = validate(engine, workspace, snapshot, Producers::Awaited, false)?;
+            let (graph, _) = validate(
+                engine,
+                workspace,
+                snapshot,
+                Producers::Awaited,
+                false,
+                &UnchangedWorkspace::Unknown,
+            )?;
             if let Some(local) = key(engine, workspace, seed) {
                 slot.adopt(workspace, text, &local);
             }
@@ -67,6 +75,189 @@ pub(in crate::commands::graph::analysis) fn settled(
     }
 }
 
+/// Result of attempting to load a settled graph alongside eager remote action
+/// bundle prefetching.
+pub(in crate::commands::graph::analysis) struct SettledGraphLoad {
+    pub(in crate::commands::graph::analysis) graph: Option<Vec<GraphTarget>>,
+    pub(in crate::commands::graph::analysis) slot_remote_key: Option<struo_cas::Digest>,
+    pub(in crate::commands::graph::analysis) prefetched_bundle: usize,
+}
+
+/// Deterministic remote action-bundle key derived from the settled-graph slot
+/// key and the requested root target ID so a fresh checkout can prefetch the
+/// bundle and its output blobs in parallel with loading the settled graph.
+pub(in crate::commands::graph::analysis) fn action_bundle_key_for_slot(
+    slot_remote_key: &struo_cas::Digest,
+    root_id: &str,
+) -> struo_cas::Digest {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"struo.action-bundle.v2\0");
+    hasher.update(slot_remote_key.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(root_id.as_bytes());
+    struo_cas::Digest::from_bytes(*hasher.finalize().as_bytes())
+}
+
+/// Like [`settled`], also checking the remote cache tier when no local settled
+/// graph is stored yet, and overlapping remote action-bundle + output-blob
+/// prefetching for `prefetch_roots` with the settled-graph fetch.
+#[allow(clippy::too_many_lines)]
+pub(in crate::commands::graph::analysis) async fn settled_with_cache(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    cache: &CacheProvider,
+    seed: &[GraphTarget],
+    prefetch_roots: &[String],
+) -> SettledGraphLoad {
+    if !seed.iter().any(|target| target.deferred.is_some()) {
+        return SettledGraphLoad {
+            graph: None,
+            slot_remote_key: None,
+            prefetched_bundle: 0,
+        };
+    }
+    let reason = match read_settled(engine, workspace, seed) {
+        Ok(graph) => {
+            return SettledGraphLoad {
+                graph: Some(graph),
+                slot_remote_key: None,
+                prefetched_bundle: 0,
+            };
+        }
+        Err(reason) => reason,
+    };
+    let Some(slot) = shared::Slot::open(engine, workspace, cache.root(), seed) else {
+        tracing::debug!(
+            reason,
+            shared = "this checkout cannot share one",
+            "settled graph is not reusable; resolving the graph again"
+        );
+        return SettledGraphLoad {
+            graph: None,
+            slot_remote_key: None,
+            prefetched_bundle: 0,
+        };
+    };
+    let slot_remote_key = Some(slot.remote_key());
+    let local_shared = slot.read().and_then(|(snapshot, text)| {
+        let (graph, _) = validate(
+            engine,
+            workspace,
+            snapshot,
+            Producers::Awaited,
+            false,
+            &UnchangedWorkspace::Unknown,
+        )?;
+        if let Some(local) = key(engine, workspace, seed) {
+            slot.adopt(workspace, text, &local);
+        }
+        Ok(graph)
+    });
+    if let Ok(graph) = local_shared {
+        tracing::debug!(
+            reason,
+            targets = graph.len(),
+            "reused the settled graph another checkout shared"
+        );
+        return SettledGraphLoad {
+            graph: Some(graph),
+            slot_remote_key,
+            prefetched_bundle: 0,
+        };
+    }
+    let shared_err = local_shared.unwrap_err();
+    if cache.has_remote() {
+        let remote_key = slot.remote_key();
+        let staging_dir = workspace.join(".struo/out");
+        let strip_header = Some(struo_core::file_blob_prefetch_header());
+        let bundle_prefetch = async {
+            let mut total = 0usize;
+            for root_id in prefetch_roots.iter().take(4) {
+                let bundle_key = action_bundle_key_for_slot(&remote_key, root_id);
+                total += cache
+                    .prefetch_action_bundle_with_outputs(
+                        &bundle_key,
+                        Some(staging_dir.clone()),
+                        strip_header,
+                    )
+                    .await
+                    .unwrap_or(0);
+            }
+            total
+        };
+        let (graph, prefetched_bundle) = tokio::join!(
+            read_remote_settled(engine, workspace, cache, seed, &slot),
+            bundle_prefetch,
+        );
+        if let Some(graph) = graph {
+            tracing::debug!(
+                reason,
+                targets = graph.len(),
+                "reused the settled graph from remote cache"
+            );
+            return SettledGraphLoad {
+                graph: Some(graph),
+                slot_remote_key,
+                prefetched_bundle,
+            };
+        }
+        tracing::debug!(
+            reason,
+            shared = shared_err,
+            "settled graph is not reusable; resolving the graph again"
+        );
+        return SettledGraphLoad {
+            graph: None,
+            slot_remote_key,
+            prefetched_bundle,
+        };
+    }
+    tracing::debug!(
+        reason,
+        shared = shared_err,
+        "settled graph is not reusable; resolving the graph again"
+    );
+    SettledGraphLoad {
+        graph: None,
+        slot_remote_key,
+        prefetched_bundle: 0,
+    }
+}
+
+async fn read_remote_settled(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    cache: &CacheProvider,
+    seed: &[GraphTarget],
+    slot: &shared::Slot,
+) -> Option<Vec<GraphTarget>> {
+    let hit = cache
+        .lookup_action_result_lazy(&slot.remote_key())
+        .await
+        .ok()??;
+    let blob = hit.result.stdout?;
+    let folded = cache.get_blob(&blob).await.ok()?;
+    let resources = struo_frontend::analysis::analysis_resource_pool();
+    let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
+    let (snapshot, text) = slot.decode_remote_folded(&folded).ok()?;
+    let (graph, _) = validate(
+        engine,
+        workspace,
+        snapshot,
+        Producers::Awaited,
+        false,
+        &UnchangedWorkspace::Unknown,
+    )
+    .ok()?;
+    let local_key = key(engine, workspace, seed);
+    let slot_bg = slot.clone();
+    let workspace_bg = workspace.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        slot_bg.adopt_remote(&workspace_bg, folded, text, local_key.as_deref());
+    });
+    Some(graph)
+}
+
 /// Whether the targets whose outputs a resolution read have run in the
 /// workspace that reads its record.
 #[derive(Clone, Copy, PartialEq)]
@@ -80,6 +271,19 @@ enum Producers {
     Awaited,
 }
 
+/// Read the workspace's own settled graph directly from a precomputed seed key,
+/// avoiding decoding the derived graph when it will not be needed.
+pub(in crate::commands::graph::analysis) fn settled_by_key(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    key: &str,
+    unchanged: &UnchangedWorkspace,
+) -> Option<Vec<GraphTarget>> {
+    read(engine, workspace, super::SETTLED, key, false, unchanged)
+        .map(|(graph, _)| graph)
+        .ok()
+}
+
 /// The stored settled graph, or the first reason it no longer answers `seed`.
 fn read_settled(
     engine: &AnalysisEngine,
@@ -87,7 +291,15 @@ fn read_settled(
     seed: &[GraphTarget],
 ) -> Result<Vec<GraphTarget>, &'static str> {
     let key = key(engine, workspace, seed).ok_or("stored graph settled another derivation")?;
-    read(engine, workspace, super::SETTLED, &key, false).map(|(graph, _)| graph)
+    read(
+        engine,
+        workspace,
+        super::SETTLED,
+        &key,
+        false,
+        &UnchangedWorkspace::Unknown,
+    )
+    .map(|(graph, _)| graph)
 }
 
 /// The graph and evidence an earlier build of the derivation `key` stored with
@@ -99,7 +311,15 @@ pub(super) fn prior(
     workspace: &Path,
     key: &str,
 ) -> Option<(Vec<GraphTarget>, Evidence)> {
-    read(engine, workspace, super::PARTIAL, key, true).ok()
+    read(
+        engine,
+        workspace,
+        super::PARTIAL,
+        key,
+        true,
+        &UnchangedWorkspace::Unknown,
+    )
+    .ok()
 }
 
 /// Whether the workspace stores partial progress of a derivation other than
@@ -129,7 +349,9 @@ fn read(
     name: &str,
     key: &str,
     partial: bool,
+    unchanged: &UnchangedWorkspace,
 ) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
+    let started = std::time::Instant::now();
     let resources = struo_frontend::analysis::analysis_resource_pool();
     let _permit = resources
         .try_reserve_memory(MEMORY_BYTES)
@@ -150,8 +372,10 @@ fn read(
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut text)
         .map_err(|_| "stored graph is unreadable")?;
+    let read_ms = started.elapsed().as_millis();
     let snapshot: Snapshot =
         serde_json::from_slice(&text).map_err(|_| "stored graph is unreadable")?;
+    let parse_ms = started.elapsed().as_millis() - read_ms;
     drop(text);
     if snapshot.schema != SCHEMA {
         return Err("stored graph has another schema");
@@ -159,17 +383,35 @@ fn read(
     if snapshot.key != key {
         return Err("stored graph settled another derivation");
     }
-    validate(engine, workspace, snapshot, Producers::Ran, partial)
+    let result = validate(
+        engine,
+        workspace,
+        snapshot,
+        Producers::Ran,
+        partial,
+        unchanged,
+    );
+    tracing::debug!(
+        name,
+        read_ms,
+        parse_ms,
+        validate_ms = started.elapsed().as_millis() - read_ms - parse_ms,
+        ok = result.is_ok(),
+        "read stored deferred graph"
+    );
+    result
 }
 
 /// The graph `snapshot` holds, or the first reason it does not describe
 /// `workspace` as it is now.
+#[allow(clippy::too_many_lines)]
 fn validate(
     engine: &AnalysisEngine,
     workspace: &Path,
     snapshot: Snapshot,
     producers: Producers,
     partial: bool,
+    unchanged: &UnchangedWorkspace,
 ) -> Result<(Vec<GraphTarget>, Evidence), &'static str> {
     if snapshot.schema != SCHEMA {
         return Err("stored graph has another schema");
@@ -215,15 +457,15 @@ fn validate(
             return Err("producer sources changed");
         }
     }
-    for observations in std::iter::once(
-        snapshot
-            .evidence
-            .resolution
-            .as_ref()
-            .ok_or("stored graph has no resolution evidence")?,
-    )
-    .chain(&snapshot.evidence.observations)
-    {
+    let resolution_obs = snapshot
+        .evidence
+        .resolution
+        .as_ref()
+        .ok_or("stored graph has no resolution evidence")?;
+    let all_observations: Vec<&_> = std::iter::once(resolution_obs)
+        .chain(&snapshot.evidence.observations)
+        .collect();
+    for observations in &all_observations {
         if observations
             .entries()
             .iter()
@@ -231,28 +473,100 @@ fn validate(
         {
             return Err("resolution observed a command");
         }
-        let asked;
-        let observations = if awaited.is_empty() {
-            observations
-        } else {
-            asked = observations
-                .retaining(|entry| !entry.path().is_some_and(|path| awaited.holds(path)));
-            &asked
-        };
-        if let Some(stale) = engine.first_stale_observation(
-            workspace,
-            observations,
-            CommandPolicy::TrustDeclaredInputs,
-            &UnchangedWorkspace::Unknown,
-        ) {
-            tracing::debug!(%stale, "stored graph observation no longer holds");
-            return Err("host observations changed");
-        }
     }
-    if !engine
-        .validate_graph_awaiting(workspace, &graph, &|source| awaited.produces(source))
-        .is_empty()
-    {
+    let changed_paths = match unchanged {
+        UnchangedWorkspace::Except(changed) => Some(changed),
+        UnchangedWorkspace::Unknown => None,
+    };
+    let (obs_err, graph_invalid) = std::thread::scope(|scope| {
+        let validate_handle = scope.spawn(|| {
+            !engine
+                .validate_graph_awaiting_changes(
+                    workspace,
+                    &graph,
+                    &|source| awaited.produces(source),
+                    changed_paths,
+                )
+                .is_empty()
+        });
+        let worker_count = struo_frontend::analysis::analysis_resource_pool()
+            .limits()
+            .cpu_slots
+            .clamp(1, 8)
+            .min(all_observations.len().max(1));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let stale_found = std::sync::Mutex::new(None::<String>);
+        let obs_ref = &all_observations;
+        let next_ref = &next;
+        let stale_ref = &stale_found;
+        let awaited_ref = &awaited;
+        if worker_count > 1 && all_observations.len() > 4 {
+            std::thread::scope(|obs_scope| {
+                for _ in 0..worker_count {
+                    obs_scope.spawn(move || loop {
+                        if stale_ref.lock().expect("stale lock poisoned").is_some() {
+                            return;
+                        }
+                        let idx = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(observations) = obs_ref.get(idx) else {
+                            return;
+                        };
+                        let asked;
+                        let observations = if awaited_ref.is_empty() {
+                            *observations
+                        } else {
+                            asked = observations.retaining(|entry| {
+                                !entry.path().is_some_and(|path| awaited_ref.holds(path))
+                            });
+                            &asked
+                        };
+                        if let Some(stale) = engine.first_stale_observation_serial(
+                            workspace,
+                            observations,
+                            CommandPolicy::TrustDeclaredInputs,
+                            unchanged,
+                        ) {
+                            let mut slot = stale_ref.lock().expect("stale lock poisoned");
+                            if slot.is_none() {
+                                *slot = Some(stale);
+                            }
+                            return;
+                        }
+                    });
+                }
+            });
+        } else {
+            for observations in &all_observations {
+                let asked;
+                let observations = if awaited.is_empty() {
+                    *observations
+                } else {
+                    asked = observations
+                        .retaining(|entry| !entry.path().is_some_and(|path| awaited.holds(path)));
+                    &asked
+                };
+                if let Some(stale) = engine.first_stale_observation(
+                    workspace,
+                    observations,
+                    CommandPolicy::TrustDeclaredInputs,
+                    unchanged,
+                ) {
+                    *stale_found.lock().expect("stale lock poisoned") = Some(stale);
+                    break;
+                }
+            }
+        }
+        let stale = stale_found.into_inner().expect("stale lock poisoned");
+        let graph_invalid = validate_handle
+            .join()
+            .expect("graph validation thread panicked");
+        (stale, graph_invalid)
+    });
+    if let Some(stale) = obs_err {
+        tracing::debug!(%stale, "stored graph observation no longer holds");
+        return Err("host observations changed");
+    }
+    if graph_invalid {
         return Err("stored graph no longer validates");
     }
     Ok((graph, snapshot.evidence))

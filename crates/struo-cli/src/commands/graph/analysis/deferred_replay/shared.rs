@@ -20,6 +20,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use struo_cas::Digest;
 use struo_frontend::analysis::AnalysisEngine;
 use struo_frontend::GraphTarget;
 
@@ -36,9 +37,11 @@ const SCHEMA: &str = "struo.shared-deferred-graph.v1";
 const RETAINED: usize = 16;
 
 /// Where one derivation's shared snapshot lives.
+#[derive(Clone)]
 pub(super) struct Slot {
     path: PathBuf,
     key: String,
+    remote_key_hex: String,
     workspace: Spellings,
 }
 
@@ -70,6 +73,19 @@ impl Slot {
             SCHEMA,
             &identity,
         )?;
+        let remote_identity = format!(
+            "struo-remote:{}:{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        let remote_engine_key = engine.analysis_key(
+            &blank,
+            Path::new(spellings::WORKSPACE),
+            &[],
+            &BTreeMap::new(),
+            SCHEMA,
+            &remote_identity,
+        )?;
         let mut graph = seed.iter().collect::<Vec<_>>();
         graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
         let encoded = serde_json::to_vec(&CachedGraph::encode(graph)).ok()?;
@@ -78,6 +94,10 @@ impl Slot {
         hasher.update(engine_key.as_bytes());
         hasher.update(&folded);
         let key = hasher.finalize().to_hex().to_string();
+        let mut remote_hasher = blake3::Hasher::new();
+        remote_hasher.update(remote_engine_key.as_bytes());
+        remote_hasher.update(&folded);
+        let remote_key_hex = remote_hasher.finalize().to_hex().to_string();
         let (shard, rest) = key.split_at(2);
         Some(Self {
             path: cache_root
@@ -85,25 +105,50 @@ impl Slot {
                 .join(shard)
                 .join(format!("{rest}.json.zst")),
             key,
+            remote_key_hex,
             workspace,
         })
     }
 
+    /// Remote cache key for this derivation's folded settled graph.
+    pub(super) fn remote_key(&self) -> Digest {
+        Digest::of_bytes(format!("{SCHEMA}\0{}", self.remote_key_hex).as_bytes())
+    }
+
     /// Store `snapshot`, the serialized record this workspace keeps under
-    /// the name `local`, for other checkouts.
-    pub(super) fn store(&self, snapshot: &[u8], local: &str) {
+    /// the name `local`, for other checkouts. Returns the remote key and
+    /// folded payload when the snapshot can be shared across checkouts.
+    pub(super) fn store(&self, snapshot: &[u8], local: &str) -> Option<(Digest, Vec<u8>)> {
+        let Some(folded) = self.workspace.fold(snapshot) else {
+            tracing::debug!("settled graph names its checkout; keeping it to this workspace");
+            return None;
+        };
+        let mut local_folded = folded.clone();
+        if let Err(error) = rename(&mut local_folded, local, &self.key)
+            .context("settled graph does not start with its name")
+        {
+            tracing::debug!(%error, "could not share the settled graph");
+            return None;
+        }
+        self.store_folded(&local_folded);
+        let mut remote_folded = folded;
+        if let Err(error) = rename(&mut remote_folded, local, &self.remote_key_hex)
+            .context("settled graph does not start with its name")
+        {
+            tracing::debug!(%error, "could not prepare remote settled graph");
+            return None;
+        }
+        Some((self.remote_key(), remote_folded))
+    }
+
+    /// Persist an already-folded shared snapshot under the local cache store.
+    pub(super) fn store_folded(&self, folded: &[u8]) {
         let result = (|| -> Result<()> {
-            let Some(mut folded) = self.workspace.fold(snapshot) else {
-                tracing::debug!("settled graph names its checkout; keeping it to this workspace");
-                return Ok(());
-            };
-            rename(&mut folded, local, &self.key)
-                .context("settled graph does not start with its name")?;
             let directory = self.path.parent().context("slot has no directory")?;
             std::fs::create_dir_all(directory)?;
             let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
             let mut encoder = zstd::Encoder::new(temporary.as_file_mut(), 3)?;
-            encoder.write_all(&folded)?;
+            encoder.write_all(folded)?;
             encoder.finish()?;
             temporary.persist(&self.path)?;
             prune(directory.parent().context("slot has no store")?, &self.path);
@@ -111,6 +156,55 @@ impl Slot {
         })();
         if let Err(error) = result {
             tracing::debug!(%error, "could not share the settled graph");
+        }
+    }
+
+    /// Decode an already-folded shared snapshot into this workspace's paths.
+    pub(super) fn decode_folded(&self, folded: &[u8]) -> Result<(Snapshot, Vec<u8>), &'static str> {
+        self.decode_folded_with_key(folded, &self.key)
+    }
+
+    /// Decode a remote folded snapshot keyed by this slot's portable remote key.
+    pub(super) fn decode_remote_folded(
+        &self,
+        folded: &[u8],
+    ) -> Result<(Snapshot, Vec<u8>), &'static str> {
+        self.decode_folded_with_key(folded, &self.remote_key_hex)
+    }
+
+    fn decode_folded_with_key(
+        &self,
+        folded: &[u8],
+        expected_key: &str,
+    ) -> Result<(Snapshot, Vec<u8>), &'static str> {
+        if folded.len() as u64 > MAX_BYTES {
+            return Err("shared graph exceeds its size limit");
+        }
+        let text = self.workspace.unfold(folded);
+        let snapshot: Snapshot =
+            serde_json::from_slice(&text).map_err(|_| "shared graph is unreadable")?;
+        if snapshot.key != expected_key {
+            return Err("shared graph settled another derivation");
+        }
+        Ok((snapshot, text))
+    }
+
+    /// Store a remote-keyed folded snapshot into the local shared cache and
+    /// optionally adopt its unfolded record into `workspace`.
+    pub(super) fn adopt_remote(
+        &self,
+        workspace: &Path,
+        mut folded: Vec<u8>,
+        mut text: Vec<u8>,
+        local: Option<&str>,
+    ) {
+        if rename(&mut folded, &self.remote_key_hex, &self.key).is_some() {
+            self.store_folded(&folded);
+        }
+        if let Some(local) = local {
+            if rename(&mut text, &self.remote_key_hex, &self.key).is_some() {
+                self.adopt(workspace, text, local);
+            }
         }
     }
 
@@ -129,16 +223,7 @@ impl Slot {
             .take(MAX_BYTES + 1)
             .read_to_end(&mut folded)
             .map_err(|_| "shared graph is unreadable")?;
-        if folded.len() as u64 > MAX_BYTES {
-            return Err("shared graph exceeds its size limit");
-        }
-        let text = self.workspace.unfold(&folded);
-        let snapshot: Snapshot =
-            serde_json::from_slice(&text).map_err(|_| "shared graph is unreadable")?;
-        if snapshot.key != self.key {
-            return Err("shared graph settled another derivation");
-        }
-        Ok((snapshot, text))
+        self.decode_folded(&folded)
     }
 
     /// Keep `text`, a record `read` returned that describes `workspace`, as

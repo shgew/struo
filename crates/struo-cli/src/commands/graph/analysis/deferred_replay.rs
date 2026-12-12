@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use struo_cas::Digest;
+use struo_cas::{ActionResult, CacheProvider, Digest};
 use struo_frontend::analysis::{
     AnalysisEngine, AnalysisObservations, DeclaredAction, DeclaredActionOperation,
 };
@@ -16,7 +16,39 @@ use super::{analysis_memo::current_executable_identity, BuildOutcome};
 mod reader;
 mod shared;
 pub(crate) use reader::replay;
-pub(super) use reader::settled;
+pub(super) use reader::{
+    action_bundle_key_for_slot, settled_by_key, settled_with_cache, SettledGraphLoad,
+};
+
+pub(super) fn seed_key(
+    engine: &AnalysisEngine,
+    workspace: &Path,
+    graph: &[GraphTarget],
+) -> Option<String> {
+    key(engine, workspace, graph)
+}
+
+/// Publish a folded settled graph to the remote cache tier, best-effort.
+pub(super) async fn publish_remote(cache: CacheProvider, key: Digest, folded: Vec<u8>) {
+    if !cache.has_remote() {
+        return;
+    }
+    let result = async {
+        let blob = cache.put_blob(&folded).await?;
+        let record = ActionResult {
+            exit_code: 0,
+            stdout: Some(blob),
+            stderr: None,
+            outputs: BTreeMap::new(),
+        };
+        cache.put_action_result(&key, &record).await?;
+        Ok::<_, struo_cas::Error>(())
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::debug!(%error, "could not publish shared settled graph to remote cache");
+    }
+}
 
 const SCHEMA: &str = "struo.deferred-graph.v4";
 /// The settled graph read-only commands replay.
@@ -228,15 +260,17 @@ impl ReplayState {
         }
     }
 
-    pub(super) fn store(&self, workspace: &Path, targets: &HashMap<String, Arc<GraphTarget>>) {
+    pub(super) fn store(
+        &self,
+        workspace: &Path,
+        targets: &HashMap<String, Arc<GraphTarget>>,
+    ) -> Option<(Digest, Vec<u8>)> {
         if targets.values().any(|target| target.deferred.is_some()) {
-            return;
+            return None;
         }
         let evidence = self.evidence.lock().expect("definition evidence lock");
-        let Some(evidence) = evidence.as_ref() else {
-            return;
-        };
-        self.write(workspace, targets.values().map(Arc::as_ref), evidence);
+        let evidence = evidence.as_ref()?;
+        self.write(workspace, targets.values().map(Arc::as_ref), evidence)
     }
 
     /// Store what this build settled when some targets are still deferred, by
@@ -249,21 +283,19 @@ impl ReplayState {
         engine: &AnalysisEngine,
         workspace: &Path,
         targets: &HashMap<String, Arc<GraphTarget>>,
-    ) {
+    ) -> Option<(Digest, Vec<u8>)> {
         if !targets.values().any(|target| target.deferred.is_some()) {
-            return;
+            return None;
         }
         let evidence = self.evidence.lock().expect("definition evidence lock");
-        let Some(current) = evidence.as_ref() else {
-            return;
-        };
+        let current = evidence.as_ref()?;
         let mut graph = targets
             .values()
             .map(|target| (target.label.id.as_str(), target.as_ref()))
             .collect::<BTreeMap<_, _>>();
         let prior = reader::prior(engine, workspace, &self.key);
         if prior.is_none() && reader::stores_other(workspace, &self.key) {
-            return;
+            return None;
         }
         let mut merged = None;
         if let Some((settled, earlier)) = &prior {
@@ -271,7 +303,7 @@ impl ReplayState {
                 match graph.get(target.label.id.as_str()) {
                     Some(own) if own.deferred.is_none() => {
                         if target.deferred.is_none() && *own != target {
-                            return;
+                            return None;
                         }
                     }
                     Some(_) if target.deferred.is_some() => {}
@@ -280,16 +312,14 @@ impl ReplayState {
                     }
                 }
             }
-            let Some(evidence) = current.joined(earlier) else {
-                return;
-            };
+            let evidence = current.joined(earlier)?;
             merged = Some(evidence);
         }
         self.write(
             workspace,
             graph.into_values(),
             merged.as_ref().unwrap_or(current),
-        );
+        )
     }
 
     fn write<'a>(
@@ -297,7 +327,7 @@ impl ReplayState {
         workspace: &Path,
         targets: impl Iterator<Item = &'a GraphTarget>,
         evidence: &Evidence,
-    ) {
+    ) -> Option<(Digest, Vec<u8>)> {
         #[derive(Serialize)]
         struct SnapshotRef<'a> {
             schema: &'static str,
@@ -308,19 +338,13 @@ impl ReplayState {
         }
 
         let resources = struo_frontend::analysis::analysis_resource_pool();
-        let Some(_permit) = resources.try_reserve_memory(MEMORY_BYTES) else {
-            return;
-        };
+        let _permit = resources.try_reserve_memory(MEMORY_BYTES)?;
         let loading = self.loading.lock().expect("definition loading lock");
-        let Some(loading) = loading.as_ref() else {
-            return;
-        };
+        let loading = loading.as_ref()?;
         if loading.validate_current().is_err() {
-            return;
+            return None;
         }
-        if evidence.resolution.is_none() {
-            return;
-        }
+        evidence.resolution.as_ref()?;
         let mut graph = targets.collect::<Vec<_>>();
         graph.sort_by(|a, b| a.label.id.cmp(&b.label.id));
         // Only a settled graph answers a query or another checkout.
@@ -332,7 +356,7 @@ impl ReplayState {
             graph: CachedGraph::encode(graph),
             evidence,
         };
-        let result = (|| -> anyhow::Result<()> {
+        let result = (|| -> anyhow::Result<Option<(Digest, Vec<u8>)>> {
             let directory = workspace.join(".struo");
             let temporary = super::cache_record::stage_json(&directory, &record)?;
             anyhow::ensure!(
@@ -344,13 +368,17 @@ impl ReplayState {
             if complete {
                 let _ = std::fs::remove_file(directory.join(PARTIAL));
                 if let Some(shared) = &self.shared {
-                    shared.store(&std::fs::read(path)?, &self.key);
+                    return Ok(shared.store(&std::fs::read(path)?, &self.key));
                 }
             }
-            Ok(())
+            Ok(None)
         })();
-        if let Err(error) = result {
-            tracing::debug!(%error, "could not persist deferred graph replay");
+        match result {
+            Ok(published) => published,
+            Err(error) => {
+                tracing::debug!(%error, "could not persist deferred graph replay");
+                None
+            }
         }
     }
 }

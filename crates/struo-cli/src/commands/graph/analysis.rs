@@ -93,6 +93,7 @@ pub(super) fn known_changes(
         return KnownChanges::Unknown;
     }
     KnownChanges::Since {
+        position: Some(recorded_at.clone()),
         sources: snapshot
             .source_changes
             .as_ref()
@@ -257,6 +258,11 @@ pub(super) struct BuildSession {
     /// What produced each output this session saw, so a deferred output the
     /// cache lost can be produced again.
     producers: Producers,
+    /// Shared settled-graph remote key when the workspace has deferred targets,
+    /// used to match early action-bundle prefetches and publications.
+    slot_remote_key: Option<Digest>,
+    /// Number of action results already prefetched during workspace load.
+    early_prefetched_bundle: usize,
 }
 
 struct Resolution {
@@ -329,10 +335,34 @@ impl BuildSession {
         resolved: &ResolvedConfiguration,
         changes: &KnownChanges,
     ) -> Result<Self> {
+        Self::load_workspace_with_configuration_for_targets(
+            workspace,
+            cache,
+            sandbox,
+            resolved,
+            changes,
+            &[],
+        )
+        .await
+    }
+
+    pub(super) async fn load_workspace_with_configuration_for_targets(
+        workspace: &Path,
+        cache: &CacheProvider,
+        sandbox: SandboxMode,
+        resolved: &ResolvedConfiguration,
+        changes: &KnownChanges,
+        prefetch_roots: &[String],
+    ) -> Result<Self> {
         // Loading runs no action, so the records it validates one after
         // another can share what each confirmed about the workspace.
         struo_frontend::WorkspaceReading::scope(Box::pin(Self::load_in_one_reading(
-            workspace, cache, sandbox, resolved, changes,
+            workspace,
+            cache,
+            sandbox,
+            resolved,
+            changes,
+            prefetch_roots,
         )))
         .await
     }
@@ -344,6 +374,7 @@ impl BuildSession {
         sandbox: SandboxMode,
         resolved: &ResolvedConfiguration,
         changes: &KnownChanges,
+        prefetch_roots: &[String],
     ) -> Result<Self> {
         if resolved.discovery.is_present() {
             return Self::new_with_options_with_configuration(
@@ -362,6 +393,7 @@ impl BuildSession {
             .context("loading workspace")?;
         let target_kinds = workspace_targets
             .iter()
+            .chain(resolved.native_deferred_targets.iter())
             .map(|target| target.kind.clone())
             .collect::<BTreeSet<_>>();
         let selection = resolved.reusable_build_selection(workspace)?;
@@ -380,6 +412,7 @@ impl BuildSession {
             .with_configuration(resolved.configuration.clone(), resolved.path_suffix.clone()),
         }
         .with_loading_inputs(Some(loading.clone()));
+        analyzer.warm_compiled_in_background();
         let resolution_cache = ResolutionCache::open(workspace);
         let resolution_key = analysis_memo::current_executable_identity().and_then(|identity| {
             resolution_cache::key(
@@ -393,43 +426,140 @@ impl BuildSession {
                 ],
             )
         });
-        let reused = selection
-            .map(|selection| (selection.graph.clone(), selection.record.clone()))
-            .or_else(|| {
-                resolution_key
-                    .as_deref()
-                    .and_then(|key| {
-                        resolution_cache.reuse_recorded(&analyzer, workspace, key, changes)
-                    })
-                    .filter(|(_, record)| record.loading.is_some())
-            });
-        let (graph, derivation, loading, resolution_observations, bare_builds) =
-            if let Some((graph, record)) = reused {
-                (
-                    graph,
-                    selection.map(|_| record.clone()),
-                    record.loading.context("missing cached loading evidence")?,
-                    record.observations,
-                    record.bare_builds,
-                )
-            } else {
-                // Resolvers may prepare state that loading records read.
-                struo_frontend::WorkspaceReading::forget();
-                let (graph, record) = analyzer
-                    .load_graph_workspace_from_seeds_recorded(
-                        workspace,
-                        workspace_targets,
-                        resolved.native_deferred_targets.clone(),
+        let direct_settled = if selection.is_none() {
+            resolution_key.as_deref().and_then(|key| {
+                let (record, seed_key) =
+                    resolution_cache.reuse_metadata(&analyzer, workspace, key, changes)?;
+                if record.loading.is_none() || !record.bare_builds.is_empty() {
+                    return None;
+                }
+                let settled_unchanged = match (changes.sources(), changes.outputs()) {
+                    (Some(sources), Some(outputs)) => {
+                        let mut paths = sources.clone();
+                        paths.extend(outputs.iter().cloned());
+                        struo_frontend::analysis::UnchangedWorkspace::Except(paths)
+                    }
+                    _ => struo_frontend::analysis::UnchangedWorkspace::Unknown,
+                };
+                let settled = deferred_replay::settled_by_key(
+                    &analyzer,
+                    workspace,
+                    &seed_key,
+                    &settled_unchanged,
+                )?;
+                tracing::debug!(targets = settled.len(), "reused the settled graph");
+                Some((settled, record))
+            })
+        } else {
+            None
+        };
+        let (
+            graph,
+            seed,
+            derivation,
+            loading,
+            resolution_observations,
+            bare_builds,
+            slot_remote_key,
+            early_prefetched_bundle,
+        ) = if let Some((settled, record)) = direct_settled {
+            let loading = record.loading.context("missing cached loading evidence")?;
+            analyzer.retain_resolver_observations(&record.observations);
+            (
+                settled,
+                None,
+                None,
+                loading,
+                record.observations,
+                record.bare_builds,
+                None,
+                0,
+            )
+        } else {
+            let reused = selection
+                .map(|selection| (selection.graph.clone(), selection.record.clone()))
+                .or_else(|| {
+                    resolution_key
+                        .as_deref()
+                        .and_then(|key| {
+                            resolution_cache.reuse_recorded(&analyzer, workspace, key, changes)
+                        })
+                        .filter(|(_, record)| record.loading.is_some())
+                });
+            let (graph, derivation, loading, resolution_observations, bare_builds) =
+                if let Some((graph, record)) = reused {
+                    (
+                        graph,
+                        selection.map(|_| record.clone()),
+                        record.loading.context("missing cached loading evidence")?,
+                        record.observations,
+                        record.bare_builds,
                     )
-                    .context("loading graph")?;
-                let loading = record
-                    .loading
-                    .clone()
-                    .context("missing graph loading evidence")?;
-                let observations = record.observations.clone();
-                let bare_builds = record.bare_builds.clone();
-                (graph, Some(record), loading, observations, bare_builds)
+                } else {
+                    // Resolvers may prepare state that loading records read.
+                    struo_frontend::WorkspaceReading::forget();
+                    let (graph, record) = analyzer
+                        .load_graph_workspace_from_seeds_recorded(
+                            workspace,
+                            workspace_targets,
+                            resolved.native_deferred_targets.clone(),
+                        )
+                        .context("loading graph")?;
+                    let loading = record
+                        .loading
+                        .clone()
+                        .context("missing graph loading evidence")?;
+                    let observations = record.observations.clone();
+                    let bare_builds = record.bare_builds.clone();
+                    (graph, Some(record), loading, observations, bare_builds)
+                };
+            analyzer.retain_resolver_observations(&resolution_observations);
+            // A build whose manifests, lockfiles, and observed host state are the
+            // ones the graph last settled under needs none of the rounds that
+            // settled it. Bare builds rewrite targets before they resolve, so they
+            // keep the derived graph.
+            if !bare_builds.is_empty() {
+                tracing::debug!(
+                    owners = bare_builds.len(),
+                    "bare builds rewrite targets; resolving the graph again"
+                );
+            }
+            let settled_load = if bare_builds.is_empty() {
+                Box::pin(deferred_replay::settled_with_cache(
+                    &analyzer,
+                    workspace,
+                    cache,
+                    &graph,
+                    prefetch_roots,
+                ))
+                .await
+            } else {
+                deferred_replay::SettledGraphLoad {
+                    graph: None,
+                    slot_remote_key: None,
+                    prefetched_bundle: 0,
+                }
             };
+            let slot_remote_key = settled_load.slot_remote_key;
+            let early_prefetched_bundle = settled_load.prefetched_bundle;
+            let (graph, seed) = match settled_load.graph {
+                Some(settled) => {
+                    tracing::debug!(targets = settled.len(), "reused the settled graph");
+                    (settled, Some(graph))
+                }
+                None => (graph, None),
+            };
+            (
+                graph,
+                seed,
+                derivation,
+                loading,
+                resolution_observations,
+                bare_builds,
+                slot_remote_key,
+                early_prefetched_bundle,
+            )
+        };
         let admission = selection
             .map_or_else(
                 crate::commands::test_schedule::DiscoveryHandoff::default,
@@ -439,34 +569,14 @@ impl BuildSession {
                 &struo_frontend::analysis::analysis_resource_pool(),
                 &loading,
             )?;
-        analyzer.retain_resolver_observations(&resolution_observations);
-        // A build whose manifests, lockfiles, and observed host state are the
-        // ones the graph last settled under needs none of the rounds that
-        // settled it. Bare builds rewrite targets before they resolve, so they
-        // keep the derived graph.
-        if !bare_builds.is_empty() {
-            tracing::debug!(
-                owners = bare_builds.len(),
-                "bare builds rewrite targets; resolving the graph again"
-            );
-        }
-        let (graph, seed) = match bare_builds
-            .is_empty()
-            .then(|| deferred_replay::settled(&analyzer, workspace, Some(cache.root()), &graph))
-            .flatten()
-        {
-            Some(settled) => {
-                tracing::debug!(targets = settled.len(), "reused the settled graph");
-                (settled, Some(graph))
-            }
-            None => (graph, None),
-        };
         let resolved_tools = resolve_graph_tools(workspace, &graph).await?;
         let analyzer = analyzer.with_tool_cache(
             resolved_tools.paths.clone(),
             resolved_tools.commands.clone(),
         );
         let mut session = Self::new_with_analyzer(workspace, cache, graph, analyzer, sandbox);
+        session.slot_remote_key = slot_remote_key;
+        session.early_prefetched_bundle = early_prefetched_bundle;
         session.producers.set_discovery_admission(admission);
         session.record_loading(loading);
         if let Some(replay) = &session.replay {
@@ -659,11 +769,39 @@ impl BuildSession {
         analyzer: AnalysisEngine,
         sandbox: SandboxMode,
     ) -> Self {
-        let module_source_digest = Digest::of_bytes(analyzer.module_source().as_bytes());
         let sets = analyzer.transitive_sets();
-        let (source_digest_cache, digest_position) =
-            SourceDigestCache::open_with_position(workspace);
-        let replay = deferred_replay::ReplayState::new(&analyzer, workspace, cache.root(), &graph);
+        let (
+            module_source_digest,
+            (source_digest_cache, digest_position),
+            analysis_memo,
+            (mut target_outcomes, outcomes_position),
+            replay,
+        ) = std::thread::scope(|scope| {
+            let module_source = analyzer.module_source().as_bytes();
+            let digest_handle = scope.spawn(move || Digest::of_bytes(module_source));
+            let sdc_handle = scope.spawn(|| SourceDigestCache::open_with_position(workspace));
+            let memo_sets = sets.clone();
+            let cache_root = cache.root();
+            let memo_handle = scope.spawn(|| AnalysisMemo::open(workspace, memo_sets, cache_root));
+            let outcomes_sets = sets.clone();
+            let outcomes_handle = scope.spawn(move || {
+                TargetOutcomes::open_unverified(workspace, "build", sandbox, "", outcomes_sets)
+            });
+            let replay =
+                deferred_replay::ReplayState::new(&analyzer, workspace, cache_root, &graph);
+            (
+                digest_handle.join().expect("module digest thread panicked"),
+                sdc_handle
+                    .join()
+                    .expect("source digest cache thread panicked"),
+                memo_handle.join().expect("analysis memo thread panicked"),
+                outcomes_handle
+                    .join()
+                    .expect("target outcomes thread panicked"),
+                replay,
+            )
+        });
+        target_outcomes.validate_position(outcomes_position.as_ref(), digest_position.as_ref());
         Self {
             workspace: workspace.to_path_buf(),
             cache: cache.clone(),
@@ -689,25 +827,20 @@ impl BuildSession {
             cached_tool_commands: Arc::from([]),
             resources: struo_frontend::analysis::analysis_resource_pool(),
             source_digest_cache,
-            analysis_memo: AnalysisMemo::open(workspace, sets.clone(), cache.root()),
+            analysis_memo,
             resolution: None,
             bare_builds: BTreeMap::new(),
             unchanged: Arc::new(UnchangedWorkspace::Unknown),
             changes: Arc::new(KnownChanges::Unknown),
-            target_outcomes: Arc::new(TargetOutcomes::open(
-                workspace,
-                "build",
-                sandbox,
-                "",
-                digest_position.as_ref(),
-                sets,
-            )),
+            target_outcomes: Arc::new(target_outcomes),
             uncached_work: AtomicBool::new(false),
             sandbox,
             output_observer: None,
             event_bus: None,
             suppressed_target_lifecycle: Arc::new(HashSet::new()),
             producers: Producers::default(),
+            slot_remote_key: None,
+            early_prefetched_bundle: 0,
         }
     }
 
@@ -859,6 +992,10 @@ impl BuildSession {
         self.target_outcomes.save(position);
     }
 
+    pub(super) fn flush_source_digest_cache(&self) {
+        self.source_digest_cache.flush();
+    }
+
     pub(super) fn performed_uncached_work(&self) -> bool {
         self.uncached_work.load(Ordering::Relaxed)
     }
@@ -897,7 +1034,10 @@ impl BuildSession {
                 .map(|target| target.as_ref().clone())
                 .collect()
         });
-        resolution.cache.store(key, position, &graph, record);
+        let seed_key = deferred_replay::seed_key(&self.analyzer, &self.workspace, &graph);
+        resolution
+            .cache
+            .store_with_seed_key(key, position, &graph, record, seed_key.as_deref());
     }
 
     pub(super) fn target(&self, target_id: &str) -> Result<&GraphTarget> {
@@ -986,12 +1126,95 @@ impl BuildSession {
             reachable = reachable.len(),
             "building graph target through Starlark analysis"
         );
+        let prefetched_bundle = if self.early_prefetched_bundle > 0 {
+            self.early_prefetched_bundle
+        } else if self.cache.has_remote() {
+            let staging_dir = Some(self.workspace.join(".struo/out"));
+            let strip_header = Some(struo_core::file_blob_prefetch_header());
+            if let Some(slot_key) = self.slot_remote_key {
+                let bundle_key =
+                    deferred_replay::action_bundle_key_for_slot(&slot_key, &target.label.id);
+                self.cache
+                    .prefetch_action_bundle_with_outputs(&bundle_key, staging_dir, strip_header)
+                    .await
+                    .unwrap_or(0)
+            } else if let Some(bundle_key) =
+                self.settled_action_bundle_key(&target.label.id, &reachable)
+            {
+                self.cache
+                    .prefetch_action_bundle_with_outputs(&bundle_key, staging_dir, strip_header)
+                    .await
+                    .unwrap_or(0)
+            } else {
+                0
+            }
+        } else {
+            0
+        };
         let outcome = self.build_reachable(&target.label.id, &reachable).await?;
-        materialize_cached_outputs(&outcome, self.repair())
-            .await
-            .with_context(|| format!("materializing outputs for {}", target.label.id))?;
+        let (materialized, ()) = tokio::join!(
+            materialize_cached_outputs(&outcome, self.repair()),
+            self.cache.flush_pending_mirrors(),
+        );
+        materialized.with_context(|| format!("materializing outputs for {}", target.label.id))?;
+        if self.cache.has_remote()
+            && (prefetched_bundle == 0 || self.uncached_work.load(Ordering::Relaxed))
+        {
+            let prefetch_blobs = materialized_output_blobs(&outcome);
+            if let Some(slot_key) = self.slot_remote_key {
+                let bundle_key =
+                    deferred_replay::action_bundle_key_for_slot(&slot_key, &target.label.id);
+                let _ = self
+                    .cache
+                    .publish_action_bundle(&bundle_key, &prefetch_blobs)
+                    .await;
+            } else if let Ok(settled_reachable) = self.reachable_analysis_targets(&target) {
+                if let Some(bundle_key) =
+                    self.settled_action_bundle_key(&target.label.id, &settled_reachable)
+                {
+                    let _ = self
+                        .cache
+                        .publish_action_bundle(&bundle_key, &prefetch_blobs)
+                        .await;
+                }
+            }
+        }
+        self.cache.flush_pending_mirrors().await;
         self.persist_graph_tool_cache();
         Ok(Some(outcome))
+    }
+
+    fn settled_action_bundle_key(
+        &self,
+        root_id: &str,
+        reachable: &HashSet<String>,
+    ) -> Option<Digest> {
+        let targets = self.graph_targets();
+        let mut entries = Vec::with_capacity(reachable.len());
+        for id in reachable {
+            let target = targets.get(id)?;
+            if target.deferred.is_some() {
+                return None;
+            }
+            entries.push((id.as_str(), target.kind.as_str()));
+        }
+        entries.sort_unstable();
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"struo.action-bundle.v1\0");
+        hasher.update(root_id.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(self.analyzer.module_source().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(std::env::consts::OS.as_bytes());
+        hasher.update(b"/");
+        hasher.update(std::env::consts::ARCH.as_bytes());
+        for (id, kind) in entries {
+            hasher.update(b"\0");
+            hasher.update(id.as_bytes());
+            hasher.update(b":");
+            hasher.update(kind.as_bytes());
+        }
+        Some(Digest::from_bytes(*hasher.finalize().as_bytes()))
     }
 
     /// Returns a boxed future intentionally because the concrete future
@@ -1446,6 +1669,7 @@ impl BuildSession {
             expansion_budget: self.expansion_budget.clone(),
             replay: self.replay.clone(),
             pipeline: None,
+            pending_outcomes: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -1537,6 +1761,31 @@ async fn intermediate_outputs_cached(
 /// Results whose paths overlap another's restore in order, since a later one
 /// replaces part of an earlier one. The rest touch disjoint paths and restore
 /// concurrently, bounded by how many actions may run at once.
+fn materialized_output_blobs(outcome: &BuildOutcome) -> Vec<Digest> {
+    if outcome.cache_keys.is_empty() {
+        return outcome
+            .available_inputs
+            .values()
+            .map(|input| input.blob_digest)
+            .collect();
+    }
+    let mut blobs: Vec<Digest> = outcome
+        .result
+        .outputs
+        .iter()
+        .filter(|(path, _)| !outcome.intermediate_outputs.contains(*path))
+        .map(|(_, digest)| *digest)
+        .collect();
+    for result in &outcome.cached_results {
+        for (path, digest) in &result.outputs {
+            if !outcome.intermediate_outputs.contains(path) {
+                blobs.push(*digest);
+            }
+        }
+    }
+    blobs
+}
+
 async fn materialize_cached_outputs(outcome: &BuildOutcome, repair: Repair<'_>) -> Result<()> {
     if outcome.cache_keys.is_empty() {
         // Actionless workspace roots select their dependency outputs. Inputs
@@ -1564,6 +1813,17 @@ async fn materialize_cached_outputs(outcome: &BuildOutcome, repair: Repair<'_>) 
 /// Cloned once per spawned build task. Every field is a handle or an
 /// `Arc`, so a clone is a few refcount bumps rather than a deep copy of
 /// the analyzer or the cache.
+pub(super) struct PendingTargetOutcome {
+    pub target: Arc<GraphTarget>,
+    pub analysis_key: String,
+    pub providers: Vec<SharedProvider>,
+    pub providers_by_role: BTreeMap<String, Vec<SharedProvider>>,
+    pub observations: struo_frontend::analysis::AnalysisObservations,
+    pub declared_inputs: struo_frontend::analysis::DeclaredInputs,
+    pub early_dependency_inputs: BTreeMap<String, AvailableInput>,
+    pub outcome: BuildOutcome,
+}
+
 #[derive(Clone)]
 struct BuildContext {
     pub workspace: PathBuf,
@@ -1597,6 +1857,7 @@ struct BuildContext {
     pub expansion_budget: Arc<Mutex<scheduler::ExpansionBudget>>,
     pub replay: Option<Arc<deferred_replay::ReplayState>>,
     pub pipeline: Option<Arc<pipeline::Pipeline>>,
+    pub pending_outcomes: Arc<Mutex<Vec<PendingTargetOutcome>>>,
 }
 
 impl BuildContext {
@@ -1713,6 +1974,7 @@ async fn build_one(
         expansion_budget: _,
         replay,
         pipeline,
+        pending_outcomes,
     } = context;
     let DependencyInputs {
         providers,
@@ -1767,6 +2029,7 @@ async fn build_one(
                 &input_layers,
                 &producers,
                 &cache,
+                Some(&source_digest_cache),
                 |observations| {
                     if let Some(replay) = &replay {
                         replay.observe(&target_id, observations, &[]);
@@ -1847,6 +2110,8 @@ async fn build_one(
     let analysis_target = Arc::clone(&target);
     let analysis_workspace = workspace.clone();
     let memo_key = analysis_key.clone();
+    let pending_providers = (reuse_target_outcomes && early_dependencies)
+        .then(|| (providers.clone(), providers_by_role.clone()));
     let planner = analyzer.clone();
     let analysis = tokio::task::spawn_blocking(move || {
         analyze_with_memo(
@@ -1935,21 +2200,35 @@ async fn build_one(
         declared_inputs =
             struo_frontend::analysis::DeclaredInputs::concat([declared_inputs, discovered.into()]);
     }
-    if let Some(key) = analysis_key
-        .as_deref()
-        .map(|key| target_outcomes::key(key, &action_digests, &available_inputs))
-        .filter(|_| reuse_target_outcomes)
-    {
-        if !requires_action_replay && discovered_complete && !early_dependencies {
-            target_outcomes.record_with_inputs(
-                &target,
-                key,
-                &observations,
-                &declared_inputs,
-                &available_inputs,
-                &outcome,
-                &resources,
-            );
+    if let Some(analysis_key_str) = analysis_key.as_deref().filter(|_| reuse_target_outcomes) {
+        if !requires_action_replay && discovered_complete {
+            if !early_dependencies {
+                let key =
+                    target_outcomes::key(analysis_key_str, &action_digests, &available_inputs);
+                target_outcomes.record_with_inputs(
+                    &target,
+                    key,
+                    &observations,
+                    &declared_inputs,
+                    &available_inputs,
+                    &outcome,
+                    &resources,
+                );
+            } else if let Some((providers, providers_by_role)) = pending_providers {
+                pending_outcomes
+                    .lock()
+                    .expect("pending target outcomes lock poisoned")
+                    .push(PendingTargetOutcome {
+                        target: Arc::clone(&target),
+                        analysis_key: analysis_key_str.to_owned(),
+                        providers,
+                        providers_by_role,
+                        observations,
+                        declared_inputs,
+                        early_dependency_inputs: available_inputs,
+                        outcome: outcome.clone(),
+                    });
+            }
         }
     }
     if publish_lifecycle {

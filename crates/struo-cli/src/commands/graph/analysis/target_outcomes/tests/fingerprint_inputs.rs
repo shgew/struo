@@ -46,6 +46,7 @@ async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks()
             &InputLayers::default(),
             &producers,
             &cache,
+            None,
             |_| true,
         )
         .await
@@ -59,6 +60,7 @@ async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks()
             &InputLayers::default(),
             &Producers::default(),
             &cache,
+            None,
             |_| true,
         )
         .await
@@ -72,6 +74,7 @@ async fn historical_target_outcome_cannot_bypass_fingerprint_dependency_checks()
             &InputLayers::default(),
             &producers,
             &cache,
+            None,
             |_| true,
         )
         .await

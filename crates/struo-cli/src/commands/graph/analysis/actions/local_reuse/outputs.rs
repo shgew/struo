@@ -15,10 +15,21 @@ pub(in crate::commands::graph::analysis::actions) async fn complete(
     expected: struo_cas::Digest,
 ) -> Result<()> {
     if uncompressed_capture(context, action, declared)? {
-        result
-            .outputs
-            .extend(capture_uncompressed(context, declared, lease).await?);
-        return super::validate_inputs(context, declared, expected, lease).await;
+        let capture = async {
+            if completed_outputs::enabled(context, action, declared) {
+                completed_outputs::capture_uncompressed(context, declared, result, lease).await
+            } else {
+                let captured =
+                    capture_uncompressed(context, declared, &result.outputs, lease).await?;
+                result.outputs.extend(captured);
+                Ok(())
+            }
+        };
+        let ((), ()) = tokio::try_join!(
+            capture,
+            super::validate_inputs(context, declared, expected, lease),
+        )?;
+        return Ok(());
     }
     super::validate_inputs(context, declared, expected, lease).await?;
     if let Some(state) = &declared.local_state {
@@ -77,14 +88,14 @@ pub(in crate::commands::graph::analysis::actions) fn uncompressed_capture(
                 ..
             }
         )
-        && struo_core::Executor::resolve(action)? == struo_core::Executor::Local
-        && !completed_outputs::enabled(context, action, declared))
+        && struo_core::Executor::resolve(action)? == struo_core::Executor::Local)
 }
 
-/// Store regular-file outputs uncompressed; anything else is captured.
+/// Store regular-file outputs via the fast local path; anything else is captured.
 async fn capture_uncompressed(
     context: &DeclaredActionContext<'_>,
     declared: &struo_frontend::analysis::DeclaredAction,
+    existing: &BTreeMap<String, struo_cas::Digest>,
     lease: &struo_core::ExecutionPermit,
 ) -> Result<BTreeMap<String, struo_cas::Digest>> {
     let outputs = declared
@@ -94,6 +105,9 @@ async fn capture_uncompressed(
         .collect::<Result<Vec<_>>>()?;
     let mut digests = BTreeMap::new();
     for path in &outputs {
+        if existing.contains_key(path.as_str()) {
+            continue;
+        }
         let Some(digest) = struo_core::capture_output_file_uncompressed(
             path,
             context.workspace,

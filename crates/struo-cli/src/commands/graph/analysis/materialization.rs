@@ -47,14 +47,6 @@ pub(super) fn independent_paths<'a>(
     self::paths::independent_members(workspace, paths, candidates)
 }
 
-pub(super) fn creation_conflicts(
-    workspace: &Path,
-    created: &str,
-    pending: &std::collections::BTreeSet<String>,
-) -> bool {
-    paths::creation_conflicts(workspace, created, pending)
-}
-
 pub(super) async fn restore_recovering(results: &[ActionResult], repair: Repair<'_>) -> Result<()> {
     window::restore_recovering(results, repair).await
 }

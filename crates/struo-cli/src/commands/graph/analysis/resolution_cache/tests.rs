@@ -56,6 +56,7 @@ fn a_stored_graph_round_trips_and_is_invalidated_by_manifest_changes() {
     let workspace = tempfile::TempDir::new().unwrap();
     let cache = super::ResolutionCache {
         path: workspace.path().join(".struo/resolution.json"),
+        meta_path: workspace.path().join(".struo/resolution.meta.json"),
         enabled: true,
     };
     let position = crate::commands::change_tracker::ChangePosition {
@@ -82,6 +83,7 @@ fn a_stored_graph_round_trips_and_is_invalidated_by_manifest_changes() {
     cache.store("graph-key", Some(&position), &graph, &record);
     let analyzer = struo_frontend::analysis::AnalysisEngine::from_source("").unwrap();
     let changes = |sources| super::KnownChanges::Since {
+        position: Some(position.clone()),
         sources: Some(sources),
         outputs: Some(BTreeSet::new()),
     };
@@ -120,6 +122,7 @@ fn graph_reuse_needs_source_history_but_not_output_history() {
     let workspace = tempfile::TempDir::new().unwrap();
     let cache = super::ResolutionCache {
         path: workspace.path().join(".struo/resolution.json"),
+        meta_path: workspace.path().join(".struo/resolution.meta.json"),
         enabled: true,
     };
     let position = ChangePosition {

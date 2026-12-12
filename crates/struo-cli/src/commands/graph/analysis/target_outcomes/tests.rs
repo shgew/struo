@@ -84,6 +84,7 @@ fn inputs(paths: &[&str]) -> struo_frontend::analysis::DeclaredInputs {
 
 fn changed(sources: &[&str], outputs: &[&str]) -> KnownChanges {
     KnownChanges::Since {
+        position: None,
         sources: Some(sources.iter().map(|p| (*p).to_string()).collect()),
         outputs: Some(outputs.iter().map(|p| (*p).to_string()).collect()),
     }
@@ -148,10 +149,12 @@ fn a_target_nothing_touched_is_reused() {
     assert!(reused.is_some());
     for changes in [
         KnownChanges::Since {
+            position: None,
             sources: Some(BTreeSet::new()),
             outputs: None,
         },
         KnownChanges::Since {
+            position: None,
             sources: None,
             outputs: Some(BTreeSet::new()),
         },

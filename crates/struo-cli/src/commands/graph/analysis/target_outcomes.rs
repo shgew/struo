@@ -44,6 +44,124 @@ use crate::commands::change_tracker::ChangePosition;
 const SCHEMA: &str = "struo.target-outcomes.v13";
 const INDEX: &str = "index.json";
 const RECORDS: &str = "records";
+const PACK: &str = "records.pack";
+const PACK_MAGIC: &[u8; 8] = b"STRPACK3";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    ctime_secs: i64,
+    ctime_nanos: i64,
+    ino: u64,
+}
+
+impl FileStamp {
+    fn of_path(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let modified = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        #[cfg(unix)]
+        let (ctime_secs, ctime_nanos, ino) = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ctime(), meta.ctime_nsec(), meta.ino())
+        };
+        #[cfg(not(unix))]
+        let (ctime_secs, ctime_nanos, ino) = (0_i64, 0_i64, 0_u64);
+        Some(Self {
+            len: meta.len(),
+            mtime_secs: modified.as_secs(),
+            mtime_nanos: modified.subsec_nanos(),
+            ctime_secs,
+            ctime_nanos,
+            ino,
+        })
+    }
+}
+
+struct PackedEntry {
+    stamp: FileStamp,
+    start: usize,
+    end: usize,
+}
+
+struct PackedRecords {
+    data: Vec<u8>,
+    entries: std::collections::HashMap<String, PackedEntry>,
+}
+
+impl PackedRecords {
+    fn open(path: &Path) -> Option<Self> {
+        let data = std::fs::read(path).ok()?;
+        if data.len() < PACK_MAGIC.len() || &data[..PACK_MAGIC.len()] != PACK_MAGIC {
+            return None;
+        }
+        let mut cursor = PACK_MAGIC.len();
+        let mut entries = std::collections::HashMap::new();
+        while cursor < data.len() {
+            let name_len = usize::try_from(u32::from_le_bytes(
+                data.get(cursor..cursor + 4)?.try_into().ok()?,
+            ))
+            .ok()?;
+            cursor += 4;
+            let name = std::str::from_utf8(data.get(cursor..cursor + name_len)?)
+                .ok()?
+                .to_owned();
+            cursor += name_len;
+            let file_len = u64::from_le_bytes(data.get(cursor..cursor + 8)?.try_into().ok()?);
+            cursor += 8;
+            let mtime_secs = u64::from_le_bytes(data.get(cursor..cursor + 8)?.try_into().ok()?);
+            cursor += 8;
+            let mtime_nanos = u32::from_le_bytes(data.get(cursor..cursor + 4)?.try_into().ok()?);
+            cursor += 4;
+            let ctime_secs = i64::from_le_bytes(data.get(cursor..cursor + 8)?.try_into().ok()?);
+            cursor += 8;
+            let ctime_nanos = i64::from_le_bytes(data.get(cursor..cursor + 8)?.try_into().ok()?);
+            cursor += 8;
+            let ino = u64::from_le_bytes(data.get(cursor..cursor + 8)?.try_into().ok()?);
+            cursor += 8;
+            let body_len = usize::try_from(u32::from_le_bytes(
+                data.get(cursor..cursor + 4)?.try_into().ok()?,
+            ))
+            .ok()?;
+            cursor += 4;
+            let start = cursor;
+            let end = start.checked_add(body_len)?;
+            if end > data.len() {
+                return None;
+            }
+            entries.insert(
+                name,
+                PackedEntry {
+                    stamp: FileStamp {
+                        len: file_len,
+                        mtime_secs,
+                        mtime_nanos,
+                        ctime_secs,
+                        ctime_nanos,
+                        ino,
+                    },
+                    start,
+                    end,
+                },
+            );
+            cursor = end;
+        }
+        Some(Self { data, entries })
+    }
+
+    fn get(&self, name: &str) -> Option<(FileStamp, &[u8])> {
+        let entry = self.entries.get(name)?;
+        Some((entry.stamp, self.data.get(entry.start..entry.end)?))
+    }
+}
 
 /// A pattern set one target's analysis expanded, and where it was anchored.
 ///
@@ -177,6 +295,12 @@ pub(super) struct TargetOutcomes {
     /// The record name of each target as of when this invocation started, or
     /// empty when there was nothing usable to read.
     stored: BTreeMap<String, String>,
+    /// Packed copy of stored record bodies so warm builds avoid opening one
+    /// file per target during scheduling.
+    packed: Option<PackedRecords>,
+    /// Record bodies written during this invocation, reused when writing the
+    /// next packed bundle.
+    written_blobs: std::sync::Mutex<std::collections::HashMap<String, (FileStamp, Vec<u8>)>>,
     /// The record names this invocation reused or wrote, written back as the
     /// index on the way out.
     learned: std::sync::Mutex<BTreeMap<String, String>>,
@@ -206,6 +330,7 @@ impl TargetOutcomes {
     /// When they do not, the window says nothing about the age of these records
     /// and there is no way to tell what has moved since, so they are dropped
     /// rather than trusted.
+    #[cfg(test)]
     pub(super) fn open(
         workspace: &Path,
         capability: &str,
@@ -214,6 +339,22 @@ impl TargetOutcomes {
         window_from: Option<&ChangePosition>,
         sets: TransitiveSets,
     ) -> Self {
+        let (mut outcomes, position) =
+            Self::open_unverified(workspace, capability, sandbox, configuration_suffix, sets);
+        outcomes.validate_position(position.as_ref(), window_from);
+        outcomes
+    }
+
+    /// Open outcomes before `window_from` is known so loading can overlap with
+    /// opening the source digest cache; call [`Self::validate_position`] once
+    /// the digest position is available.
+    pub(super) fn open_unverified(
+        workspace: &Path,
+        capability: &str,
+        sandbox: SandboxMode,
+        configuration_suffix: &str,
+        sets: TransitiveSets,
+    ) -> (Self, Option<ChangePosition>) {
         let name = Digest::of_bytes(
             format!("{capability}\u{0}{sandbox:?}\u{0}{configuration_suffix}").as_bytes(),
         );
@@ -221,25 +362,46 @@ impl TargetOutcomes {
             .join(".struo")
             .join("target-outcomes")
             .join(name.to_hex());
-        let stored = std::fs::read(directory.join(INDEX))
+        let index = std::fs::read(directory.join(INDEX))
             .ok()
             .and_then(|raw| serde_json::from_slice::<Index>(&raw).ok())
-            .filter(|index| index.schema == SCHEMA)
-            .filter(|index| window_from == Some(&index.position))
-            .map_or_default(|index| index.targets);
+            .filter(|index| index.schema == SCHEMA);
+        let (position, stored, packed) = match index {
+            Some(index) => {
+                let packed = PackedRecords::open(&directory.join(PACK));
+                (Some(index.position), index.targets, packed)
+            }
+            None => (None, BTreeMap::new(), None),
+        };
         let marks_use = claim_use_marking(&directory, SystemTime::now());
-        Self {
-            workspace: workspace.to_path_buf(),
-            fingerprints: FingerprintStore::new(workspace),
-            sets,
-            directory,
-            stored,
-            learned: std::sync::Mutex::new(BTreeMap::new()),
-            used: std::sync::Mutex::new(std::collections::HashSet::new()),
-            marks_use,
-            opened_at: SystemTime::now(),
-            enabled: enabled(),
-            persisted: cfg!(unix) && crate::commands::change_tracker::tracker_enabled(),
+        (
+            Self {
+                workspace: workspace.to_path_buf(),
+                fingerprints: FingerprintStore::new(workspace),
+                sets,
+                directory,
+                stored,
+                packed,
+                written_blobs: std::sync::Mutex::new(std::collections::HashMap::new()),
+                learned: std::sync::Mutex::new(BTreeMap::new()),
+                used: std::sync::Mutex::new(std::collections::HashSet::new()),
+                marks_use,
+                opened_at: SystemTime::now(),
+                enabled: enabled(),
+                persisted: cfg!(unix) && crate::commands::change_tracker::tracker_enabled(),
+            },
+            position,
+        )
+    }
+
+    pub(super) fn validate_position(
+        &mut self,
+        index_position: Option<&ChangePosition>,
+        window_from: Option<&ChangePosition>,
+    ) {
+        if window_from.is_none() || index_position != window_from {
+            self.stored.clear();
+            self.packed = None;
         }
     }
 
@@ -251,8 +413,21 @@ impl TargetOutcomes {
     /// target to visit again, never a reason to distrust the others.
     fn load(&self, target_id: &str) -> Option<Record> {
         let name = self.stored.get(target_id)?;
-        let raw = std::fs::read(self.record_path(name)).ok()?;
-        let mut record: Record = serde_json::from_slice(&raw).ok()?;
+        let path = self.record_path(name);
+        let mut record: Record = if let Some((packed_stamp, slice)) =
+            self.packed.as_ref().and_then(|packed| packed.get(name))
+        {
+            let current_stamp = FileStamp::of_path(&path)?;
+            if current_stamp == packed_stamp {
+                serde_json::from_slice(slice).ok()?
+            } else {
+                let raw = std::fs::read(&path).ok()?;
+                serde_json::from_slice(&raw).ok()?
+            }
+        } else {
+            let raw = std::fs::read(&path).ok()?;
+            serde_json::from_slice(&raw).ok()?
+        };
         self.sets
             .resolve_inputs(&self.workspace, &mut record.sources)
             .ok()?;
@@ -271,6 +446,7 @@ impl TargetOutcomes {
         dependency_layers: &InputLayers,
         producers: &super::actions::Producers,
         cache: &struo_cas::CacheProvider,
+        source_digest_cache: Option<&super::SourceDigestCache>,
         observations_hold: impl FnOnce(&AnalysisObservations) -> bool,
     ) -> Option<BuildOutcome> {
         if dependency_inputs
@@ -280,7 +456,7 @@ impl TargetOutcomes {
             tracing::debug!(target = %target.label.id, "fingerprint-only dependency prevents target-outcome reuse");
             return None;
         }
-        let record = self.reusable(target, key, changes)?;
+        let record = self.reusable(target, key, changes, source_digest_cache)?;
         if !observations_hold(&record.observations) {
             tracing::debug!(target = %target.label.id, "host observations prevent target-outcome reuse");
             return None;
@@ -332,16 +508,23 @@ impl TargetOutcomes {
         key: &str,
         changes: &KnownChanges,
     ) -> Option<BuildOutcome> {
-        self.reusable(target, key, changes).and_then(|record| {
-            record.into_outcome(
-                &self.fingerprints,
-                &mut BTreeMap::new(),
-                &InputLayers::default(),
-            )
-        })
+        self.reusable(target, key, changes, None)
+            .and_then(|record| {
+                record.into_outcome(
+                    &self.fingerprints,
+                    &mut BTreeMap::new(),
+                    &InputLayers::default(),
+                )
+            })
     }
 
-    fn reusable(&self, target: &GraphTarget, key: &str, changes: &KnownChanges) -> Option<Record> {
+    fn reusable(
+        &self,
+        target: &GraphTarget,
+        key: &str,
+        changes: &KnownChanges,
+        source_digest_cache: Option<&super::SourceDigestCache>,
+    ) -> Option<Record> {
         if !self.enabled {
             return None;
         }
@@ -372,8 +555,20 @@ impl TargetOutcomes {
             return None;
         }
         if touches_any_of(outputs, &record.outputs) {
-            tracing::trace!(target = %target.label.id, "an output of this target moved");
-            return None;
+            let still_matches = source_digest_cache.is_some_and(|cache| {
+                record.outputs.iter().all(|known| {
+                    if !path_touched_by(outputs, known) {
+                        return true;
+                    }
+                    record.result.outputs.get(known).is_some_and(|expected| {
+                        cache.verify_output(&self.workspace, known, *expected)
+                    })
+                })
+            });
+            if !still_matches {
+                tracing::trace!(target = %target.label.id, "an output of this target moved");
+                return None;
+            }
         }
         if record
             .result
@@ -522,7 +717,13 @@ impl TargetOutcomes {
             std::fs::create_dir_all(directory).ok()?;
             let mut temporary = tempfile::NamedTempFile::new_in(directory).ok()?;
             temporary.write_all(&raw).ok()?;
-            temporary.persist(path).ok()?;
+            temporary.persist(&path).ok()?;
+        }
+        if let Some(stamp) = FileStamp::of_path(&path) {
+            self.written_blobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(name.clone(), (stamp, raw));
         }
         Some(name)
     }
@@ -576,9 +777,57 @@ impl TargetOutcomes {
             .values()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
+        self.write_pack(&indexed);
         self.remove_unindexed_records(&indexed);
         // Earlier versions kept every record in one file beside this directory.
         let _ = std::fs::remove_file(self.directory.with_extension("json"));
+    }
+
+    fn write_pack(&self, indexed: &BTreeSet<&str>) {
+        let written = self
+            .written_blobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut buf = Vec::with_capacity(indexed.len().saturating_mul(2048));
+        buf.extend_from_slice(PACK_MAGIC);
+        for &name in indexed {
+            let (stamp, body): (FileStamp, std::borrow::Cow<'_, [u8]>) =
+                if let Some((stamp, bytes)) = written.get(name) {
+                    (*stamp, std::borrow::Cow::Borrowed(bytes.as_slice()))
+                } else if let Some((stamp, bytes)) =
+                    self.packed.as_ref().and_then(|packed| packed.get(name))
+                {
+                    (stamp, std::borrow::Cow::Borrowed(bytes))
+                } else {
+                    let path = self.record_path(name);
+                    let (Some(stamp), Ok(bytes)) =
+                        (FileStamp::of_path(&path), std::fs::read(&path))
+                    else {
+                        continue;
+                    };
+                    (stamp, std::borrow::Cow::Owned(bytes))
+                };
+            let (Ok(name_len), Ok(body_len)) =
+                (u32::try_from(name.len()), u32::try_from(body.len()))
+            else {
+                continue;
+            };
+            buf.extend_from_slice(&name_len.to_le_bytes());
+            buf.extend_from_slice(name.as_bytes());
+            buf.extend_from_slice(&stamp.len.to_le_bytes());
+            buf.extend_from_slice(&stamp.mtime_secs.to_le_bytes());
+            buf.extend_from_slice(&stamp.mtime_nanos.to_le_bytes());
+            buf.extend_from_slice(&stamp.ctime_secs.to_le_bytes());
+            buf.extend_from_slice(&stamp.ctime_nanos.to_le_bytes());
+            buf.extend_from_slice(&stamp.ino.to_le_bytes());
+            buf.extend_from_slice(&body_len.to_le_bytes());
+            buf.extend_from_slice(&body);
+        }
+        let path = self.directory.join(PACK);
+        let temporary = path.with_extension(format!("pack.tmp-{}", std::process::id()));
+        if std::fs::write(&temporary, buf).is_err() || std::fs::rename(&temporary, &path).is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
     }
 
     fn remove_unindexed_records(&self, indexed: &BTreeSet<&str>) {
@@ -705,12 +954,17 @@ impl Record {
 }
 
 /// Whether any changed path is one of `paths` or sits inside one of them.
-fn touches_any_of(changed: &BTreeSet<String>, paths: &[String]) -> bool {
+fn path_touched_by(changed: &BTreeSet<String>, known: &str) -> bool {
     changed.iter().any(|path| {
-        paths
-            .iter()
-            .any(|known| path == known || path.starts_with(&format!("{known}/")))
+        path == known
+            || path
+                .strip_prefix(known)
+                .is_some_and(|rest| rest.starts_with('/'))
     })
+}
+
+fn touches_any_of(changed: &BTreeSet<String>, paths: &[String]) -> bool {
+    !changed.is_empty() && paths.iter().any(|known| path_touched_by(changed, known))
 }
 
 // A producer's action can stay unchanged while its output contents change.

@@ -85,18 +85,25 @@ project = target_kind(resolver = _seed)
             &session.uncached_work,
         );
         scheduler.max_in_flight = 1;
-        let mut running = JoinSet::new();
+        let mut running = RunningTasks::new();
         state.schedule_ready(&scheduler, &mut running).unwrap();
-        let Completion::Expanded(target, result, permit, producers, ..) =
-            running.join_next().await.unwrap().unwrap().unwrap()
+        let Completion::Expanded(expanded) = running.join_next().await.unwrap().unwrap().unwrap()
         else {
             panic!("expected seed publication")
         };
+        let ExpandedCompletion {
+            target,
+            result,
+            fingerprint,
+            permit,
+            producers,
+            ..
+        } = *expanded;
         if full {
             state.record_completion("right", right.clone()).unwrap();
         }
         state
-            .apply_expansion(&scheduler, &target, result, &producers)
+            .apply_expansion(&scheduler, &target, result, fingerprint, &producers)
             .unwrap();
         drop(permit);
         state.schedule_ready(&scheduler, &mut running).unwrap();
@@ -108,11 +115,18 @@ project = target_kind(resolver = _seed)
         if !full {
             state.record_completion("right", right).unwrap();
         }
-        let Completion::Expanded(target, result, permit, producers, ..) =
-            running.join_next().await.unwrap().unwrap().unwrap()
+        let Completion::Expanded(expanded) = running.join_next().await.unwrap().unwrap().unwrap()
         else {
             panic!("expected published request")
         };
+        let ExpandedCompletion {
+            target,
+            result,
+            fingerprint,
+            permit,
+            producers,
+            ..
+        } = *expanded;
         let expected = if full {
             vec!["left", "right"]
         } else {
@@ -120,7 +134,7 @@ project = target_kind(resolver = _seed)
         };
         assert_eq!(producers, expected);
         state
-            .apply_expansion(&scheduler, &target, result, &producers)
+            .apply_expansion(&scheduler, &target, result, fingerprint, &producers)
             .unwrap();
         drop(permit);
         assert_eq!(state.targets["product"].definition_deps, expected);

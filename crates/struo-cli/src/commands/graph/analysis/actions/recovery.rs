@@ -163,6 +163,7 @@ struct ProducersInner {
     workspace_outputs: Mutex<HashSet<String>>,
     state_owners: Mutex<HashMap<String, (String, usize)>>,
     by_output: Mutex<HashMap<(String, Digest), Arc<Producer>>>,
+    verified_outputs: Mutex<HashMap<String, Digest>>,
     fingerprints: Mutex<HashMap<(String, Digest), FingerprintEvidence>>,
     /// One repair per producer action, kept after it finishes so its answer
     /// is the answer for the rest of the invocation.
@@ -229,6 +230,7 @@ impl Producers {
                 workspace_outputs: Mutex::new(HashSet::new()),
                 state_owners: Mutex::new(HashMap::new()),
                 by_output: Mutex::new(HashMap::new()),
+                verified_outputs: Mutex::new(HashMap::new()),
                 fingerprints: Mutex::new(HashMap::new()),
                 repairs: Mutex::new(HashMap::new()),
                 waits: Mutex::new(HashMap::new()),
@@ -269,6 +271,31 @@ impl Producers {
         &self,
     ) -> Option<Arc<struo_core::WorkspaceExecutionLease>> {
         self.inner.execution_lease.get().cloned()
+    }
+
+    pub(in crate::commands::graph::analysis) fn has_exclusive_execution_lease(&self) -> bool {
+        self.inner
+            .execution_lease
+            .get()
+            .is_some_and(|lease| lease.is_exclusive())
+    }
+
+    pub(in crate::commands::graph::analysis) fn invalidate_verified_outputs<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) {
+        let mut verified = lock(&self.inner.verified_outputs);
+        if verified.is_empty() {
+            return;
+        }
+        for raw in paths {
+            let path = raw.trim_end_matches('/');
+            verified.remove(path);
+            let prefix = format!("{path}/");
+            verified.retain(|existing, _| {
+                !existing.starts_with(&prefix) && !path.starts_with(&format!("{existing}/"))
+            });
+        }
     }
 
     pub(in crate::commands::graph::analysis) fn inherit_local_reuse(&self, prior: &Self) {
@@ -648,23 +675,49 @@ impl Repair<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn restore_attempt(&self, result: &ActionResult) -> Result<()> {
         let resources = self.producers.executors(self.resources)?;
+        let exclusive_workspace = self.producers.has_exclusive_execution_lease();
         if let Some(cache) = self.source_digest_cache {
+            let unverified = if exclusive_workspace {
+                let verified = lock(&self.producers.inner.verified_outputs);
+                let mut missing = BTreeMap::new();
+                for (path, digest) in &result.outputs {
+                    if self.producers.has_fingerprint(path, *digest)
+                        || verified.get(path) != Some(digest)
+                    {
+                        missing.insert(path.clone(), *digest);
+                    }
+                }
+                if missing.is_empty() {
+                    return Ok(());
+                }
+                Some(missing)
+            } else {
+                None
+            };
+            let check_outputs = unverified.as_ref().unwrap_or(&result.outputs);
             let plans = self
                 .producers
                 .inner
                 .lock_plans
                 .get_or_init(|| LockPlanCache::new(Arc::clone(resources.host())));
             let matches = with_output_locks_and_permit(
-                || plans.open_shared(self.workspace, &result.outputs),
+                || {
+                    if exclusive_workspace {
+                        plans.open_shared_in_process(self.workspace, check_outputs)
+                    } else {
+                        plans.open_shared(self.workspace, check_outputs)
+                    }
+                },
                 Digest::of_bytes(b"output-validation"),
                 || resources.acquire_materialization(),
                 |lease| async move {
                     let _lease = lease;
                     self.producers
                         .validate_zip_outputs(self.workspace, result)?;
-                    Ok(result.outputs.iter().all(|(path, digest)| {
+                    Ok(check_outputs.iter().all(|(path, digest)| {
                         !self.producers.has_fingerprint(path, *digest)
                             && cache.output_matches(self.workspace, path, *digest)
                     }))
@@ -672,9 +725,17 @@ impl Repair<'_> {
             )
             .await?;
             if matches {
+                if exclusive_workspace {
+                    let mut verified = lock(&self.producers.inner.verified_outputs);
+                    for (path, digest) in check_outputs {
+                        verified.insert(path.clone(), *digest);
+                    }
+                }
                 return Ok(());
             }
         }
+        self.producers
+            .invalidate_verified_outputs(result.outputs.keys().map(String::as_str));
         with_action_lock_and_permit(
             self.workspace,
             Digest::of_bytes(b"output-restoration"),

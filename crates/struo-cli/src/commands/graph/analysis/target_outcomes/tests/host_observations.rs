@@ -57,6 +57,7 @@ async fn persisted_host_content_observations_invalidate_without_workspace_change
                     &InputLayers::default(),
                     &Producers::default(),
                     &cache,
+                    None,
                     |recorded| {
                         assert_eq!(recorded, &observations);
                         analyzer.observations_hold(

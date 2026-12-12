@@ -44,7 +44,12 @@ impl<'a> BuildScheduler<'a> {
         retained: &'a HashSet<String>,
         uncached_work: &'a AtomicBool,
     ) -> Self {
-        let max_in_flight = context.producers.max_parallel_work(&context.resources);
+        let base = context.producers.max_parallel_work(&context.resources);
+        let max_in_flight = if context.cache.has_remote() {
+            base.saturating_mul(4).clamp(32, 128)
+        } else {
+            base
+        };
         Self {
             root_id,
             context,
@@ -79,7 +84,7 @@ impl<'a> BuildScheduler<'a> {
                 .get(id)
                 .is_some_and(|target| target.deferred.is_some())
         }) {
-            return self.run_deferred().await;
+            return Box::pin(self.run_deferred()).await;
         }
         let mut state = BuildState::new(
             self.targets,
@@ -88,6 +93,9 @@ impl<'a> BuildScheduler<'a> {
             std::mem::take(&mut self.completed),
             state::Waits::new(self.context.analyzer.roles_without_waiting()),
         )?;
+        if let Some(changed) = self.context.changes.sources() {
+            state.prioritize_changed_sources(self.targets, self.reachable, changed);
+        }
         let mut running = JoinSet::new();
         let eligible = self
             .targets
@@ -153,6 +161,12 @@ impl<'a> BuildScheduler<'a> {
             self.spawn_ready(&mut state, &mut running)?;
         }
 
+        state.flush_pending_outcomes(
+            self.reachable,
+            &self.context.pending_outcomes,
+            &self.context.target_outcomes,
+            &self.context.resources,
+        );
         Ok(state.outcomes)
     }
 
@@ -170,7 +184,7 @@ impl<'a> BuildScheduler<'a> {
         running: &mut JoinSet<Result<(String, BuildOutcome)>>,
     ) -> Result<()> {
         while self.window.holding(running.len()) < self.max_in_flight {
-            let Some((critical_depth, Reverse(target_id))) = state.ready.pop() else {
+            let Some((_, critical_depth, Reverse(target_id))) = state.ready.pop() else {
                 break;
             };
             if state.outcomes.contains_key(&target_id) {
@@ -204,26 +218,30 @@ impl<'a> BuildScheduler<'a> {
             let build = build_one(self.context.clone(), target, inputs);
             let materialize = self.retained.contains(&target_id);
             // Restoration stays in the task so unrelated completions can be joined.
-            running.spawn(self.window.hold(async move {
-                let bus = context.event_bus.clone();
-                let finish = Box::pin(async {
-                    let (target_id, outcome) = build.await?;
-                    let materialize = materialize
-                        || outcome
-                            .provider
-                            .get("materialize_before_dependent_analysis")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false);
-                    if materialize {
-                        materialize_completed(&context, &target_id, &outcome).await?;
-                    }
-                    if let Some(pipeline) = &context.pipeline {
-                        pipeline.complete(&target_id, &outcome, materialize)?;
-                    }
-                    Ok((target_id, outcome))
-                });
-                crate::bus_events::observe_target_transfers(bus.as_ref(), &target_id, finish).await
-            }));
+            running.spawn(self.window.hold(struo_core::with_scheduling_priority(
+                critical_depth,
+                async move {
+                    let bus = context.event_bus.clone();
+                    let finish = Box::pin(async {
+                        let (target_id, outcome) = build.await?;
+                        let materialize = materialize
+                            || outcome
+                                .provider
+                                .get("materialize_before_dependent_analysis")
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(false);
+                        if materialize {
+                            materialize_completed(&context, &target_id, &outcome).await?;
+                        }
+                        if let Some(pipeline) = &context.pipeline {
+                            pipeline.complete(&target_id, &outcome, materialize)?;
+                        }
+                        Ok((target_id, outcome))
+                    });
+                    crate::bus_events::observe_target_transfers(bus.as_ref(), &target_id, finish)
+                        .await
+                },
+            )));
         }
         Ok(())
     }
