@@ -23,12 +23,18 @@ mod records;
 pub use lease::WorkspaceExecutionLease;
 pub use manager::{LocalExecutionState, LocalStateTransaction};
 
-#[cfg(any(
-    target_os = "macos",
-    all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu")
-))]
-pub(crate) use lease::KernelLease;
-pub(crate) use lease::{attach, inheritance};
+pub(crate) use lease::{attach, inheritance, inheritance_scoped, KernelLease};
+
+/// Controls which local-state family leases a spawned command inherits.
+///
+/// Storing a `Weak` handle ensures clones of an [`crate::ExecutionPermit`] can
+/// never keep a family lease alive past [`LocalStateTransaction::commit`].
+#[derive(Debug, Clone, Default)]
+pub(crate) enum LeaseInheritance {
+    #[default]
+    AllActive,
+    Scoped(Option<std::sync::Weak<KernelLease>>),
+}
 
 /// Attach registered workspace and active family leases to a direct local
 /// command. Call before spawning and drop the command builder before committing

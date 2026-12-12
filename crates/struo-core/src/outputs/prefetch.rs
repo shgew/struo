@@ -1,13 +1,122 @@
 use std::collections::VecDeque;
 use std::future::Future;
+use std::io::{self, Write};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use struo_cas::{ActionResult, CacheProvider, Digest};
+use struo_cas::{ActionResult, CacheProvider, Digest, StagedBlob};
 use tokio::task::JoinSet;
 
+use crate::file_blob::FILE_BLOB_MAGIC;
 use crate::{Error, ResourcePermit, Result};
 
-use super::{PrefetchedOutput, StagingDir, WorkerSlots, RESTORE_PREFETCH_CONCURRENCY};
+use super::{
+    PrefetchedOutput, RestoredBlob, StagingDir, WorkerSlots, RESTORE_PREFETCH_CONCURRENCY,
+};
+
+const FILE_BLOB_HEADER_LEN: usize = FILE_BLOB_MAGIC.len() + size_of::<u32>();
+
+struct OutputRestoreSink {
+    staging_dir: PathBuf,
+    header_buf: Vec<u8>,
+    state: SinkState,
+}
+
+enum SinkState {
+    Sniffing,
+    ReadyFile {
+        file: io::BufWriter<tempfile::NamedTempFile>,
+        mode: u32,
+    },
+    RawStaged {
+        file: io::BufWriter<tempfile::NamedTempFile>,
+    },
+}
+
+impl OutputRestoreSink {
+    fn new(staging_dir: PathBuf) -> Self {
+        Self {
+            staging_dir,
+            header_buf: Vec::with_capacity(FILE_BLOB_HEADER_LEN),
+            state: SinkState::Sniffing,
+        }
+    }
+
+    fn start_file(&mut self) -> io::Result<()> {
+        let mut temp = tempfile::Builder::new()
+            .prefix(".struo-out-")
+            .tempfile_in(&self.staging_dir)?;
+        if self.header_buf.len() == FILE_BLOB_HEADER_LEN
+            && self.header_buf.starts_with(FILE_BLOB_MAGIC)
+        {
+            let mut mode_bytes = [0_u8; 4];
+            mode_bytes.copy_from_slice(&self.header_buf[FILE_BLOB_MAGIC.len()..]);
+            let mode = u32::from_le_bytes(mode_bytes) & 0o777;
+            self.header_buf.clear();
+            self.state = SinkState::ReadyFile {
+                file: io::BufWriter::with_capacity(512 * 1024, temp),
+                mode,
+            };
+        } else {
+            temp.write_all(&self.header_buf)?;
+            self.header_buf.clear();
+            self.state = SinkState::RawStaged {
+                file: io::BufWriter::with_capacity(512 * 1024, temp),
+            };
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> io::Result<RestoredBlob> {
+        if matches!(self.state, SinkState::Sniffing) {
+            self.start_file()?;
+        }
+        match self.state {
+            SinkState::Sniffing => unreachable!(),
+            SinkState::ReadyFile { file, mode } => {
+                let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+                Ok(RestoredBlob::ReadyFile { file, mode })
+            }
+            SinkState::RawStaged { file } => {
+                let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+                Ok(RestoredBlob::Staged(StagedBlob::from_verified_temp(
+                    file.into_temp_path(),
+                )))
+            }
+        }
+    }
+}
+
+impl Write for OutputRestoreSink {
+    fn write(&mut self, mut buf: &[u8]) -> io::Result<usize> {
+        let total = buf.len();
+        if matches!(self.state, SinkState::Sniffing) {
+            let need = FILE_BLOB_HEADER_LEN.saturating_sub(self.header_buf.len());
+            let take = need.min(buf.len());
+            self.header_buf.extend_from_slice(&buf[..take]);
+            buf = &buf[take..];
+            if self.header_buf.len() == FILE_BLOB_HEADER_LEN {
+                self.start_file()?;
+            }
+        }
+        if !buf.is_empty() {
+            match &mut self.state {
+                SinkState::Sniffing => unreachable!(),
+                SinkState::ReadyFile { file, .. } | SinkState::RawStaged { file } => {
+                    file.write_all(buf)?;
+                }
+            }
+        }
+        Ok(total)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.state {
+            SinkState::Sniffing => Ok(()),
+            SinkState::ReadyFile { file, .. } | SinkState::RawStaged { file } => file.flush(),
+        }
+    }
+}
 
 pub(super) fn has_remote_outputs(outputs: &mut [PrefetchedOutput]) -> Result<bool> {
     for output in outputs {
@@ -30,6 +139,43 @@ pub(super) async fn restore(
     cache: &CacheProvider,
     staging: &Arc<StagingDir>,
 ) -> Result<Vec<PrefetchedOutput>> {
+    if cache.has_remote() {
+        return run(result, |_, rel, digest, owner| {
+            let cache = cache.clone();
+            let staging = Arc::clone(staging);
+            struo_cas::transfer::propagate(async move {
+                if let Some(prefetched) = cache.take_prefetched_file(&digest).await {
+                    let blob = if prefetched.header.len() == FILE_BLOB_HEADER_LEN
+                        && prefetched.header.starts_with(FILE_BLOB_MAGIC)
+                    {
+                        let mut mode_bytes = [0_u8; 4];
+                        mode_bytes.copy_from_slice(&prefetched.header[FILE_BLOB_MAGIC.len()..]);
+                        let mode = u32::from_le_bytes(mode_bytes) & 0o777;
+                        RestoredBlob::ReadyFile {
+                            file: prefetched.file,
+                            mode,
+                        }
+                    } else {
+                        RestoredBlob::Staged(StagedBlob::from_verified_temp(
+                            prefetched.file.into_temp_path(),
+                        ))
+                    };
+                    return Ok(PrefetchedOutput { rel, digest, blob });
+                }
+                let parent = staging.path().to_path_buf();
+                let sink = OutputRestoreSink::new(parent);
+                let sink = cache
+                    .restore_blob_to_sink_guarded(&digest, sink, (staging, owner))
+                    .await?;
+                let blob = sink.finish().map_err(|source| Error::RestoreOutput {
+                    path: rel.clone(),
+                    source,
+                })?;
+                Ok(PrefetchedOutput { rel, digest, blob })
+            })
+        })
+        .await;
+    }
     cache
         .prefetch_blobs_guarded(
             &result.outputs.values().copied().collect::<Vec<_>>(),
@@ -44,7 +190,11 @@ pub(super) async fn restore(
             let blob = cache
                 .stage_blob_guarded(&digest, &parent, (staging, owner))
                 .await?;
-            Ok(PrefetchedOutput { rel, digest, blob })
+            Ok(PrefetchedOutput {
+                rel,
+                digest,
+                blob: RestoredBlob::Staged(blob),
+            })
         })
     })
     .await

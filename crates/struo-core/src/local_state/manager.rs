@@ -67,6 +67,12 @@ pub struct LocalStateTransaction {
     lease: Option<Arc<KernelLease>>,
 }
 
+impl LocalStateTransaction {
+    pub(crate) fn kernel_lease(&self) -> Option<Weak<KernelLease>> {
+        self.lease.as_ref().map(Arc::downgrade)
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -89,6 +95,49 @@ fn family(path: &str) -> Result<&str> {
         "state family must be one bounded ASCII path component without traversal"
     );
     Ok(name)
+}
+
+fn load_existing_entries(root: &Path, boot: &str, key: &Digest) -> Result<BTreeMap<String, Entry>> {
+    let workspace_hex = key.to_hex();
+    let mut entries = BTreeMap::new();
+    for entry in fs::read_dir(root.join("data"))? {
+        ensure!(
+            entries.len() < MAX_FAMILIES,
+            "too many local state families; clear inactive state or disable local execution state"
+        );
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("non-UTF8 state family"))?;
+        family(&format!(".struo/local-execution-state/data/{name}"))?;
+        ensure!(
+            entry.file_type()?.is_dir(),
+            "state family must be a real directory"
+        );
+        let record =
+            records::read::<Record>(&root.join("records").join(format!("{name}.json"))).ok();
+        let (used, touched) = match record {
+            Some(record)
+                if record.ready && record.boot == boot && record.workspace == workspace_hex =>
+            {
+                (record.used, record.touched)
+            }
+            Some(record) => (records::usage(&entry.path(), 0)?, record.touched),
+            None => (records::usage(&entry.path(), 0)?, 0),
+        };
+        entries.insert(
+            name,
+            Entry {
+                used,
+                growth: 0,
+                pinned: false,
+                uncertain: false,
+                touched,
+            },
+        );
+    }
+    Ok(entries)
 }
 
 impl LocalExecutionState {
@@ -144,36 +193,7 @@ impl LocalExecutionState {
             }
         };
         let key = Digest::of_bytes(&serde_json::to_vec(&identity)?);
-        let mut entries = BTreeMap::new();
-        for entry in fs::read_dir(root.join("data"))? {
-            ensure!(
-                entries.len() < MAX_FAMILIES,
-                "too many local state families; clear inactive state or disable local execution state"
-            );
-            let entry = entry?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("non-UTF8 state family"))?;
-            family(&format!(".struo/local-execution-state/data/{name}"))?;
-            ensure!(
-                entry.file_type()?.is_dir(),
-                "state family must be a real directory"
-            );
-            let touched =
-                records::read::<Record>(&root.join("records").join(format!("{name}.json")))
-                    .map_or(0, |record| record.touched);
-            entries.insert(
-                name,
-                Entry {
-                    used: records::usage(&entry.path(), 0)?,
-                    growth: 0,
-                    pinned: false,
-                    uncertain: false,
-                    touched,
-                },
-            );
-        }
+        let entries = load_existing_entries(&root, &boot, &key)?;
         let inner = Arc::new(Inner {
             workspace: workspace.clone(),
             root,

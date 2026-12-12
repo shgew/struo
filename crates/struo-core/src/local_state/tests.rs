@@ -387,3 +387,68 @@ async fn sigkill_owner_keeps_gate_and_family_locked_until_orphan_writes_stop() {
         transaction.commit().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn scoped_leases_do_not_block_unrelated_family_commits() {
+    let (workspace, _gate, state) = setup().await;
+    let a = state.begin(A, "same", 0).await.unwrap();
+    let b = state.begin(B, "same", 0).await.unwrap();
+
+    let resources = crate::ExecutorResources::new(std::sync::Arc::new(crate::ResourcePool::new(
+        crate::ResourceLimits::new(2, 1 << 30),
+    )));
+    let permit_b = resources
+        .acquire(crate::Executor::Local, &crate::ResourceRequest::default())
+        .await
+        .with_local_state_lease(Some(&b));
+    let cache = struo_cas::CacheProvider::Local(struo_cas::Cas::open(workspace.path().join("cas")));
+
+    let workspace_path = workspace.path().to_path_buf();
+    let b_cache = cache.clone();
+    let runner_b = tokio::spawn(async move {
+        let argv = vec!["/bin/sleep".into(), "0.4".into()];
+        crate::local::execute_command(
+            crate::local::Invocation {
+                argv: &argv,
+                env: &BTreeMap::new(),
+                cwd: None,
+                timeout_ms: None,
+                redirect: crate::local::Redirect::default(),
+                network: crate::NetworkPolicy::Unrestricted,
+                read_only_workspace: false,
+                workspace_artifacts: None,
+                outputs: &[],
+                success_exit_codes: &[0],
+                lease: Some(&permit_b),
+                trace: None,
+            },
+            &workspace_path,
+            &b_cache,
+        )
+        .await
+        .unwrap();
+    });
+
+    // Give child B time to spawn and inherit its scoped lease.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    // Family A has no writer and must commit immediately without waiting for B's child.
+    tokio::time::timeout(Duration::from_millis(100), a.commit())
+        .await
+        .expect("family A commit must not block on unrelated family B child")
+        .unwrap();
+
+    // Family B must still wait for its own writer to exit before committing.
+    let mut commit_b = Box::pin(b.commit());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(75), &mut commit_b)
+            .await
+            .is_err(),
+        "family B commit must still wait for its own writer"
+    );
+    runner_b.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), commit_b)
+        .await
+        .unwrap()
+        .unwrap();
+}

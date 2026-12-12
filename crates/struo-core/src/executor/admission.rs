@@ -103,10 +103,21 @@ impl ExecutorResources {
             staging: self.staging.clone(),
             owners: Vec::new(),
             executor: Some(Executor::Local),
+            local_state_lease: crate::local_state::LeaseInheritance::AllActive,
         })
     }
 
     pub async fn acquire(&self, executor: Executor, request: &ResourceRequest) -> ExecutionPermit {
+        self.acquire_with_priority(executor, request, crate::resource_scope::current_priority())
+            .await
+    }
+
+    pub async fn acquire_with_priority(
+        &self,
+        executor: Executor,
+        request: &ResourceRequest,
+        priority: usize,
+    ) -> ExecutionPermit {
         let (remote, host) = match executor.resource_domain() {
             // A request for no CPU, such as a filesystem-only action,
             // reserves memory and named slots without a CPU slot.
@@ -116,7 +127,12 @@ impl ExecutorResources {
                     .acquire_client(request.memory_bytes, request.slots.clone())
                     .await,
             ),
-            ResourceDomain::Host => (None, self.host.acquire(request.clone()).await),
+            ResourceDomain::Host => (
+                None,
+                self.host
+                    .acquire_with_priority(request.clone(), priority)
+                    .await,
+            ),
             ResourceDomain::Remote => {
                 // Remote first: a queued remote request must not pin host memory.
                 let remote = Arc::clone(&self.remote)
@@ -139,6 +155,7 @@ impl ExecutorResources {
             }),
             owners: Vec::new(),
             executor: Some(executor),
+            local_state_lease: crate::local_state::LeaseInheritance::AllActive,
         };
         tracing::debug!(
             executor = executor.name(),
@@ -165,6 +182,7 @@ impl ExecutorResources {
             }),
             owners: Vec::new(),
             executor: None,
+            local_state_lease: crate::local_state::LeaseInheritance::AllActive,
         }
     }
 }
@@ -177,6 +195,7 @@ pub struct ExecutionPermit {
     staging: StagingPool,
     owners: Vec<Arc<LifetimeOwner>>,
     executor: Option<Executor>,
+    local_state_lease: crate::local_state::LeaseInheritance,
 }
 
 struct LifetimeOwner {
@@ -235,6 +254,32 @@ impl ExecutionPermit {
 
     pub(crate) fn host_request(&self) -> &ResourceRequest {
         self.leases.host.request()
+    }
+
+    pub(crate) fn jobserver_auth(&self) -> Option<String> {
+        self.leases.host.jobserver_auth()
+    }
+
+    /// Scope child process local-state lease inheritance to only the workspace
+    /// gate and `transaction`'s own family lease, preventing unrelated concurrent
+    /// commands from delaying commit of another family.
+    #[must_use]
+    pub fn with_local_state_lease(
+        mut self,
+        transaction: Option<&crate::LocalStateTransaction>,
+    ) -> Self {
+        self.local_state_lease = crate::local_state::LeaseInheritance::Scoped(
+            transaction.and_then(crate::LocalStateTransaction::kernel_lease),
+        );
+        self
+    }
+
+    pub(crate) fn local_state_lease(&self) -> &crate::local_state::LeaseInheritance {
+        &self.local_state_lease
+    }
+
+    pub(crate) fn rebalance_jobserver(&self) {
+        self.leases.host.rebalance_jobserver();
     }
 }
 

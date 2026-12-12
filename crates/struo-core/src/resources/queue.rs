@@ -35,18 +35,19 @@ impl Usage {
 #[derive(Debug)]
 struct Waiter {
     id: u64,
+    priority: usize,
     request: ResourceRequest,
     granted: bool,
     waker: Option<Waker>,
 }
 
-/// FIFO admission with reservations.
+/// Priority-ordered FIFO admission with reservations.
 ///
-/// Waiters are considered in arrival order. A waiter that does not fit
-/// reserves what it needs from the capacity that is free, so a later
-/// waiter can only use capacity no earlier waiter is waiting for. A small
-/// request can still start beside a blocked large one when they need
-/// different axes, but it can never delay an earlier request. Grants are
+/// Waiters are considered in descending priority order, and arrival order
+/// within the same priority. A waiter that does not fit reserves what it
+/// needs from the capacity that is free, so a stream of small requests can
+/// never starve an older or higher-priority large one; later waiters only
+/// start beside it when they need capacity it is not waiting for. Grants are
 /// recorded here before the waiter observes them, so a waiter dropped
 /// between grant and observation hands its capacity back.
 #[derive(Debug, Default)]
@@ -57,15 +58,36 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    #[cfg(test)]
     pub(super) fn enqueue(&mut self, request: ResourceRequest) -> u64 {
+        self.enqueue_with_priority(request, 0)
+    }
+
+    pub(super) fn enqueue_with_priority(
+        &mut self,
+        request: ResourceRequest,
+        priority: usize,
+    ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
-        self.waiters.push_back(Waiter {
+        let waiter = Waiter {
             id,
+            priority,
             request,
             granted: false,
             waker: None,
-        });
+        };
+        if priority == 0 {
+            self.waiters.push_back(waiter);
+        } else if let Some(index) = self
+            .waiters
+            .iter()
+            .position(|existing| !existing.granted && existing.priority < priority)
+        {
+            self.waiters.insert(index, waiter);
+        } else {
+            self.waiters.push_back(waiter);
+        }
         id
     }
 
@@ -123,20 +145,38 @@ impl Queue {
     /// waiter is waiting for. Returns the wakers to call after unlocking.
     pub(super) fn dispatch(&mut self, limits: &ResourceLimits) -> Vec<Waker> {
         let mut free = Free::new(limits, &self.used);
+        let mut cpu_blocked_memory_floor = 0_u64;
         let mut granted = Vec::new();
         let mut wakers = Vec::new();
         for waiter in &mut self.waiters {
             if waiter.granted {
                 continue;
             }
-            let fits = free.fits(&waiter.request);
-            // Either way the request's share leaves the free capacity:
-            // granted, or reserved for this waiter ahead of later ones.
-            free.take(&waiter.request);
+            let fits = free.fits(&waiter.request)
+                && (waiter.request.cpu_slots > 0
+                    || free.memory_bytes.is_none_or(|free_mem| {
+                        free_mem.saturating_sub(waiter.request.memory_bytes)
+                            >= cpu_blocked_memory_floor
+                    }));
             if fits {
+                free.take(&waiter.request);
                 waiter.granted = true;
                 granted.push(&waiter.request);
                 wakers.extend(waiter.waker.take());
+            } else if waiter.request.cpu_slots > free.cpu_slots
+                && free
+                    .memory_bytes
+                    .is_none_or(|free_mem| waiter.request.memory_bytes <= free_mem)
+            {
+                // A waiter blocked on CPU cannot start until a CPU slot frees
+                // up; keep enough headroom for the largest such waiter without
+                // letting a long CPU queue drain all free memory from 0-CPU
+                // preparation/materialization work.
+                free.take_cpu_and_slots(&waiter.request);
+                cpu_blocked_memory_floor =
+                    cpu_blocked_memory_floor.max(waiter.request.memory_bytes);
+            } else {
+                free.take(&waiter.request);
             }
         }
         for request in granted {
@@ -166,6 +206,10 @@ impl Queue {
 
     fn position(&self, id: u64) -> Option<usize> {
         self.waiters.iter().position(|waiter| waiter.id == id)
+    }
+
+    pub(super) fn used_cpu_slots(&self) -> usize {
+        self.used.cpu_slots
     }
 
     #[cfg(test)]
@@ -226,10 +270,14 @@ impl<'a> Free<'a> {
     }
 
     fn take(&mut self, request: &ResourceRequest) {
-        self.cpu_slots = self.cpu_slots.saturating_sub(request.cpu_slots);
+        self.take_cpu_and_slots(request);
         if let Some(free) = &mut self.memory_bytes {
             *free = free.saturating_sub(request.memory_bytes);
         }
+    }
+
+    fn take_cpu_and_slots(&mut self, request: &ResourceRequest) {
+        self.cpu_slots = self.cpu_slots.saturating_sub(request.cpu_slots);
         for (name, count) in &request.slots {
             let free = self.slot(name);
             *free = free.saturating_sub(*count);
@@ -438,5 +486,64 @@ mod tests {
         assert_eq!(woken, vec![1, 0, 0]);
         assert!(granted(&mut queue, ids[0]));
         assert_eq!(queue.waiting(), 2);
+    }
+
+    #[test]
+    fn higher_priority_waiters_admit_ahead_of_lower_priority_waiters() {
+        let limits = ResourceLimits::new(1, 0);
+        let mut queue = Queue::default();
+        let running = admit(&mut queue, &limits, request(1, 0));
+        assert!(granted(&mut queue, running));
+
+        let low = queue.enqueue_with_priority(request(1, 0), 2);
+        let high_first = queue.enqueue_with_priority(request(1, 0), 10);
+        let high_second = queue.enqueue_with_priority(request(1, 0), 10);
+        let mid = queue.enqueue_with_priority(request(1, 0), 5);
+        queue.dispatch(&limits);
+
+        queue.release(&request(1, 0));
+        queue.dispatch(&limits);
+        assert!(granted(&mut queue, high_first));
+        assert!(!granted(&mut queue, high_second));
+        assert!(!granted(&mut queue, mid));
+        assert!(!granted(&mut queue, low));
+
+        queue.release(&request(1, 0));
+        queue.dispatch(&limits);
+        assert!(granted(&mut queue, high_second));
+
+        queue.release(&request(1, 0));
+        queue.dispatch(&limits);
+        assert!(granted(&mut queue, mid));
+
+        queue.release(&request(1, 0));
+        queue.dispatch(&limits);
+        assert!(granted(&mut queue, low));
+    }
+
+    #[test]
+    fn cpu_blocked_waiters_do_not_starve_zero_cpu_memory_work_while_keeping_headroom() {
+        let limits = ResourceLimits::new(1, 1000);
+        let mut queue = Queue::default();
+        let running = admit(&mut queue, &limits, request(1, 200));
+        assert!(granted(&mut queue, running));
+
+        // Three 1-CPU waiters (300 each) would exhaust the remaining 800 bytes
+        // if each reserved memory independently, even though none can run until
+        // the CPU slot frees up.
+        let cpu1 = queue.enqueue_with_priority(request(1, 300), 10);
+        let cpu2 = queue.enqueue_with_priority(request(1, 300), 10);
+        let cpu3 = queue.enqueue_with_priority(request(1, 300), 10);
+        // A 0-CPU request fitting above the 300-byte headroom floor (800 - 300 = 500)
+        // is admitted, while a request that would dip below the floor waits.
+        let mem_fits = queue.enqueue_with_priority(request(0, 400), 1);
+        let mem_over = queue.enqueue_with_priority(request(0, 200), 1);
+        queue.dispatch(&limits);
+
+        assert!(!granted(&mut queue, cpu1));
+        assert!(!granted(&mut queue, cpu2));
+        assert!(!granted(&mut queue, cpu3));
+        assert!(granted(&mut queue, mem_fits));
+        assert!(!granted(&mut queue, mem_over));
     }
 }

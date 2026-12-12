@@ -18,6 +18,7 @@ fn registry() -> &'static Mutex<Vec<Weak<KernelLease>>> {
     LEASES.get_or_init(Mutex::default)
 }
 
+#[derive(Debug)]
 pub(crate) struct KernelLease {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(super) file: File,
@@ -125,15 +126,21 @@ pub(super) fn try_lock(file: &File, exclusive: bool) -> io::Result<()> {
 /// close their inherited leases or delegate writes to unmanaged services.
 /// On other hosts shared acquisition is a no-op; exclusive acquisition fails.
 pub struct WorkspaceExecutionLease {
-    _lease: Option<Arc<KernelLease>>,
+    lease: Option<Arc<KernelLease>>,
 }
 
 impl WorkspaceExecutionLease {
+    /// Whether this lease excludes other processes from running actions in the workspace.
+    #[must_use]
+    pub fn is_exclusive(&self) -> bool {
+        self.lease.as_ref().is_some_and(|lease| lease.exclusive)
+    }
+
     /// Wait for a shared (stateless) or exclusive (stateful) workspace gate.
     pub async fn acquire(workspace: &Path, exclusive: bool) -> Result<Arc<Self>> {
         if !cfg!(target_os = "linux") {
             if !exclusive {
-                return Ok(Arc::new(Self { _lease: None }));
+                return Ok(Arc::new(Self { lease: None }));
             }
             bail!("local execution leases require Linux; disable local execution state");
         }
@@ -150,9 +157,7 @@ impl WorkspaceExecutionLease {
                         wait_ms = started.elapsed().as_millis(),
                         "workspace execution gate acquired"
                     );
-                    return Ok(Arc::new(Self {
-                        _lease: Some(lease),
-                    }));
+                    return Ok(Arc::new(Self { lease: Some(lease) }));
                 }
                 Err(error)
                     if error
@@ -186,6 +191,28 @@ pub(crate) fn inheritance(workspace: &Path) -> io::Result<Vec<Arc<KernelLease>>>
         .filter_map(Weak::upgrade)
         .filter(|lease| lease.workspace == workspace && lease.active.load(Ordering::Acquire))
         .collect())
+}
+
+pub(crate) fn inheritance_scoped(
+    workspace: &Path,
+    family: Option<&Weak<KernelLease>>,
+) -> io::Result<Vec<Arc<KernelLease>>> {
+    let workspace = workspace.canonicalize()?;
+    let mut leases: Vec<Arc<KernelLease>> = registry()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(Weak::upgrade)
+        .filter(|lease| {
+            lease.workspace == workspace && lease.gate && lease.active.load(Ordering::Acquire)
+        })
+        .collect();
+    if let Some(family) = family.and_then(Weak::upgrade) {
+        if family.workspace == workspace && family.active.load(Ordering::Acquire) {
+            leases.push(family);
+        }
+    }
+    Ok(leases)
 }
 
 #[cfg(target_os = "linux")]

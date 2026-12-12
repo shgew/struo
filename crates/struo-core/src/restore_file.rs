@@ -52,6 +52,62 @@ pub(crate) fn restore(
     }
 }
 
+pub(crate) fn publish_prepared(
+    path: &Path,
+    file: tempfile::NamedTempFile,
+    mode: u32,
+) -> std::io::Result<()> {
+    use std::io::Seek as _;
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        std::fs::create_dir_all(parent)?;
+    }
+    set_mode(file.as_file(), mode)?;
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        let staging = tempfile::tempdir_in(parent)?;
+        let source = staging.path().join("file");
+        if let Err(error) = file.persist(&source) {
+            let mut inner = error.file;
+            inner.as_file_mut().rewind()?;
+            return restore(path, inner.into_file(), mode, None);
+        }
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &source,
+            rustix::fs::CWD,
+            path,
+            rustix::fs::RenameFlags::EXCHANGE,
+        )?;
+        return Ok(());
+    }
+    match file.persist(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == std::io::ErrorKind::CrossesDevices => {
+            let mut inner = error.file;
+            inner.as_file_mut().rewind()?;
+            restore(path, inner.into_file(), mode, None)
+        }
+        Err(error) => {
+            #[cfg(windows)]
+            if error.error.kind() == std::io::ErrorKind::PermissionDenied {
+                let metadata = std::fs::symlink_metadata(path)?;
+                if metadata.is_file() && metadata.permissions().readonly() {
+                    let mut permissions = metadata.permissions();
+                    permissions.set_readonly(false);
+                    std::fs::set_permissions(path, permissions)?;
+                    return error
+                        .file
+                        .persist(path)
+                        .map(|_| ())
+                        .map_err(|error| error.error);
+                }
+            }
+            Err(error.error)
+        }
+    }
+}
+
 pub(crate) fn write_content(
     file: &mut std::fs::File,
     reader: impl Read,

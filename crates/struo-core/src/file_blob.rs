@@ -15,6 +15,12 @@ use crate::{Error, Result};
 pub(crate) const FILE_BLOB_MAGIC: &[u8] = b"struo.file.v1\0";
 const FILE_BLOB_HEADER_LEN: usize = FILE_BLOB_MAGIC.len() + size_of::<u32>();
 
+/// Magic prefix and header byte length for regular-file CAS blobs, so callers
+/// can eagerly strip the framing header while streaming remote output blobs.
+pub const fn file_blob_prefetch_header() -> (&'static [u8], usize) {
+    (FILE_BLOB_MAGIC, FILE_BLOB_HEADER_LEN)
+}
+
 pub(crate) fn file_blob_len(metadata: &std::fs::Metadata) -> Option<u64> {
     metadata
         .is_file()

@@ -16,50 +16,69 @@ pub(super) async fn restore(
     permit: Arc<ResourcePermit>,
 ) -> Result<()> {
     let destination = workspace.join(&output.rel);
-    let mut input = output.blob.into_reader()?;
-    let mut prefix = [0_u8; 32];
-    let mut count = 0;
-    while count < prefix.len() {
-        let read = input
-            .read(&mut prefix[count..])
-            .map_err(|source| Error::RestoreOutput {
+    match output.blob {
+        super::RestoredBlob::ReadyFile { file, mode } => super::commit::run(|| {
+            super::with_output_lock(workspace, || {
+                if super::existing_output_matches_digest(&destination, output.digest) {
+                    return Ok(());
+                }
+                crate::restore_file::publish_prepared(&destination, file, mode).map_err(|source| {
+                    Error::RestoreOutput {
+                        path: output.rel.clone(),
+                        source,
+                    }
+                })
+            })
+        }),
+        super::RestoredBlob::Staged(blob) => {
+            let mut input = blob.into_reader()?;
+            let mut prefix = [0_u8; 32];
+            let mut count = 0;
+            while count < prefix.len() {
+                let read =
+                    input
+                        .read(&mut prefix[count..])
+                        .map_err(|source| Error::RestoreOutput {
+                            path: output.rel.clone(),
+                            source,
+                        })?;
+                if read == 0 {
+                    break;
+                }
+                count += read;
+            }
+            input.rewind().map_err(|source| Error::RestoreOutput {
                 path: output.rel.clone(),
                 source,
             })?;
-        if read == 0 {
-            break;
+            let atomic = prefix[..count].starts_with(ATOMIC_DIRECTORY_BLOB_MAGIC)
+                || prefix[..count].starts_with(crate::execute::git::snapshot::MAGIC);
+            let limits = crate::RemoteIoLimits::default().for_memory(permit.request().memory_bytes);
+            let prepared = if is_directory_blob(&prefix[..count]) {
+                prepare_directory(&output.rel, &destination, input, (staging, permit)).await?
+            } else {
+                Preparation::Unavailable(input)
+            };
+            super::commit::run(|| {
+                super::with_output_lock(workspace, || {
+                    if !atomic && super::existing_output_matches_digest(&destination, output.digest)
+                    {
+                        return Ok(());
+                    }
+                    match prepared {
+                        Preparation::Ready(tree) => tree.publish(&output.rel, &destination),
+                        Preparation::Unavailable(input) => super::restore_prefetched_output(
+                            &output.rel,
+                            &destination,
+                            input,
+                            false,
+                            limits,
+                        ),
+                    }
+                })
+            })
         }
-        count += read;
     }
-    input.rewind().map_err(|source| Error::RestoreOutput {
-        path: output.rel.clone(),
-        source,
-    })?;
-    let atomic = prefix[..count].starts_with(ATOMIC_DIRECTORY_BLOB_MAGIC)
-        || prefix[..count].starts_with(crate::execute::git::snapshot::MAGIC);
-    let limits = crate::RemoteIoLimits::default().for_memory(permit.request().memory_bytes);
-    let prepared = if is_directory_blob(&prefix[..count]) {
-        prepare_directory(&output.rel, &destination, input, (staging, permit)).await?
-    } else {
-        Preparation::Unavailable(input)
-    };
-    super::commit::run(|| {
-        super::with_output_lock(workspace, || {
-            if !atomic && super::existing_output_matches_digest(&destination, output.digest) {
-                return Ok(());
-            }
-            match prepared {
-                Preparation::Ready(tree) => tree.publish(&output.rel, &destination),
-                Preparation::Unavailable(input) => super::restore_prefetched_output(
-                    &output.rel,
-                    &destination,
-                    input,
-                    false,
-                    limits,
-                ),
-            }
-        })
-    })
 }
 
 #[cfg(test)]

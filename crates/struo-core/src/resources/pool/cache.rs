@@ -35,6 +35,7 @@ impl ResourcePool {
                 memory_bytes,
                 slots: BTreeMap::new(),
             },
+            0,
             false,
         )
         .now_or_never()

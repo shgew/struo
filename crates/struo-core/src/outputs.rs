@@ -65,6 +65,7 @@ pub(crate) async fn restore_admitted(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn restore_scoped(
     result: &ActionResult,
     workspace_root: &Path,
@@ -166,7 +167,19 @@ async fn restore_scoped(
                 if !atomic_snapshots && existing_output_matches_digest(&abs, digest) {
                     continue;
                 }
-                restore_prefetched_output(&rel, &abs, blob.into_reader()?, false, limits)?;
+                match blob {
+                    RestoredBlob::ReadyFile { file, mode } => {
+                        crate::restore_file::publish_prepared(&abs, file, mode).map_err(
+                            |source| Error::RestoreOutput {
+                                path: rel.clone(),
+                                source,
+                            },
+                        )?;
+                    }
+                    RestoredBlob::Staged(blob) => {
+                        restore_prefetched_output(&rel, &abs, blob.into_reader()?, false, limits)?;
+                    }
+                }
             }
             Ok(())
         })
@@ -463,7 +476,8 @@ fn existing_output_matches_digest_owned(
         || digest_raw_file(path, &metadata).is_ok_and(|digest| digest == expected)
 }
 
-/// Store a regular-file output in the local tier without compressing it,
+/// Store a regular-file output in the local tier using the fast local capture
+/// path (raw for small files, multi-threaded fast zstd for large files >= 2 MiB),
 /// returning `None` for anything else. The digest matches
 /// [`digest_output_file`] and ordinary capture.
 pub async fn capture_output_file_uncompressed(
@@ -472,7 +486,22 @@ pub async fn capture_output_file_uncompressed(
     cache: &CacheProvider,
     lease: &crate::ExecutionPermit,
 ) -> Result<Option<Digest>> {
+    capture_output_file_uncompressed_with_workers(output, workspace_root, cache, lease, 8).await
+}
+
+/// Like [`capture_output_file_uncompressed`], capping compression threads to
+/// `max_workers` so background captures overlapped with active downstream
+/// compilation do not starve compiler threads.
+pub async fn capture_output_file_uncompressed_with_workers(
+    output: &WorkspacePath,
+    workspace_root: &Path,
+    cache: &CacheProvider,
+    lease: &crate::ExecutionPermit,
+    max_workers: usize,
+) -> Result<Option<Digest>> {
     let abs = output.resolve(workspace_root);
+    let cap = max_workers.max(1);
+    let workers = u32::try_from(lease.host_request().cpu_slots.clamp(1, cap)).unwrap_or(1);
     let work = async move {
         let metadata = tokio::fs::symlink_metadata(&abs)
             .await
@@ -480,13 +509,16 @@ pub async fn capture_output_file_uncompressed(
         if !metadata.is_file() {
             return Ok(None);
         }
-        let expected = file_blob_len(&metadata);
         let guard = crate::resource_scope::current();
         let digest = cache
             .local_tier()
-            .put_produced_raw_sized(guard, expected, move |writer| {
-                write_file_blob(&abs, &metadata, writer)
-            })
+            .put_prefixed_file_fast_sized(
+                guard,
+                abs,
+                file_blob_header(&metadata),
+                metadata.len(),
+                workers,
+            )
             .await?;
         Ok(Some(digest))
     };
@@ -509,10 +541,86 @@ pub fn digest_output_file(path: &Path) -> Result<Option<Digest>> {
     })
 }
 
+pub(crate) enum RestoredBlob {
+    Staged(struo_cas::StagedBlob),
+    ReadyFile {
+        file: tempfile::NamedTempFile,
+        mode: u32,
+    },
+}
+
+impl RestoredBlob {
+    pub(crate) fn starts_with(&mut self, prefix: &[u8]) -> std::io::Result<bool> {
+        match self {
+            Self::Staged(blob) => blob.starts_with(prefix),
+            Self::ReadyFile { .. } => {
+                Ok(FILE_BLOB_MAGIC.starts_with(prefix) && prefix.len() <= FILE_BLOB_MAGIC.len())
+            }
+        }
+    }
+
+    pub(crate) fn inspect<T>(
+        &mut self,
+        inspect: impl FnOnce(&mut dyn Read) -> T,
+    ) -> std::io::Result<T> {
+        match self {
+            Self::Staged(blob) => blob.inspect(inspect),
+            Self::ReadyFile { file, mode } => {
+                let mut header = Vec::with_capacity(FILE_BLOB_MAGIC.len() + 4);
+                header.extend_from_slice(FILE_BLOB_MAGIC);
+                header.extend_from_slice(&mode.to_le_bytes());
+                file.as_file_mut().rewind()?;
+                let mut chained = Cursor::new(header).chain(file.as_file_mut());
+                let result = inspect(&mut chained);
+                file.as_file_mut().rewind()?;
+                Ok(result)
+            }
+        }
+    }
+
+    pub(crate) fn into_reader(self) -> Result<struo_cas::StagedBlobReader> {
+        match self {
+            Self::Staged(blob) => Ok(blob.into_reader()?),
+            Self::ReadyFile { mut file, mode } => {
+                let parent = file
+                    .path()
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .to_path_buf();
+                let mut rebuilt = tempfile::Builder::new()
+                    .prefix(".struo-rebuilt-")
+                    .tempfile_in(&parent)
+                    .map_err(|source| Error::RestoreOutput {
+                        path: parent.display().to_string(),
+                        source,
+                    })?;
+                let mut header = Vec::with_capacity(FILE_BLOB_MAGIC.len() + 4);
+                header.extend_from_slice(FILE_BLOB_MAGIC);
+                header.extend_from_slice(&mode.to_le_bytes());
+                rebuilt
+                    .write_all(&header)
+                    .and_then(|()| {
+                        file.as_file_mut().rewind()?;
+                        std::io::copy(file.as_file_mut(), &mut rebuilt)?;
+                        rebuilt.flush()
+                    })
+                    .map_err(|source| Error::RestoreOutput {
+                        path: parent.display().to_string(),
+                        source,
+                    })?;
+                Ok(
+                    struo_cas::StagedBlob::from_verified_temp(rebuilt.into_temp_path())
+                        .into_reader()?,
+                )
+            }
+        }
+    }
+}
+
 pub(crate) struct PrefetchedOutput {
     pub(crate) rel: String,
     pub(crate) digest: Digest,
-    pub(crate) blob: struo_cas::StagedBlob,
+    pub(crate) blob: RestoredBlob,
 }
 
 struct StagingDir {

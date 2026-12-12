@@ -5,6 +5,18 @@ use crate::ResourcePermit;
 
 tokio::task_local! {
     static PERMIT: Arc<ResourcePermit>;
+    static PRIORITY: usize;
+}
+
+/// Associate a scheduling priority with all resource acquisitions made while
+/// `future` is polled. Higher values are admitted ahead of lower ones; equal
+/// priorities stay FIFO.
+pub async fn with_scheduling_priority<F: Future>(priority: usize, future: F) -> F::Output {
+    PRIORITY.scope(priority, future).await
+}
+
+pub(crate) fn current_priority() -> usize {
+    PRIORITY.try_with(|priority| *priority).unwrap_or(0)
 }
 
 /// Retain an admitted reservation for execution and any owned blocking work.

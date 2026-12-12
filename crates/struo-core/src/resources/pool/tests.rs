@@ -35,9 +35,9 @@ async fn worker_admission_splits_exactly_and_a_warm_miss_does_not_change_the_que
     assert_eq!(pool.used(), (1, 2804));
     let mut older = pin!(pool.acquire_required(request.clone()));
     assert!(futures::poll!(&mut older).is_pending());
-    assert_eq!(pool.lock().waiting(), 1);
+    assert_eq!(pool.waiting(), 1);
     assert!(pool.try_acquire_worker_request(request).unwrap().is_none());
-    assert_eq!(pool.lock().waiting(), 1);
+    assert_eq!(pool.waiting(), 1);
     assert_eq!(pool.used(), (1, 2804));
     drop(active);
     drop(older.await.unwrap());
@@ -329,4 +329,36 @@ async fn undeclared_requests_never_reserve_zero_memory() {
     let _first = bounded.acquire(ResourceRequest::default()).await;
     let _second = bounded.acquire_client(0, BTreeMap::new()).await;
     pending(bounded.acquire(ResourceRequest::default())).await;
+}
+
+#[tokio::test]
+async fn release_cpu_slots_frees_cpu_while_keeping_memory_until_drop() {
+    let pool = pool(ResourceLimits::new(1, 1024));
+    let first = pool
+        .acquire_required(ResourceRequest::new(1, 512))
+        .await
+        .unwrap();
+    assert_eq!(pool.used(), (1, 512));
+
+    let waiter = tokio::spawn({
+        let pool = Arc::clone(&pool);
+        async move {
+            pool.acquire_required(ResourceRequest::new(1, 256))
+                .await
+                .unwrap()
+        }
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(pool.waiting(), 1);
+
+    first.release_cpu_slots();
+    first.release_cpu_slots();
+    let second = waiter.await.unwrap();
+    assert_eq!(pool.used(), (1, 768));
+
+    drop(first);
+    assert_eq!(pool.used(), (1, 256));
+
+    drop(second);
+    assert!(pool.is_idle());
 }

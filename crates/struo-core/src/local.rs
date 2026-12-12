@@ -160,11 +160,12 @@ async fn spawn_retrying_busy(
     stdout: Option<std::fs::File>,
     stderr: Option<std::fs::File>,
     workspace: &Path,
+    lease_scope: Option<&crate::local_state::LeaseInheritance>,
 ) -> std::io::Result<GroupChild> {
     let (stdout, stderr) = (stdout.as_ref(), stderr.as_ref());
     let mut delay = std::time::Duration::from_millis(2);
     for _ in 0..BUSY_EXECUTABLE_RETRIES {
-        match spawn(command, network, stdout, stderr, workspace) {
+        match spawn(command, network, stdout, stderr, workspace, lease_scope) {
             Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 debug!(%error, delay_ms = delay.as_millis(), "retrying busy executable");
                 tokio::time::sleep(delay).await;
@@ -173,7 +174,7 @@ async fn spawn_retrying_busy(
             result => return result,
         }
     }
-    spawn(command, network, stdout, stderr, workspace)
+    spawn(command, network, stdout, stderr, workspace, lease_scope)
 }
 
 fn spawn(
@@ -182,8 +183,16 @@ fn spawn(
     stdout: Option<&std::fs::File>,
     stderr: Option<&std::fs::File>,
     workspace: &Path,
+    lease_scope: Option<&crate::local_state::LeaseInheritance>,
 ) -> std::io::Result<GroupChild> {
-    let leases = crate::local_state::inheritance(workspace)?;
+    let leases = match lease_scope {
+        Some(crate::local_state::LeaseInheritance::Scoped(family)) => {
+            crate::local_state::inheritance_scoped(workspace, family.as_ref())?
+        }
+        Some(crate::local_state::LeaseInheritance::AllActive) | None => {
+            crate::local_state::inheritance(workspace)?
+        }
+    };
     #[cfg(target_os = "macos")]
     {
         let _ = network;
@@ -292,6 +301,14 @@ async fn spawn_and_capture(
     } = invocation;
     let mut argv = resolve_execution_argv(argv, workspace_root);
     let mut env = resolve_execution_env(env, workspace_root);
+    if !read_only_workspace {
+        if let Some(auth) = invocation
+            .lease
+            .and_then(crate::ExecutionPermit::jobserver_auth)
+        {
+            inject_jobserver_env(&mut env, &auth);
+        }
+    }
     let scratch = private_outputs::prepare_scratch(invocation, &mut argv)?;
     let scratch_path = scratch.as_ref().map(|(_, path)| path);
     let (program, rest) = argv.split_first().ok_or(Error::EmptyArgv)?;
@@ -342,12 +359,22 @@ async fn spawn_and_capture(
     );
 
     let started = std::time::Instant::now();
-    let mut group = spawn_retrying_busy(&mut command, network, stdout, stderr, workspace_root)
-        .await
-        .map_err(|source| Error::Spawn {
-            program: program.clone(),
-            source,
-        })?;
+    let lease_scope = invocation
+        .lease
+        .map(crate::ExecutionPermit::local_state_lease);
+    let mut group = spawn_retrying_busy(
+        &mut command,
+        network,
+        stdout,
+        stderr,
+        workspace_root,
+        lease_scope,
+    )
+    .await
+    .map_err(|source| Error::Spawn {
+        program: program.clone(),
+        source,
+    })?;
     let stdout_pipe = group.take_stdout();
     let stderr_pipe = group.take_stderr();
     // A remote upload can outlast the pipe drain deadline even after EOF.
@@ -355,6 +382,9 @@ async fn spawn_and_capture(
     let pipes = capture::capture_pipes(capture, &local_cache, stdout_pipe, stderr_pipe, redirect);
     let (status, (mut stdout, mut stderr)) =
         Box::pin(supervise::supervise(group, program, timeout_ms, pipes)).await?;
+    if let Some(lease) = invocation.lease {
+        lease.rebalance_jobserver();
+    }
     if let Some(scratch) = scratch_path {
         crate::access_trace::tracked::complete(reads, scratch);
     }
@@ -454,4 +484,32 @@ async fn restore_redirects(
         }
     }
     crate::outputs::restore_streams(&redirected, workspace_root, cache).await
+}
+
+fn has_jobserver_flag(value: &str) -> bool {
+    value.contains("--jobserver-auth") || value.contains("--jobserver-fds")
+}
+
+fn inject_jobserver_env(env: &mut BTreeMap<String, String>, auth: &str) {
+    if env
+        .get("MAKEFLAGS")
+        .is_some_and(|value| has_jobserver_flag(value))
+        || env
+            .get("CARGO_MAKEFLAGS")
+            .is_some_and(|value| has_jobserver_flag(value))
+    {
+        return;
+    }
+    match env.get_mut("MAKEFLAGS") {
+        Some(existing) if !existing.is_empty() => {
+            existing.push(' ');
+            existing.push_str(auth);
+        }
+        Some(existing) => {
+            existing.push_str(auth);
+        }
+        None => {
+            env.insert("MAKEFLAGS".into(), auth.to_owned());
+        }
+    }
 }

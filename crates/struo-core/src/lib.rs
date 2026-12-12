@@ -28,6 +28,7 @@ mod execution_path;
 pub mod execution_tool;
 mod executor;
 mod file_blob;
+pub use file_blob::file_blob_prefetch_header;
 mod fingerprint_store;
 mod input_digest;
 mod lint_results;
@@ -47,8 +48,8 @@ pub use output_locks::action_output_lock_paths;
 mod outputs;
 pub use outputs::capture_admitted as capture_outputs_admitted;
 pub use outputs::{
-    capture_output_file_uncompressed, digest_output_file, existing_directory_output_matches_digest,
-    existing_output_matches_digest,
+    capture_output_file_uncompressed, capture_output_file_uncompressed_with_workers,
+    digest_output_file, existing_directory_output_matches_digest, existing_output_matches_digest,
 };
 mod path;
 pub mod persistent_worker;
@@ -127,7 +128,7 @@ pub use plan::{BuiltPlan, NodeInfo, Plan, PlanError, PlanNode, PlanOutcome};
 pub use reproducibility::{
     verify_reproducible, ReproducibilityDifference, ReproducibilityReport, ReproducibilityTrial,
 };
-pub use resource_scope::{with_execution_permit, with_resource_permit};
+pub use resource_scope::{with_execution_permit, with_resource_permit, with_scheduling_priority};
 pub use resources::{
     EvictableCache, ResourceLimits, ResourcePermit, ResourcePool, ResourceRequest,
 };
