@@ -303,4 +303,21 @@ async fn raw_production_stores_plain_bytes_and_rejects_the_compressed_marker() {
         .is_err());
     assert!(!cas.has_blob(&marked_digest).await.unwrap());
     assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
+
+    let small = b"small inline raw payload".to_vec();
+    let small_copy = small.clone();
+    let small_digest = provider
+        .put_produced_raw_sized((), Some(small.len() as u64), move |out| {
+            out.write_all(&small_copy)
+        })
+        .await
+        .unwrap();
+    assert_eq!(small_digest, Digest::of_bytes(&small));
+    assert_eq!(cas.get_blob(&small_digest).await.unwrap(), small);
+
+    assert!(provider
+        .put_produced_raw_sized((), Some(10), |out| out.write_all(b"short"))
+        .await
+        .is_err());
+    assert_eq!(std::fs::read_dir(cas.scratch_dir()).unwrap().count(), 0);
 }

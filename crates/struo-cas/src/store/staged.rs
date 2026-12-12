@@ -21,6 +21,7 @@ pub struct StagedBlob {
 enum Backing {
     Raw(std::fs::File, tokio::sync::SemaphorePermit<'static>),
     Temporary(PathBuf),
+    OwnedTemp(tempfile::TempPath),
 }
 
 impl std::fmt::Debug for StagedBlob {
@@ -30,6 +31,15 @@ impl std::fmt::Debug for StagedBlob {
 }
 
 impl StagedBlob {
+    /// Wrap a temporary file that already holds integrity-verified decoded blob
+    /// bytes. Dropping the lease removes the file.
+    pub fn from_verified_temp(temp: tempfile::TempPath) -> Self {
+        Self {
+            backing: Backing::OwnedTemp(temp),
+            directory: None,
+        }
+    }
+
     /// Inspect decoded bytes without consuming the lease or retaining another file handle.
     pub fn starts_with(&mut self, prefix: &[u8]) -> io::Result<bool> {
         self.inspect(|reader| {
@@ -48,6 +58,10 @@ impl StagedBlob {
                 temporary = std::fs::File::open(path)?;
                 &mut temporary
             }
+            Backing::OwnedTemp(path) => {
+                temporary = std::fs::File::open(path)?;
+                &mut temporary
+            }
         };
         let result = inspect(file);
         file.rewind()?;
@@ -56,17 +70,25 @@ impl StagedBlob {
 
     /// Open a bounded-memory reader, retaining the lease until it is dropped.
     pub fn into_reader(self) -> Result<StagedBlobReader> {
-        let (file, pin) = match self.backing {
-            Backing::Raw(file, pin) => (file, Some(pin)),
+        let (file, pin, owned_temp) = match self.backing {
+            Backing::Raw(file, pin) => (file, Some(pin), None),
             Backing::Temporary(path) => {
                 let file =
                     std::fs::File::open(&path).map_err(|source| Error::Io { path, source })?;
-                (file, None)
+                (file, None, None)
+            }
+            Backing::OwnedTemp(temp) => {
+                let file = std::fs::File::open(&temp).map_err(|source| Error::Io {
+                    path: temp.to_path_buf(),
+                    source,
+                })?;
+                (file, None, Some(temp))
             }
         };
         Ok(StagedBlobReader {
             file,
             _directory: self.directory,
+            _owned_temp: owned_temp,
             _pin: pin,
         })
     }
@@ -76,6 +98,7 @@ impl StagedBlob {
 pub struct StagedBlobReader {
     file: std::fs::File,
     _directory: Option<tempfile::TempDir>,
+    _owned_temp: Option<tempfile::TempPath>,
     _pin: Option<tokio::sync::SemaphorePermit<'static>>,
 }
 

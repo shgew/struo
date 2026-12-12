@@ -42,6 +42,18 @@ pub struct ActionCacheHit {
     pub blobs_available: bool,
 }
 
+/// An action result looked up without probing every remote output blob up front.
+#[derive(Debug)]
+pub struct LazyActionCacheHit {
+    /// The cached result, without changing its serialized representation.
+    pub result: ActionResult,
+    /// All referenced blobs were verified present when this lookup completed.
+    pub blobs_available: bool,
+    /// The record came from a remote tier (or prefetched remote bundle) without
+    /// verifying output blob existence; callers must recover on `BlobNotFound`.
+    pub remote_unchecked: bool,
+}
+
 impl CacheProvider {
     /// Open a purely local store rooted at `root`.
     pub fn open_local(root: impl Into<PathBuf>) -> Self {
@@ -258,6 +270,37 @@ impl CacheProvider {
     /// and filesystems without hardlink support use bounded decoding instead.
     pub async fn stage_blob(&self, digest: &Digest, parent: &Path) -> Result<crate::StagedBlob> {
         self.stage_blob_guarded(digest, parent, ()).await
+    }
+
+    /// Verify and stream a blob's decoded bytes directly into `sink` in a
+    /// single pass, downloading from the remote tier when absent locally.
+    pub async fn restore_blob_to_sink_guarded<
+        W: std::io::Write + Send + 'static,
+        G: Send + 'static,
+    >(
+        &self,
+        digest: &Digest,
+        sink: W,
+        guard: G,
+    ) -> Result<W> {
+        match self {
+            Self::Local(cas) => cas.stream_blob_to_sink_guarded(digest, sink, guard).await,
+            Self::Remote(cache) => {
+                cache
+                    .restore_blob_to_sink_guarded(digest, sink, guard)
+                    .await
+            }
+            Self::Tuist(cache) => {
+                let owner = std::sync::Arc::new(std::sync::Mutex::new(guard));
+                cache
+                    .ensure_blob_local_guarded(digest, std::sync::Arc::clone(&owner))
+                    .await?;
+                cache
+                    .local()
+                    .stream_blob_to_sink_guarded(digest, sink, owner)
+                    .await
+            }
+        }
     }
 
     /// Stage a blob while retaining an owner through blocking decoding work.
@@ -503,6 +546,11 @@ impl CacheProvider {
             .map(|hit| hit.result))
     }
 
+    /// Whether this provider has a remote tier in addition to its local store.
+    pub fn has_remote(&self) -> bool {
+        !matches!(self, Self::Local(_))
+    }
+
     /// Look up an action result, retaining any provider-side availability check
     /// so execution does not have to repeat it once per referenced blob.
     pub async fn lookup_action_result(&self, action: &Digest) -> Result<Option<ActionCacheHit>> {
@@ -518,6 +566,102 @@ impl CacheProvider {
             }
             Self::Tuist(cache) => cache.lookup_action_result(action).await,
             Self::Remote(cache) => cache.lookup_action_result(action).await,
+        }
+    }
+
+    /// Look up an action result without probing remote output blobs up front.
+    /// Callers using this recover from evicted blobs lazily on materialization.
+    pub async fn lookup_action_result_lazy(
+        &self,
+        action: &Digest,
+    ) -> Result<Option<LazyActionCacheHit>> {
+        match self {
+            Self::Local(cas) => {
+                Ok(cas
+                    .get_action_result(action)
+                    .await?
+                    .map(|result| LazyActionCacheHit {
+                        result,
+                        blobs_available: false,
+                        remote_unchecked: false,
+                    }))
+            }
+            Self::Tuist(cache) => {
+                Ok(cache
+                    .lookup_action_result(action)
+                    .await?
+                    .map(|hit| LazyActionCacheHit {
+                        result: hit.result,
+                        blobs_available: hit.blobs_available,
+                        remote_unchecked: false,
+                    }))
+            }
+            Self::Remote(cache) => cache.lookup_action_result_lazy(action).await,
+        }
+    }
+
+    /// Abort any unclaimed speculative blob prefetches started by a remote bundle.
+    pub fn cancel_unclaimed_prefetches(&self) {
+        if let Self::Remote(cache) = self {
+            cache.cancel_unclaimed_prefetches();
+        }
+    }
+
+    /// Prefetch a remote action-result bundle into this provider's in-memory
+    /// read-through map. Lookups still verify exact computed action digests.
+    pub async fn prefetch_action_bundle(&self, key: &Digest) -> Result<usize> {
+        match self {
+            Self::Remote(cache) => cache.prefetch_action_bundle(key).await,
+            Self::Local(_) | Self::Tuist(_) => Ok(0),
+        }
+    }
+
+    /// Prefetch a remote action-result bundle and immediately begin streaming
+    /// any output blobs the bundle marks for eager materialization into
+    /// `staging_dir`.
+    pub async fn prefetch_action_bundle_with_outputs(
+        &self,
+        key: &Digest,
+        staging_dir: Option<PathBuf>,
+        strip_header: Option<(&'static [u8], usize)>,
+    ) -> Result<usize> {
+        match self {
+            Self::Remote(cache) => {
+                cache
+                    .prefetch_action_bundle_with_outputs(key, staging_dir, strip_header)
+                    .await
+            }
+            Self::Local(_) | Self::Tuist(_) => Ok(0),
+        }
+    }
+
+    /// Claim an eagerly prefetched output file for `digest`, awaiting an
+    /// in-flight download when one was already started by the bundle prefetch.
+    pub async fn take_prefetched_file(&self, digest: &Digest) -> Option<crate::PrefetchedFile> {
+        match self {
+            Self::Remote(cache) => cache.take_prefetched_file(digest).await,
+            Self::Local(_) | Self::Tuist(_) => None,
+        }
+    }
+
+    /// Flush any remote action-result hits queued for background local mirroring.
+    pub async fn flush_pending_mirrors(&self) {
+        if let Self::Remote(cache) = self {
+            cache.flush_pending_mirrors().await;
+        }
+    }
+
+    /// Publish this session's observed action results as one compressed remote
+    /// prefetch bundle under `key`, tagging `prefetch_blobs` for eager download
+    /// on fresh checkouts.
+    pub async fn publish_action_bundle(
+        &self,
+        key: &Digest,
+        prefetch_blobs: &[Digest],
+    ) -> Result<()> {
+        match self {
+            Self::Remote(cache) => cache.publish_action_bundle(key, prefetch_blobs).await,
+            Self::Local(_) | Self::Tuist(_) => Ok(()),
         }
     }
 

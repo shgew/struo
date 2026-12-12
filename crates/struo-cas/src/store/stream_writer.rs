@@ -55,7 +55,7 @@ impl Writer {
 
     pub(super) fn raw(raw: std::fs::File, expected: Option<u64>) -> Self {
         Self {
-            raw: BufWriter::new(raw),
+            raw: BufWriter::with_capacity(512 * 1024, raw),
             encoded: None,
             hasher: blake3::Hasher::new(),
             size: 0,

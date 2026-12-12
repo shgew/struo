@@ -7,12 +7,14 @@
 //! instead read and conditionally establish records in the authoritative remote
 //! tier, propagating publication failures.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
+use base64::Engine as _;
 use bytes::Bytes;
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -20,13 +22,18 @@ use tokio::sync::Semaphore;
 
 use crate::transfer::{self, TransferDirection};
 use crate::tuist::Flights;
-use crate::{ActionCacheHit, ActionResult, Cas, Digest, Error, ErrorKind, Result, TransferBudget};
+use crate::{
+    ActionCacheHit, ActionResult, Cas, Digest, Error, ErrorKind, LazyActionCacheHit, Result,
+    TransferBudget,
+};
 
 mod aws_credentials;
+mod bundle;
 mod http;
 mod object_storage;
 mod sprites;
 
+pub use self::bundle::PrefetchedFile;
 pub use self::http::{HttpCacheAuth, HttpCacheConnection, HttpCacheRemote};
 pub use self::object_storage::ObjectStoreRemote;
 pub use self::sprites::SpritesCacheRemote;
@@ -42,6 +49,21 @@ const DEFAULT_MAX_CONCURRENT_TRANSFERS: usize = 8;
 /// declares the real size. Records list digests, so nearly all are smaller;
 /// a larger one is requested again once its full reservation is available.
 const EXPECTED_ACTION_RECORD_BYTES: u64 = 64 * 1024;
+/// Largest single small blob piggybacked inside an action record so remote
+/// hits avoid a second round trip for tiny outputs such as discovered-input
+/// records or build-script flags.
+const MAX_INLINE_BLOB_BYTES: u64 = 32 * 1024;
+/// Cumulative uncompressed limit for all inline blobs in one action record,
+/// keeping the encoded JSON comfortably within `EXPECTED_ACTION_RECORD_BYTES`.
+const MAX_TOTAL_INLINE_BYTES: u64 = 40 * 1024;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RemoteActionRecord {
+    #[serde(flatten)]
+    result: ActionResult,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    inline_blobs: BTreeMap<String, String>,
+}
 
 /// Memory reading and decoding a `size`-byte action record holds: the bytes
 /// read, one more to detect an overlong body, and the decoded record.
@@ -118,6 +140,14 @@ pub trait RemoteStore: Send + Sync + fmt::Debug + 'static {
 
     /// Stream the object at `key`, or `None` when it is absent.
     async fn get(&self, key: &str) -> Result<Option<RemoteBody>>;
+
+    /// Stream the object at `key`, returning whether the body is already a
+    /// zstd frame whose decoded length is `RemoteBody.size`. Stores that keep
+    /// blobs zstd-compressed override this so local CAS mirroring verifies the
+    /// decoded digest without re-compressing.
+    async fn get_zstd(&self, key: &str) -> Result<Option<(RemoteBody, bool)>> {
+        Ok(self.get(key).await?.map(|body| (body, false)))
+    }
 
     /// Store `bytes` at `key`.
     async fn put_bytes(&self, key: &str, bytes: Bytes) -> Result<()>;
@@ -209,6 +239,7 @@ pub struct RemoteCache {
     budget: TransferBudget,
     transfers: Arc<Semaphore>,
     downloads: Arc<Flights>,
+    bundles: Arc<bundle::BundleState>,
 }
 
 impl RemoteCache {
@@ -222,6 +253,7 @@ impl RemoteCache {
             budget: TransferBudget::default(),
             transfers,
             downloads: Arc::default(),
+            bundles: Arc::default(),
         }
     }
 
@@ -287,6 +319,166 @@ impl RemoteCache {
         }
     }
 
+    pub(crate) async fn prefetch_action_bundle(&self, key: &Digest) -> Result<usize> {
+        self.prefetch_action_bundle_with_outputs(key, None, None)
+            .await
+    }
+
+    pub(crate) async fn prefetch_action_bundle_with_outputs(
+        &self,
+        key: &Digest,
+        staging_dir: Option<PathBuf>,
+        strip_header: Option<(&'static [u8], usize)>,
+    ) -> Result<usize> {
+        let remote_key = bundle::bundle_key(key);
+        let permit = self
+            .transfers
+            .acquire()
+            .await
+            .expect("transfer semaphore remains open");
+        let Some(body) = self.store.get(&remote_key).await? else {
+            return Ok(0);
+        };
+        if body.size > bundle::MAX_BUNDLE_ENCODED_BYTES {
+            return Ok(0);
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(body.size).unwrap_or_default());
+        body.reader
+            .take(bundle::MAX_BUNDLE_ENCODED_BYTES.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|error| {
+                self.error(
+                    "get action bundle",
+                    ErrorKind::Unavailable,
+                    format!("reading action bundle {key}: {error}"),
+                )
+            })?;
+        drop(permit);
+        if bytes.len() as u64 != body.size {
+            return Ok(0);
+        }
+        let bundles = Arc::clone(&self.bundles);
+        let (count, prefetch_blobs) =
+            tokio::task::spawn_blocking(move || bundles.decode_and_load(&bytes))
+                .await
+                .unwrap_or(None)
+                .unwrap_or((0, Vec::new()));
+        if count > 0 {
+            tracing::debug!(
+                provider = self.store.provider(),
+                bundle_key = %key,
+                actions = count,
+                prefetch_blobs = prefetch_blobs.len(),
+                encoded_bytes = body.size,
+                "prefetched remote action result bundle"
+            );
+            if !prefetch_blobs.is_empty() {
+                self.spawn_blob_prefetches(prefetch_blobs, staging_dir, strip_header);
+            }
+        }
+        Ok(count)
+    }
+
+    fn spawn_blob_prefetches(
+        &self,
+        digests: Vec<Digest>,
+        staging_dir: Option<PathBuf>,
+        strip_header: Option<(&'static [u8], usize)>,
+    ) {
+        let staging_dir = staging_dir.unwrap_or_else(|| self.local.scratch_dir());
+        for digest in digests {
+            if is_empty_blob(&digest) || self.bundles.lookup_blob(&digest).is_some() {
+                continue;
+            }
+            let Some(tx) = self.bundles.register_file_prefetch(digest) else {
+                continue;
+            };
+            // Clone only transport handles (not `self.bundles`) so BundleState::drop
+            // can abort any unclaimed prefetch tasks without a reference cycle.
+            let local = self.local.clone();
+            let store = Arc::clone(&self.store);
+            let budget = self.budget.clone();
+            let transfers = Arc::clone(&self.transfers);
+            let downloads = Arc::clone(&self.downloads);
+            let dir = staging_dir.clone();
+            let handle = tokio::spawn(async move {
+                let result = prefetch_single_blob(
+                    local,
+                    store,
+                    budget,
+                    transfers,
+                    downloads,
+                    digest,
+                    dir,
+                    strip_header,
+                )
+                .await;
+                let _ = tx.send(result);
+            });
+            self.bundles.track_prefetch_task(handle);
+        }
+    }
+
+    pub(crate) async fn take_prefetched_file(&self, digest: &Digest) -> Option<PrefetchedFile> {
+        let rx = self.bundles.take_file_prefetch_rx(digest)?;
+        rx.await.ok().flatten()
+    }
+
+    pub(crate) fn cancel_unclaimed_prefetches(&self) {
+        self.bundles.cancel_unclaimed_prefetches();
+    }
+
+    pub(crate) async fn flush_pending_mirrors(&self) {
+        let batch = self.bundles.take_pending_mirrors();
+        if batch.is_empty() {
+            return;
+        }
+        mirror_action_batch(self.local.clone(), batch).await;
+    }
+
+    pub(crate) async fn publish_action_bundle(
+        &self,
+        key: &Digest,
+        prefetch_blobs: &[Digest],
+    ) -> Result<()> {
+        if self.access == RemoteAccess::ReadOnly {
+            return Ok(());
+        }
+        let Some(encoded) = self.bundles.encode(&self.local, prefetch_blobs).await? else {
+            return Ok(());
+        };
+        let remote_key = bundle::bundle_key(key);
+        let encoded_len = encoded.len();
+        let permit = self
+            .transfers
+            .acquire()
+            .await
+            .expect("transfer semaphore remains open");
+        let result = self.store.put_bytes(&remote_key, encoded).await;
+        drop(permit);
+        match result {
+            Ok(()) => {
+                tracing::debug!(
+                    provider = self.store.provider(),
+                    bundle_key = %key,
+                    prefetch_blobs = prefetch_blobs.len(),
+                    encoded_bytes = encoded_len,
+                    "published remote action result bundle"
+                );
+            }
+            Err(error) => {
+                tracing::debug!(
+                    provider = self.store.provider(),
+                    bundle_key = %key,
+                    error = %error,
+                    "failed to publish remote action result bundle"
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn get_blob(&self, digest: &Digest) -> Result<Vec<u8>> {
         match self.local.get_blob(digest).await {
             Ok(bytes) => return Ok(bytes),
@@ -295,6 +487,10 @@ impl RemoteCache {
                 tracing::warn!(blob_digest = %digest, error = %error, "refetching a corrupt local blob");
             }
             Err(error) => return Err(error),
+        }
+        if let Some(bytes) = self.bundles.lookup_blob(digest) {
+            let _ = self.local.mirror_blob(digest, &bytes).await;
+            return Ok(bytes);
         }
         self.ensure_blob_local_guarded(digest, ()).await?;
         self.local.get_blob(digest).await
@@ -347,6 +543,10 @@ impl RemoteCache {
             self.local.mirror_blob(digest, &[]).await?;
             return Ok(());
         }
+        if let Some(bytes) = self.bundles.lookup_blob(digest) {
+            self.local.mirror_blob(digest, &bytes).await?;
+            return Ok(());
+        }
         let _flight = self.downloads.acquire(*digest).await;
         if self.local.has_blob(digest).await? {
             return Ok(());
@@ -359,7 +559,7 @@ impl RemoteCache {
                 .acquire_owned()
                 .await
                 .expect("transfer semaphore remains open");
-            let Some(body) = self.store.get(&key).await? else {
+            let Some((body, compressed)) = self.store.get_zstd(&key).await? else {
                 return Err(Error::BlobNotFound(*digest));
             };
             let staging = if let Some((size, reservation)) = staged.take() {
@@ -389,8 +589,120 @@ impl RemoteCache {
                 continue;
             };
             return self
-                .store_blob(digest, body, (guard, permit, memory, staging))
+                .store_blob(digest, body, compressed, (guard, permit, memory, staging))
                 .await;
+        }
+    }
+
+    /// Download (if missing locally) and verify a blob, streaming its decoded
+    /// bytes straight into `sink` in a single pass while mirroring the blob
+    /// into local CAS.
+    pub(crate) async fn restore_blob_to_sink_guarded<
+        W: std::io::Write + Send + 'static,
+        G: Send + 'static,
+    >(
+        &self,
+        digest: &Digest,
+        mut sink: W,
+        guard: G,
+    ) -> Result<W> {
+        if self.local.has_blob(digest).await? {
+            match self
+                .local
+                .stream_blob_to_sink_guarded(digest, sink, guard)
+                .await
+            {
+                Ok(sink) => return Ok(sink),
+                Err(error) => return Err(error),
+            }
+        }
+        if is_empty_blob(digest) {
+            self.local.mirror_blob(digest, &[]).await?;
+            return Ok(sink);
+        }
+        if let Some(bytes) = self.bundles.lookup_blob(digest) {
+            self.local.mirror_blob(digest, &bytes).await?;
+            sink.write_all(&bytes).map_err(|source| Error::Io {
+                path: self.local.blob_path(digest),
+                source,
+            })?;
+            sink.flush().map_err(|source| Error::Io {
+                path: self.local.blob_path(digest),
+                source,
+            })?;
+            return Ok(sink);
+        }
+        let _flight = self.downloads.acquire(*digest).await;
+        if self.local.has_blob(digest).await? {
+            return self
+                .local
+                .stream_blob_to_sink_guarded(digest, sink, guard)
+                .await;
+        }
+        let key = blob_key(digest);
+        let mut staged = None;
+        loop {
+            let memory = self.budget.reserve_memory(DOWNLOAD_MEMORY_BYTES).await?;
+            let permit = Arc::clone(&self.transfers)
+                .acquire_owned()
+                .await
+                .expect("transfer semaphore remains open");
+            let Some((body, compressed)) = self.store.get_zstd(&key).await? else {
+                return Err(Error::BlobNotFound(*digest));
+            };
+            let staging = if let Some((size, reservation)) = staged.take() {
+                if body.size != size {
+                    return Err(self.error(
+                        "get blob",
+                        ErrorKind::Protocol,
+                        "object size changed while waiting for staging".into(),
+                    ));
+                }
+                reservation
+            } else if let Some(reservation) = self
+                .budget
+                .reserve_staging(staging_bytes(body.size))
+                .now_or_never()
+            {
+                reservation?
+            } else {
+                let size = body.size;
+                drop((body, permit, memory));
+                staged = Some((
+                    size,
+                    self.budget.reserve_staging(staging_bytes(size)).await?,
+                ));
+                continue;
+            };
+            let started = Instant::now();
+            let size = body.size;
+            let (stored, sink) = self
+                .local
+                .mirror_remote_verified_with_tee(
+                    RemoteReader(body.reader),
+                    size,
+                    compressed,
+                    Some(*digest),
+                    None,
+                    sink,
+                    (guard, permit, memory, staging),
+                )
+                .await
+                .map_err(|error| self.ingest_error(digest, error, compressed))?;
+            if stored != *digest {
+                return Err(self.error(
+                    "get blob",
+                    ErrorKind::Corrupt,
+                    format!("remote blob {digest} hashed to {stored}"),
+                ));
+            }
+            transfer::record(
+                TransferDirection::Download,
+                *digest,
+                size,
+                started.elapsed(),
+            );
+            return Ok(sink);
         }
     }
 
@@ -398,6 +710,7 @@ impl RemoteCache {
         &self,
         digest: &Digest,
         body: RemoteBody,
+        compressed: bool,
         guard: G,
     ) -> Result<()> {
         let started = Instant::now();
@@ -406,13 +719,13 @@ impl RemoteCache {
             .mirror_remote_verified(
                 RemoteReader(body.reader),
                 body.size,
-                false,
+                compressed,
                 Some(*digest),
                 None,
                 guard,
             )
             .await
-            .map_err(|error| self.ingest_error(digest, error))?;
+            .map_err(|error| self.ingest_error(digest, error, compressed))?;
         if stored != *digest {
             return Err(self.error(
                 "get blob",
@@ -440,17 +753,64 @@ impl RemoteCache {
         &self,
         action: &Digest,
     ) -> Result<Option<ActionCacheHit>> {
+        Ok(self
+            .lookup_action_result_inner(action, true)
+            .await?
+            .map(|hit| ActionCacheHit {
+                result: hit.result,
+                blobs_available: hit.blobs_available,
+            }))
+    }
+
+    /// Look up an action result without probing remote output blobs up front.
+    /// Callers using this rely on lazy materialization and recovery when a
+    /// referenced blob has been evicted.
+    pub(crate) async fn lookup_action_result_lazy(
+        &self,
+        action: &Digest,
+    ) -> Result<Option<LazyActionCacheHit>> {
+        self.lookup_action_result_inner(action, false).await
+    }
+
+    async fn lookup_action_result_inner(
+        &self,
+        action: &Digest,
+        verify_blobs: bool,
+    ) -> Result<Option<LazyActionCacheHit>> {
+        if !verify_blobs {
+            if let Some(result) = self.bundles.lookup_action(action) {
+                tracing::debug!(action_digest = %action, tier = "remote-bundle", "action cache hit");
+                self.bundles.record_observed(*action, &result);
+                if self.bundles.queue_mirror(*action, result.clone()) >= 64 {
+                    let batch = self.bundles.take_pending_mirrors();
+                    if !batch.is_empty() {
+                        let local = self.local.clone();
+                        let handle = tokio::spawn(mirror_action_batch(local, batch));
+                        self.bundles.track_prefetch_task(handle);
+                    }
+                }
+                return Ok(Some(LazyActionCacheHit {
+                    result,
+                    blobs_available: false,
+                    remote_unchecked: true,
+                }));
+            }
+        }
         if let Some(result) = self.local.get_action_result(action).await? {
             tracing::debug!(action_digest = %action, tier = "local", "action cache hit");
-            return Ok(Some(ActionCacheHit {
+            self.bundles.record_observed(*action, &result);
+            return Ok(Some(LazyActionCacheHit {
                 result,
                 blobs_available: false,
+                remote_unchecked: false,
             }));
         }
-        let Some(result) = self.get_action_result_remote(action).await? else {
+        let Some((result, inline_blobs)) =
+            self.get_action_result_remote_with_inline(action).await?
+        else {
             return Ok(None);
         };
-        if !self.referenced_blobs_available(&result).await? {
+        if verify_blobs && !self.referenced_blobs_available(&result).await? {
             tracing::debug!(
                 provider = self.store.provider(),
                 action_digest = %action,
@@ -459,16 +819,29 @@ impl RemoteCache {
             return Ok(None);
         }
         tracing::debug!(action_digest = %action, tier = "remote", "action cache hit");
-        if let Err(error) = self.local.mirror_action_result(action, &result).await {
+        self.bundles.record_observed(*action, &result);
+        if !verify_blobs {
+            for (digest, bytes) in inline_blobs {
+                if !self.local.has_blob(&digest).await.unwrap_or(false) {
+                    let _ = self.local.put_blob(&bytes).await;
+                }
+            }
+        }
+        if let Err(error) = self
+            .local
+            .mirror_action_result_atomic(action, &result)
+            .await
+        {
             tracing::warn!(
                 action_digest = %action,
                 error = %error,
                 "failed to persist remote action result locally"
             );
         }
-        Ok(Some(ActionCacheHit {
+        Ok(Some(LazyActionCacheHit {
             result,
-            blobs_available: true,
+            blobs_available: verify_blobs,
+            remote_unchecked: !verify_blobs,
         }))
     }
 
@@ -478,6 +851,8 @@ impl RemoteCache {
         result: &ActionResult,
     ) -> Result<()> {
         self.local.put_action_result(action, result).await?;
+        self.bundles.record_observed(*action, result);
+        self.bundles.update_prefetched_action(*action, result);
         if self.access == RemoteAccess::ReadOnly {
             return Ok(());
         }
@@ -518,13 +893,17 @@ impl RemoteCache {
         }
         self.publish_action_result_remote(action, result, true)
             .await?;
-        self.get_action_result_remote(action).await?.ok_or_else(|| {
-            self.error(
-                "establish action result",
-                ErrorKind::Protocol,
-                "conditionally established action result is not readable".into(),
-            )
-        })
+        let winner = self
+            .get_action_result_remote(action)
+            .await?
+            .ok_or_else(|| {
+                self.error(
+                    "establish action result",
+                    ErrorKind::Protocol,
+                    "conditionally established action result is not readable".into(),
+                )
+            })?;
+        Ok(winner)
     }
 
     fn require_conditional_create(&self) -> Result<()> {
@@ -539,6 +918,16 @@ impl RemoteCache {
     }
 
     async fn get_action_result_remote(&self, action: &Digest) -> Result<Option<ActionResult>> {
+        Ok(self
+            .get_action_result_remote_with_inline(action)
+            .await?
+            .map(|(result, _)| result))
+    }
+
+    async fn get_action_result_remote_with_inline(
+        &self,
+        action: &Digest,
+    ) -> Result<Option<(ActionResult, Vec<(Digest, Vec<u8>)>)>> {
         let key = action_key(action);
         let mut expected = EXPECTED_ACTION_RECORD_BYTES;
         let (body, _held) = loop {
@@ -595,13 +984,63 @@ impl RemoteCache {
                 ),
             ));
         }
-        serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+        let decoded: RemoteActionRecord = serde_json::from_slice(&bytes).map_err(|error| {
             self.error(
                 "get action result",
                 ErrorKind::Protocol,
                 format!("action record {action} is malformed: {error}"),
             )
-        })
+        })?;
+        let inline_blobs = self.decode_inline_blobs(action, decoded.inline_blobs)?;
+        Ok(Some((decoded.result, inline_blobs)))
+    }
+
+    fn decode_inline_blobs(
+        &self,
+        action: &Digest,
+        entries: BTreeMap<String, String>,
+    ) -> Result<Vec<(Digest, Vec<u8>)>> {
+        let mut inline_blobs = Vec::with_capacity(entries.len());
+        let mut inline_total = 0_u64;
+        for (hex_digest, encoded) in entries {
+            let digest: Digest = hex_digest.parse().map_err(|_| {
+                self.error(
+                    "get action result",
+                    ErrorKind::Corrupt,
+                    format!(
+                        "inline blob key `{hex_digest}` in action record {action} is malformed"
+                    ),
+                )
+            })?;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|error| {
+                    self.error(
+                        "get action result",
+                        ErrorKind::Corrupt,
+                        format!(
+                            "inline blob {digest} in action record {action} is malformed: {error}"
+                        ),
+                    )
+                })?;
+            inline_total = inline_total.saturating_add(raw.len() as u64);
+            if raw.len() as u64 > MAX_INLINE_BLOB_BYTES || inline_total > MAX_TOTAL_INLINE_BYTES {
+                return Err(self.error(
+                    "get action result",
+                    ErrorKind::Protocol,
+                    format!("inline blobs in action record {action} exceed size limit"),
+                ));
+            }
+            if Digest::of_bytes(&raw) != digest {
+                return Err(self.error(
+                    "get action result",
+                    ErrorKind::Corrupt,
+                    format!("inline blob digest mismatch in action record {action} for {digest}"),
+                ));
+            }
+            inline_blobs.push((digest, raw));
+        }
+        Ok(inline_blobs)
     }
 
     async fn referenced_blobs_available(&self, result: &ActionResult) -> Result<bool> {
@@ -640,8 +1079,54 @@ impl RemoteCache {
         digests.sort_unstable_by_key(|digest| *digest.as_bytes());
         digests.dedup();
         self.upload_local_blobs(&digests).await?;
+        let mut base_size = RecordSize(0);
+        serde_json::to_writer(&mut base_size, result).expect("ActionResult is serializable");
+        if base_size.0 > MAX_ACTION_RECORD_BYTES {
+            return Err(self.error(
+                "put action result",
+                ErrorKind::Exhausted,
+                "action record exceeds the maximum supported size".to_string(),
+            ));
+        }
+        let mut inline_blobs = BTreeMap::new();
+        if !conditional && base_size.0 + 128 < EXPECTED_ACTION_RECORD_BYTES {
+            let mut inline_raw_bytes = 0_u64;
+            let mut estimated_json_bytes = base_size.0 + 32;
+            for digest in &digests {
+                if is_empty_blob(digest) {
+                    continue;
+                }
+                let Ok(blob_len) = self.local.blob_size(digest).await else {
+                    continue;
+                };
+                if blob_len == 0
+                    || blob_len > MAX_INLINE_BLOB_BYTES
+                    || inline_raw_bytes + blob_len > MAX_TOTAL_INLINE_BYTES
+                {
+                    continue;
+                }
+                let encoded_len = blob_len.div_ceil(3) * 4 + 80;
+                if estimated_json_bytes + encoded_len > EXPECTED_ACTION_RECORD_BYTES {
+                    continue;
+                }
+                if let Ok(raw) = self.local.get_blob(digest).await {
+                    if raw.len() as u64 == blob_len {
+                        inline_raw_bytes += blob_len;
+                        estimated_json_bytes += encoded_len;
+                        inline_blobs.insert(
+                            digest.to_string(),
+                            base64::engine::general_purpose::STANDARD.encode(&raw),
+                        );
+                    }
+                }
+            }
+        }
+        let wire = RemoteActionRecord {
+            result: result.clone(),
+            inline_blobs,
+        };
         let mut size = RecordSize(0);
-        serde_json::to_writer(&mut size, result).expect("ActionResult is serializable");
+        serde_json::to_writer(&mut size, &wire).expect("RemoteActionRecord is serializable");
         if size.0 > MAX_ACTION_RECORD_BYTES {
             return Err(self.error(
                 "put action result",
@@ -652,7 +1137,7 @@ impl RemoteCache {
         let memory = self.budget.reserve_memory(size.0).await?;
         let mut record =
             Vec::with_capacity(usize::try_from(size.0).expect("record is at most 16 MiB"));
-        serde_json::to_writer(&mut record, result).expect("ActionResult is serializable");
+        serde_json::to_writer(&mut record, &wire).expect("RemoteActionRecord is serializable");
         let permit = Arc::clone(&self.transfers)
             .acquire_owned()
             .await
@@ -835,7 +1320,7 @@ impl RemoteCache {
             .await
     }
 
-    fn ingest_error(&self, digest: &Digest, error: Error) -> Error {
+    fn ingest_error(&self, digest: &Digest, error: Error, compressed: bool) -> Error {
         let Error::Io { source, .. } = &error else {
             return error;
         };
@@ -849,11 +1334,18 @@ impl RemoteCache {
                 format!("reading remote blob {digest}: {}", read.0),
             );
         }
-        if error.kind() == ErrorKind::Io
+        let corrupt_decode = compressed
+            && source.raw_os_error().is_none()
             && matches!(
                 source.kind(),
-                std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
-            )
+                std::io::ErrorKind::Other | std::io::ErrorKind::Unsupported
+            );
+        if error.kind() == ErrorKind::Io
+            && (corrupt_decode
+                || matches!(
+                    source.kind(),
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
+                ))
         {
             return self.error(
                 "get blob",
@@ -927,6 +1419,111 @@ pub fn blob_key(digest: &Digest) -> String {
 /// Key a store holds an action record under.
 pub fn action_key(action: &Digest) -> String {
     format!("ac/{}", action.to_hex())
+}
+
+async fn mirror_action_batch(local: Cas, batch: Vec<(Digest, ActionResult)>) {
+    let _ = tokio::task::spawn_blocking(move || {
+        use std::collections::HashSet;
+        use std::io::Write as _;
+
+        let mut created_dirs = HashSet::new();
+        for (action, result) in batch {
+            let path = local.action_path(&action);
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            if created_dirs.insert(parent.to_path_buf()) {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let Ok(bytes) = serde_json::to_vec(&result) else {
+                continue;
+            };
+            let Ok(mut temp) = tempfile::NamedTempFile::new_in(parent) else {
+                continue;
+            };
+            if temp.write_all(&bytes).is_ok() {
+                let _ = temp.persist(&path);
+            }
+        }
+    })
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prefetch_single_blob(
+    local: Cas,
+    store: Arc<dyn RemoteStore>,
+    budget: TransferBudget,
+    transfers: Arc<Semaphore>,
+    downloads: Arc<Flights>,
+    digest: Digest,
+    staging_dir: PathBuf,
+    strip_header: Option<(&'static [u8], usize)>,
+) -> Option<PrefetchedFile> {
+    if crate::filesystem::ensure_dir(&staging_dir).await.is_err() {
+        return None;
+    }
+    let sink = bundle::PrefetchedBlobSink::new(staging_dir, strip_header);
+    if local.has_blob(&digest).await.unwrap_or(false) {
+        let sink = local
+            .stream_blob_to_sink_guarded(&digest, sink, ())
+            .await
+            .ok()?;
+        return sink.finish().ok();
+    }
+    let _flight = downloads.acquire(digest).await;
+    if local.has_blob(&digest).await.unwrap_or(false) {
+        let sink = local
+            .stream_blob_to_sink_guarded(&digest, sink, ())
+            .await
+            .ok()?;
+        return sink.finish().ok();
+    }
+    let key = blob_key(&digest);
+    let mut staged = None;
+    loop {
+        let memory = budget.reserve_memory(DOWNLOAD_MEMORY_BYTES).await.ok()?;
+        let permit = Arc::clone(&transfers).acquire_owned().await.ok()?;
+        let (body, compressed) = store.get_zstd(&key).await.ok()??;
+        let staging = if let Some((size, reservation)) = staged.take() {
+            if body.size != size {
+                return None;
+            }
+            reservation
+        } else if let Some(reservation) = budget
+            .reserve_staging(staging_bytes(body.size))
+            .now_or_never()
+        {
+            reservation.ok()?
+        } else {
+            let size = body.size;
+            drop((body, permit, memory));
+            staged = Some((
+                size,
+                budget.reserve_staging(staging_bytes(size)).await.ok()?,
+            ));
+            continue;
+        };
+        let started = Instant::now();
+        let size = body.size;
+        let (stored, sink) = local
+            .mirror_remote_verified_with_tee(
+                RemoteReader(body.reader),
+                size,
+                compressed,
+                Some(digest),
+                None,
+                sink,
+                (permit, memory, staging),
+            )
+            .await
+            .ok()?;
+        if stored != digest {
+            return None;
+        }
+        transfer::record(TransferDirection::Download, digest, size, started.elapsed());
+        return sink.finish().ok();
+    }
 }
 
 fn is_empty_blob(digest: &Digest) -> bool {

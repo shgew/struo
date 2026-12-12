@@ -656,3 +656,33 @@ async fn get_action_result_surfaces_corruption() {
         other => panic!("expected Corrupt, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn put_prefixed_file_fast_sized_compresses_large_files() {
+    let tmp = TempDir::new().unwrap();
+    let cas = Cas::open(tmp.path());
+    let provider = crate::CacheProvider::Local(cas.clone());
+
+    let src = tmp.path().join("large.bin");
+    let header = b"struo.file.v1\0\xED\x01\x00\x00".to_vec();
+    let mut body = vec![0u8; 3 * 1024 * 1024];
+    for (i, chunk) in body.chunks_mut(1024).enumerate() {
+        chunk.fill(u8::try_from(i % 251).unwrap());
+    }
+    std::fs::write(&src, &body).unwrap();
+
+    let digest = provider
+        .put_prefixed_file_fast_sized((), src.clone(), header.clone(), body.len() as u64, 4)
+        .await
+        .unwrap();
+
+    let mut expected_bytes = header;
+    expected_bytes.extend_from_slice(&body);
+    assert_eq!(digest, Digest::of_bytes(&expected_bytes));
+    let stored_len = std::fs::metadata(cas.blob_path(&digest)).unwrap().len();
+    assert!(
+        stored_len < body.len() as u64 / 4,
+        "expected fast zstd compression, got {stored_len} bytes"
+    );
+    assert_eq!(cas.get_blob(&digest).await.unwrap(), expected_bytes);
+}

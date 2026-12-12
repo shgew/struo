@@ -233,6 +233,153 @@ impl Cas {
         Ok(digest)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn mirror_remote_verified_with_tee<
+        R: AsyncRead + Unpin,
+        W: io::Write + Send + 'static,
+        G: Send + 'static,
+    >(
+        &self,
+        reader: R,
+        expected: u64,
+        compressed: bool,
+        expected_digest: Option<Digest>,
+        sha256: Option<String>,
+        tee: W,
+        guard: G,
+    ) -> Result<(Digest, W)> {
+        let scratch = self.scratch_dir();
+        ensure_dir(&scratch).await?;
+        let (stored, digest, tee) = stream::ingest_remote_verified_with_tee(
+            &scratch, reader, expected, compressed, sha256, tee, guard,
+        )
+        .await?;
+        if let Some(expected) = expected_digest {
+            integrity::verify(&expected, &digest).map_err(|source| Error::Io {
+                path: stored.to_path_buf(),
+                source,
+            })?;
+        }
+        let final_path = self.blob_path(&digest);
+        if fs::try_exists(&final_path).await.unwrap_or(false) {
+            mark_used(vec![final_path]).await;
+        } else {
+            if let Some(parent) = final_path.parent() {
+                ensure_dir(parent).await?;
+            }
+            let renamed = fs::rename(&stored, &final_path)
+                .await
+                .map_err(|source| Error::Io {
+                    path: final_path.clone(),
+                    source,
+                });
+            placed(renamed, &final_path)?;
+        }
+        Ok((digest, tee))
+    }
+
+    /// Verify and stream a local blob's decoded bytes directly into `sink`.
+    pub(crate) async fn stream_blob_to_sink_guarded<
+        W: io::Write + Send + 'static,
+        G: Send + 'static,
+    >(
+        &self,
+        digest: &Digest,
+        mut sink: W,
+        guard: G,
+    ) -> Result<W> {
+        use std::io::Read as _;
+        let expected = *digest;
+        let path = self.blob_path(digest);
+        let error_path = path.clone();
+        let result = tokio::task::spawn_blocking(move || -> io::Result<W> {
+            use std::io::Seek as _;
+            let _guard = guard;
+            let mut file = std::fs::File::open(&path)?;
+            let mut header = [0_u8; blob::ZSTD_BLOB_HEADER_LEN];
+            let mut header_len = 0;
+            while header_len < header.len() {
+                let n = file.read(&mut header[header_len..])?;
+                if n == 0 {
+                    break;
+                }
+                header_len += n;
+            }
+            let raw_size = (header_len == blob::ZSTD_BLOB_HEADER_LEN
+                && header.starts_with(blob::ZSTD_BLOB_MAGIC))
+            .then(|| blob::raw_size_from_header(&header))
+            .flatten();
+            let mut hasher = blake3::Hasher::new();
+            let mut buf = vec![0_u8; STREAM_CHUNK];
+            if let Some(raw_size) = raw_size {
+                file.seek(io::SeekFrom::Start(blob::ZSTD_BLOB_HEADER_LEN as u64))?;
+                let mut decoder = zstd::stream::read::Decoder::new(file)
+                    .map_err(|error| CorruptBlob::io_error(expected, &error.to_string()))?;
+                decoder
+                    .window_log_max(23)
+                    .map_err(|error| CorruptBlob::io_error(expected, &error.to_string()))?;
+                let mut reader = decoder.take(raw_size.saturating_add(1));
+                let mut total = 0_u64;
+                loop {
+                    let n = reader.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    total = total.saturating_add(n as u64);
+                    if total > raw_size {
+                        return Err(CorruptBlob::io_error(
+                            expected,
+                            "compressed blob exceeds declared size",
+                        ));
+                    }
+                    hasher.update(&buf[..n]);
+                    sink.write_all(&buf[..n])?;
+                }
+                if total != raw_size {
+                    return Err(CorruptBlob::io_error(
+                        expected,
+                        "compressed blob ended before declared size",
+                    ));
+                }
+            } else {
+                file.rewind()?;
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                    sink.write_all(&buf[..n])?;
+                }
+            }
+            sink.flush()?;
+            let actual = Digest::from_bytes(*hasher.finalize().as_bytes());
+            integrity::verify(&expected, &actual)?;
+            Ok(sink)
+        })
+        .await
+        .map_err(|source| Error::Io {
+            path: error_path.clone(),
+            source: io::Error::other(source.to_string()),
+        })?;
+        match result {
+            Ok(sink) => Ok(sink),
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                Err(Error::BlobNotFound(*digest))
+            }
+            Err(source) => {
+                let error = Error::Io {
+                    path: error_path.clone(),
+                    source,
+                };
+                if error.is_corrupt() {
+                    self.quarantine(digest, &error_path).await;
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Read a content-addressed blob, verifying its contents before returning.
     pub async fn get_blob(&self, digest: &Digest) -> Result<Vec<u8>> {
         let path = self.blob_path(digest);
@@ -379,6 +526,16 @@ impl Cas {
         let path = self.action_path(action);
         let bytes = serde_json::to_vec(result).expect("ActionResult is serializable");
         write_with_durable_contents(&path, &bytes).await
+    }
+
+    pub(crate) async fn mirror_action_result_atomic(
+        &self,
+        action: &Digest,
+        result: &ActionResult,
+    ) -> Result<()> {
+        let path = self.action_path(action);
+        let bytes = serde_json::to_vec(result).expect("ActionResult is serializable");
+        crate::filesystem::write_atomically(&path, &bytes).await
     }
 
     /// Look up a cached action result. `None` is a miss.

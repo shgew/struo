@@ -25,7 +25,7 @@ mod producer;
 #[path = "stream_window.rs"]
 mod window;
 pub(super) use encoder::Mode;
-pub(super) use producer::produce;
+pub(super) use producer::{produce, produce_prefixed_file_fast, produce_prefixed_file_raw};
 
 pub(super) fn window_limit_exceeded(error: &Error) -> bool {
     window::exceeded(error)
@@ -36,7 +36,8 @@ pub(super) async fn ingest<R: AsyncRead + Unpin>(
     scratch: &Path,
     reader: R,
 ) -> Result<(tempfile::TempPath, Digest)> {
-    let (path, digest, _) = ingest_impl(scratch, reader, None, (), false).await?;
+    let (path, digest, _, _) =
+        ingest_impl::<R, (), io::Sink>(scratch, reader, None, (), false, None).await?;
     Ok((path, digest))
 }
 
@@ -45,14 +46,16 @@ pub(super) async fn prepare<R: AsyncRead + Unpin>(
     reader: R,
     expected: Option<u64>,
 ) -> Result<(tempfile::TempPath, Digest, std::fs::File)> {
-    ingest_impl(
+    let (path, digest, file, _) = ingest_impl::<R, (), io::Sink>(
         scratch,
         reader,
         expected.map(|size| (size, false, None)),
         (),
         true,
+        None,
     )
-    .await
+    .await?;
+    Ok((path, digest, file))
 }
 
 pub(super) async fn ingest_remote<R: AsyncRead + Unpin, G: Send + 'static>(
@@ -73,31 +76,58 @@ pub(super) async fn ingest_remote_verified<R: AsyncRead + Unpin, G: Send + 'stat
     sha256: Option<String>,
     guard: G,
 ) -> Result<(tempfile::TempPath, Digest)> {
-    let (path, digest, _) = ingest_impl(
+    let (path, digest, _, _) = ingest_impl::<R, G, io::Sink>(
         scratch,
         reader,
         Some((expected, compressed, sha256)),
         guard,
         false,
+        None,
     )
     .await?;
     Ok((path, digest))
 }
 
-async fn ingest_impl<R: AsyncRead + Unpin, G: Send + 'static>(
+pub(super) async fn ingest_remote_verified_with_tee<
+    R: AsyncRead + Unpin,
+    W: io::Write + Send + 'static,
+    G: Send + 'static,
+>(
+    scratch: &Path,
+    reader: R,
+    expected: u64,
+    compressed: bool,
+    sha256: Option<String>,
+    tee: W,
+    guard: G,
+) -> Result<(tempfile::TempPath, Digest, W)> {
+    let (path, digest, _, tee) = ingest_impl(
+        scratch,
+        reader,
+        Some((expected, compressed, sha256)),
+        guard,
+        true,
+        Some(tee),
+    )
+    .await?;
+    Ok((path, digest, tee.expect("tee sink returned")))
+}
+
+async fn ingest_impl<R: AsyncRead + Unpin, G: Send + 'static, W: io::Write + Send + 'static>(
     scratch: &Path,
     mut reader: R,
     remote: Option<(u64, bool, Option<String>)>,
     guard: G,
     deferred_sync: bool,
-) -> Result<(tempfile::TempPath, Digest, std::fs::File)> {
+    tee: Option<W>,
+) -> Result<(tempfile::TempPath, Digest, std::fs::File, Option<W>)> {
     let (raw_file, raw_path) = temporary(scratch, "stream-")?.into_parts();
     let (encoded_file, encoded_path) = temporary(scratch, "zstd-")?.into_parts();
     let path = raw_path.to_path_buf();
-    let (sender, receiver) = mpsc::channel(1);
+    let (sender, receiver) = mpsc::channel(8);
     let worker = tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        encode(raw_file, encoded_file, receiver, remote, deferred_sync)
+        encode(raw_file, encoded_file, receiver, remote, deferred_sync, tee)
     });
     let read = async {
         loop {
@@ -129,11 +159,12 @@ async fn ingest_impl<R: AsyncRead + Unpin, G: Send + 'static>(
             return Err(Error::Io { path, source });
         }
     }
-    let (compressed, digest, file) = encoded.map_err(|source| Error::Io { path, source })?;
+    let (compressed, digest, file, tee) = encoded.map_err(|source| Error::Io { path, source })?;
     Ok((
         if compressed { encoded_path } else { raw_path },
         digest,
         file,
+        tee,
     ))
 }
 
@@ -153,13 +184,15 @@ fn temporary(scratch: &Path, prefix: &str) -> Result<tempfile::NamedTempFile> {
         })
 }
 
-fn encode(
+#[allow(clippy::too_many_lines)]
+fn encode<W: io::Write + Send>(
     raw: std::fs::File,
     encoded: std::fs::File,
     mut receiver: mpsc::Receiver<Option<Vec<u8>>>,
     remote: Option<(u64, bool, Option<String>)>,
     deferred_sync: bool,
-) -> io::Result<(bool, Digest, std::fs::File)> {
+    mut tee: Option<W>,
+) -> io::Result<(bool, Digest, std::fs::File, Option<W>)> {
     let expected = remote.as_ref().map(|(size, _, _)| *size);
     let compressed = remote
         .as_ref()
@@ -169,6 +202,95 @@ fn encode(
         let mut output = output::Writer::raw(raw, expected).with_sha256(sha256);
         let mut decoder = zstd::stream::read::Decoder::new(input::Chunks::new(receiver, encoded)?)?;
         decoder.window_log_max(window::MAX_WINDOW_LOG)?;
+        if expected.is_some_and(|size| size >= 2 * 1024 * 1024) {
+            if let Some(mut sink) = tee.take() {
+                const PIPE_CHUNK: usize = 256 * 1024;
+                const PIPE_SLOTS: usize = 4;
+                let (hash_tx, hash_rx) =
+                    std::sync::mpsc::sync_channel::<(Vec<u8>, u64)>(PIPE_SLOTS);
+                let (tee_tx, tee_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(PIPE_SLOTS);
+                let (free_tx, free_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(PIPE_SLOTS);
+                for _ in 0..PIPE_SLOTS {
+                    let _ = free_tx.send(vec![0_u8; PIPE_CHUNK]);
+                }
+                let (output, sink) =
+                    std::thread::scope(|scope| -> io::Result<(output::Writer, W)> {
+                        let hasher_thread = scope.spawn(move || -> io::Result<output::Writer> {
+                            while let Ok((chunk, received)) = hash_rx.recv() {
+                                output.push(&chunk)?;
+                                output.consider_captured(received);
+                                if tee_tx.send(chunk).is_err() {
+                                    return Err(io::Error::new(
+                                        io::ErrorKind::BrokenPipe,
+                                        "tee writer stopped",
+                                    ));
+                                }
+                            }
+                            Ok(output)
+                        });
+                        let tee_thread = scope.spawn(move || -> io::Result<W> {
+                            while let Ok(chunk) = tee_rx.recv() {
+                                sink.write_all(&chunk)?;
+                                let _ = free_tx.try_send(chunk);
+                            }
+                            sink.flush()?;
+                            Ok(sink)
+                        });
+
+                        let mut decode_err = None;
+                        loop {
+                            let Ok(mut buf) = free_rx.recv() else {
+                                decode_err = Some(io::Error::new(
+                                    io::ErrorKind::BrokenPipe,
+                                    "tee writer stopped",
+                                ));
+                                break;
+                            };
+                            buf.resize(PIPE_CHUNK, 0);
+                            let mut filled = 0;
+                            while filled < PIPE_CHUNK {
+                                match decoder.read(&mut buf[filled..]) {
+                                    Ok(0) => break,
+                                    Ok(n) => filled += n,
+                                    Err(err) => {
+                                        decode_err = Some(window::decode_error(err));
+                                        break;
+                                    }
+                                }
+                            }
+                            if decode_err.is_some() {
+                                break;
+                            }
+                            if filled == 0 {
+                                break;
+                            }
+                            buf.truncate(filled);
+                            let bytes_read = decoder.get_ref().get_ref().received();
+                            if hash_tx.send((buf, bytes_read)).is_err() {
+                                decode_err = Some(io::Error::new(
+                                    io::ErrorKind::BrokenPipe,
+                                    "blob verifier stopped",
+                                ));
+                                break;
+                            }
+                        }
+                        drop(hash_tx);
+                        let hash_res = hasher_thread
+                            .join()
+                            .map_err(|_| io::Error::other("blob verifier thread panicked"))?;
+                        let tee_res = tee_thread
+                            .join()
+                            .map_err(|_| io::Error::other("blob tee thread panicked"))?;
+                        if let Some(err) = decode_err {
+                            return Err(err);
+                        }
+                        Ok((hash_res?, tee_res?))
+                    })?;
+                let captured = decoder.finish().into_inner().finish()?;
+                let (compressed, digest, file) = finish(output, Some(captured), deferred_sync)?;
+                return Ok((compressed, digest, file, Some(sink)));
+            }
+        }
         let mut buffer = vec![0_u8; STREAM_CHUNK * 2];
         let mut filled = 0;
         loop {
@@ -177,8 +299,13 @@ fn encode(
                 .map_err(window::decode_error)?;
             filled += count;
             if count == 0 || filled == buffer.len() {
-                output.push(&buffer[..filled])?;
-                output.consider_captured(decoder.get_ref().get_ref().received());
+                if filled > 0 {
+                    if let Some(sink) = &mut tee {
+                        sink.write_all(&buffer[..filled])?;
+                    }
+                    output.push(&buffer[..filled])?;
+                    output.consider_captured(decoder.get_ref().get_ref().received());
+                }
                 filled = 0;
             }
             if count == 0 {
@@ -186,8 +313,12 @@ fn encode(
             }
         }
         drop(buffer);
+        if let Some(sink) = &mut tee {
+            sink.flush()?;
+        }
         let captured = decoder.finish().into_inner().finish()?;
-        finish(output, Some(captured), deferred_sync)
+        let (compressed, digest, file) = finish(output, Some(captured), deferred_sync)?;
+        Ok((compressed, digest, file, tee))
     } else {
         let mut output =
             output::Writer::new(raw, encoded, expected, Mode::Inline)?.with_sha256(sha256);
@@ -196,9 +327,16 @@ fn encode(
                 io::Error::new(io::ErrorKind::UnexpectedEof, "blob stream interrupted")
             })?;
             let Some(chunk) = chunk else { break };
+            if let Some(sink) = &mut tee {
+                sink.write_all(&chunk)?;
+            }
             output.push(&chunk)?;
         }
-        finish(output, None, deferred_sync)
+        if let Some(sink) = &mut tee {
+            sink.flush()?;
+        }
+        let (compressed, digest, file) = finish(output, None, deferred_sync)?;
+        Ok((compressed, digest, file, tee))
     }
 }
 

@@ -60,6 +60,34 @@ impl Cas {
         stream::produce(self, guard, produce, stream::Mode::Raw, expected).await
     }
 
+    pub(crate) async fn put_prefixed_file_raw_sized<G>(
+        &self,
+        guard: G,
+        source: std::path::PathBuf,
+        header: Vec<u8>,
+        expected_file_len: u64,
+    ) -> Result<Digest>
+    where
+        G: Send + 'static,
+    {
+        stream::produce_prefixed_file_raw(self, source, header, expected_file_len, guard).await
+    }
+
+    pub(crate) async fn put_prefixed_file_fast_sized<G>(
+        &self,
+        guard: G,
+        source: std::path::PathBuf,
+        header: Vec<u8>,
+        expected_file_len: u64,
+        workers: u32,
+    ) -> Result<Digest>
+    where
+        G: Send + 'static,
+    {
+        stream::produce_prefixed_file_fast(self, source, header, expected_file_len, workers, guard)
+            .await
+    }
+
     pub(crate) async fn put_produced_parallel_sized<W, G>(
         &self,
         guard: G,

@@ -117,6 +117,46 @@ impl CacheProvider {
         self.mirror_produced(digest).await
     }
 
+    /// Store an existing regular file with a prefix header uncompressed in the
+    /// local tier, overlapping disk reads, BLAKE3 hashing, and writes.
+    pub async fn put_prefixed_file_raw_sized<G>(
+        &self,
+        guard: G,
+        source: std::path::PathBuf,
+        header: Vec<u8>,
+        expected_file_len: u64,
+    ) -> Result<Digest>
+    where
+        G: Send + 'static,
+    {
+        let digest = self
+            .local()
+            .put_prefixed_file_raw_sized(guard, source, header, expected_file_len)
+            .await?;
+        self.mirror_produced(digest).await
+    }
+
+    /// Store an existing regular file with a prefix header in the local tier,
+    /// using fast multi-threaded zstd compression for large files (>= 2 MiB)
+    /// to cut disk write amplification while overlapping reads and hashing.
+    pub async fn put_prefixed_file_fast_sized<G>(
+        &self,
+        guard: G,
+        source: std::path::PathBuf,
+        header: Vec<u8>,
+        expected_file_len: u64,
+        workers: u32,
+    ) -> Result<Digest>
+    where
+        G: Send + 'static,
+    {
+        let digest = self
+            .local()
+            .put_prefixed_file_fast_sized(guard, source, header, expected_file_len, workers)
+            .await?;
+        self.mirror_produced(digest).await
+    }
+
     /// Produce and hash on one worker and compress on two zstd workers.
     /// Supply a guard covering all three reservations; the encoder and its
     /// workers are destroyed before this guard is released, even on cancellation.

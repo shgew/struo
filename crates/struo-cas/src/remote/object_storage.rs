@@ -270,7 +270,7 @@ impl RemoteStore for ObjectStoreRemote {
         }
     }
 
-    async fn get(&self, key: &str) -> Result<Option<RemoteBody>> {
+    async fn get_zstd(&self, key: &str) -> Result<Option<(RemoteBody, bool)>> {
         let result = match self.store.get(&self.location(key)).await {
             Ok(result) => result,
             Err(object_store::Error::NotFound { .. }) => return Ok(None),
@@ -282,10 +282,13 @@ impl RemoteStore for ObjectStoreRemote {
             .map_err(|_| std::io::Error::other(StreamFailed));
         let mut reader = StreamReader::new(stream);
         if !is_blob(key) {
-            return Ok(Some(RemoteBody {
-                size,
-                reader: Box::pin(reader),
-            }));
+            return Ok(Some((
+                RemoteBody {
+                    size,
+                    reader: Box::pin(reader),
+                },
+                false,
+            )));
         }
         let mut header = [0_u8; ZSTD_BLOB_HEADER_LEN];
         if let Err(error) = reader.read_exact(&mut header).await {
@@ -301,8 +304,24 @@ impl RemoteStore for ObjectStoreRemote {
             });
         }
         let size = raw_size_from_header(&header).ok_or_else(|| self.corrupt("get"))?;
+        Ok(Some((
+            RemoteBody {
+                size,
+                reader: Box::pin(reader),
+            },
+            true,
+        )))
+    }
+
+    async fn get(&self, key: &str) -> Result<Option<RemoteBody>> {
+        let Some((body, compressed)) = self.get_zstd(key).await? else {
+            return Ok(None);
+        };
+        if !compressed {
+            return Ok(Some(body));
+        }
         let decoder = ZstdDecoder::with_params(
-            BufReader::new(reader),
+            BufReader::new(body.reader),
             &[DParameter::window_log_max(BLOB_WINDOW_LOG_MAX)],
         );
         // Ingest reads `InvalidData` as corrupt content and anything else as
@@ -315,7 +334,7 @@ impl RemoteStore for ObjectStoreRemote {
             }
         });
         Ok(Some(RemoteBody {
-            size,
+            size: body.size,
             reader: Box::pin(StreamReader::new(chunks)),
         }))
     }
@@ -466,7 +485,7 @@ impl RemoteStore for ObjectStoreRemote {
     /// cached build makes are small record reads and existence checks bound
     /// by round trips. Blob bodies stay bounded by the transfer memory budget.
     fn max_concurrent_transfers(&self) -> usize {
-        32
+        64
     }
 }
 
