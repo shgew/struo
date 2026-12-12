@@ -99,7 +99,7 @@ def _ascii_env_key(value):
             out.append("_")
     return "".join(out)
 
-_RUST_TOOL = tool("rust", executables = ["rustc", "cargo"])
+_RUST_TOOL = tool("rust", executables = ["rustc"])
 
 def _rust_metadata_suffix(ctx):
     return _ascii_env_key(ctx["label"]["id"])
@@ -3416,8 +3416,12 @@ _CARGO_RELEASE_PROFILE = {"opt-level": 3, "debug": False, "debug-assertions": Fa
 def _cargo_profile(ctx, name = "dev"):
     release = "release" in _configuration_tokens(ctx, [])
     profile = dict(_CARGO_RELEASE_PROFILE) if release else {}
-    manifest = (ctx.get("files") or {}).get(_rust_attr(ctx, "manifest", "Cargo.toml"))
-    documents = [toml_decode(manifest) if manifest != None else {}, _cargo_config_document(ctx)]
+    if "_cargo_manifest_profile" in ctx:
+        manifest_document = {"profile": ctx["_cargo_manifest_profile"]}
+    else:
+        manifest = (ctx.get("files") or {}).get(_rust_attr(ctx, "manifest", "Cargo.toml"))
+        manifest_document = toml_decode(manifest) if manifest != None else {}
+    documents = [manifest_document, _cargo_config_document(ctx)]
     for profile_name in (["release"] if release else ["dev", "test"] if name == "test" else ["dev"]):
         for document in documents:
             table = (document.get("profile") or {}).get(profile_name)
@@ -3946,8 +3950,10 @@ def _cargo_package_is_proc_macro(package):
 def _cargo_host_variant_name(package, duplicate_counts, target = ""):
     return _cargo_target_name(package, duplicate_counts, target) + "-host"
 
-def _cargo_host_dependency_ids(packages, nodes, host_nodes = None, workspace_member_ids = {}):
-    package_by_id, _ = _cargo_package_indexes(packages, _cargo_duplicate_counts(packages, workspace_member_ids), workspace_member_ids)
+def _cargo_host_dependency_ids(packages, nodes, host_nodes = None, workspace_member_ids = {}, duplicate_counts = None):
+    if duplicate_counts == None:
+        duplicate_counts = _cargo_duplicate_counts(packages, workspace_member_ids)
+    package_by_id, _ = _cargo_package_indexes(packages, duplicate_counts, workspace_member_ids)
     if host_nodes == None:
         host_nodes = nodes
     needed = {}
@@ -4385,13 +4391,13 @@ def _cargo_metadata_resolution(ctx, metadata, host_metadata = None, materialize_
         for package_id in _cargo_workspace_member_ids(host_metadata, host_packages).keys():
             workspace_member_ids[package_id] = True
     target_package_ids = _cargo_package_id_set(target_packages)
-    duplicate_counts = _cargo_duplicate_counts(packages, workspace_member_ids)
+    duplicate_counts = metadata["_struo_duplicate_counts"] if "_struo_duplicate_counts" in metadata else _cargo_duplicate_counts(packages, workspace_member_ids)
     nodes = _cargo_resolve_nodes(metadata)
     host_nodes = _cargo_with_target_host_context(nodes, _cargo_resolve_nodes(host_metadata)) if host_metadata != None else nodes
     split_host = ctx["attrs"].get("split_host_variants")
     if split_host == None:
         split_host = True
-    host_dependency_ids = _cargo_host_dependency_ids(packages, nodes, host_nodes, workspace_member_ids) if split_host else {}
+    host_dependency_ids = _cargo_host_dependency_ids(packages, nodes, host_nodes, workspace_member_ids, duplicate_counts) if split_host else {}
     vendor_dir = _trim_trailing_slash(ctx["attrs"].get("vendor_dir") or "vendor")
     source_files = _cargo_build_script_source_files(ctx, packages, workspace_member_ids, materialize_sources, vendor_dir, duplicate_counts)
     rust_target = ctx["attrs"].get("target") or ""
@@ -4901,9 +4907,10 @@ def _cargo_workspace_resolver(ctx):
 # Maps each package that compiles differently under `cargo test` to the names
 # of its library targets, so every lowering can point test dependencies at the
 # `-dev` variants, including lowerings that do not emit that package.
-def _cargo_dev_variant_keys(packages, variant_ids, target = ""):
+def _cargo_dev_variant_keys(packages, variant_ids, target = "", duplicate_counts = None):
     members = {package["id"]: True for package in packages if package.get("workspace_member", False)}
-    duplicate_counts = _cargo_duplicate_counts(packages, members)
+    if duplicate_counts == None:
+        duplicate_counts = _cargo_duplicate_counts(packages, members)
     keys = {}
     for package in packages:
         if package["id"] not in variant_ids:
@@ -4968,11 +4975,11 @@ def _cargo_workspace_emit(ctx, resolved):
         package_id: True
         for package_id in (metadata.get("workspace_default_members") or metadata.get("workspace_members") or workspace_member_ids.keys())
     }
-    duplicate_counts = _cargo_duplicate_counts(packages, workspace_member_ids)
+    duplicate_counts = metadata["_struo_duplicate_counts"] if "_struo_duplicate_counts" in metadata else _cargo_duplicate_counts(packages, workspace_member_ids)
     nodes = _cargo_resolve_nodes(metadata)
     host_nodes = _cargo_resolve_nodes(resolved.get("host_metadata") or metadata)
     split_host = resolved["split_host"]
-    host_dependency_ids = _cargo_host_dependency_ids(packages, nodes, host_nodes, workspace_member_ids) if split_host else {}
+    host_dependency_ids = _cargo_host_dependency_ids(packages, nodes, host_nodes, workspace_member_ids, duplicate_counts) if split_host else {}
     external_names, host_external_names = _cargo_dependency_name_maps(
         packages,
         duplicate_counts,
@@ -5349,7 +5356,7 @@ cargo = native_project(
     input_exclude = ["target", ".git"],
     manifests = ["Cargo.toml", "Cargo.lock", "**/Cargo.toml", "**/.cargo-checksum.json", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"],
     on_match = "stop",
-    requires_tools = ["cargo", "rustc"],
+    requires_tools = ["rustc"],
     owned_descendant_dirs = ["tests"],
 )
 

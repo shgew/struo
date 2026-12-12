@@ -1605,37 +1605,47 @@ not graph-owned resolution and still requires native Cargo, Python 3.11 or newer
 and source access when its prepared inputs change. Struo validates the imported inputs and
 selection; it never silently regenerates them by invoking native Cargo.
 
-Discovery does not create or rewrite Cargo.lock. Each first-party workspace package lowers after its selected
-dependency manifests and their incoming feature/context ancestors are available,
-so its dependency crates can compile while unrelated workspace archives arrive.
+Discovery does not create or rewrite Cargo.lock. Each first-party workspace
+package lowers in two parts. Its libraries and binaries lower after the
+manifests of the packages `cargo build` selects for them, and of those
+packages' incoming feature/context ancestors, are available. Its tests,
+examples and `-dev` variants lower after the manifests that `cargo test`
+selection reaches. Each part's dependency crates compile while unrelated
+archives arrive, and libraries never wait on archives only tests read.
 The `cargo_graph_definitions` kind marks declaration completion without compiling
-any package. First-party targets retain the workspace's definition-only join
-through `resolution_deps`, preserving complete read-only graph replay even after
-building one consumer. These markers never depend on Rust compilation.
+any package. Libraries and binaries retain, through `resolution_deps`, a join of
+the build parts and of every test part that reads only archives the build
+parts read. Tests retain a join of every part. A build therefore downloads no
+archive that only tests read. When the workspace has such archives, read-only
+queries report `deferred_graph_incomplete` after a build until a test run or a
+build of a test target settles the remaining definitions; otherwise both joins
+are the same and a build settles the whole graph. These markers never depend on
+Rust compilation.
 Build-script source mappings conservatively retain the all-manifest boundary.
 Lowering does not compile disabled optional packages or inactive platform units.
-Normal registry dependencies of one still-unlowered consumer can compile
-independently through manifest-ready `cargo_compile_unit` boundaries. The
-consumer promise commits these through `defer_graph(build_deps = ...)`, and
-the final target retains them through `readiness_deps`. Each boundary discovers
-the manifest's library/proc-macro kind before selecting one concrete compiler
-target. Definition gates remain free of compiler dependencies. This early
-reachability is currently enabled only when the pre-manifest unit graph has no
-host units, and excludes development/build edges. Mixed host/development
-overlap remains unestablished. Independent-checkout restoration is tested with
+Normal and build registry dependencies of a still-unlowered consumer or compile
+unit can compile independently through manifest-ready `cargo_compile_unit`
+boundaries, for both target and host units. The consumer or compile-unit
+promise commits these through `defer_graph(build_deps = ...)`, and the final
+target retains them through `readiness_deps`. Each boundary discovers the
+manifest's library/proc-macro kind before selecting one concrete compiler
+target, and `cargo_compile_unit`'s own `readiness_deps` does not delay early
+output handoff (`waits = False`). Definition gates remain free of compiler
+dependencies. Independent-checkout restoration is tested with
 a disjoint conditional `file://` object store after deleting the first checkout,
 its HOME and the registry origin. This does not establish network-service
 acceptance. Workspace members and external packages share equivalent host/target
 units; differing features or dependency identities propagate separate host units.
 
 When a lockfile pins registry packages, the first metadata round also declares
-one `cargo_source_set` per workspace package. A second callback over the same
-index observations reads the version graph from the lockfile, applies the
+two `cargo_source_set` targets per workspace package. A second callback over the
+same index observations reads the version graph from the lockfile, applies the
 feature and platform activation that selection uses, and emits the source
-producers each package's compile units reach, so archives download while
-selection is being solved. A package's promises commit its set through
-`defer_graph(build_deps = ...)`, and its final targets retain the set through
-`acquisition_deps`. A set never decides what is built: selection requests each
+producers each package's compile units reach, once without development
+dependencies and once with them, so archives download while selection is being
+solved. A package's library and binary promises commit the first set and its
+test and example promises the second, through `defer_graph(build_deps = ...)`,
+and its final targets retain their set through `acquisition_deps`. A set never decides what is built: selection requests each
 source by the same name, and a lockfile that selection cannot follow leaves the
 set smaller or holding sources that selection does not use. Lock updates and
 workspaces without registry pins declare no set.
@@ -2283,7 +2293,7 @@ invoke and defaults to the tool name.
 ```python
 rust_binary = target_kind(
     docs = "Builds a Rust executable.",
-    tools = [tool("rust", executables = ["rustc", "cargo"])],
+    tools = [tool("rust", executables = ["rustc"])],
     capabilities = [capability("build", ["binary"])],
     impl = _rust_binary_impl,
 )

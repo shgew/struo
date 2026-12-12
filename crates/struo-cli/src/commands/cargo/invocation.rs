@@ -47,7 +47,7 @@ impl Invocation {
             .iter()
             .filter(|target| {
                 has_capability(target, "build")
-                    && uses_executable(target, "cargo")
+                    && uses_executable(target, "rustc")
                     && target.attrs.contains_key("_default_test_roots")
             })
             .collect::<Vec<_>>();
@@ -190,7 +190,7 @@ mod tests {
             tools: (kind == "cargo_workspace")
                 .then(|| struo_frontend::ToolRequirement {
                     name: "test-toolchain".to_string(),
-                    executables: vec!["cargo".to_string()],
+                    executables: vec!["rustc".to_string()],
                 })
                 .into_iter()
                 .collect(),

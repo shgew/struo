@@ -743,7 +743,7 @@ x = ("x", "1.0.0", "registry+https://example.invalid/index")
 y = ("y", "1.0.0", "registry+https://example.invalid/index")
 deps = {{a: [x, y], b: [y], x: [], y: []}}
 def package(identity):
-    return {{"name": identity[0], "version": identity[1], "source": identity[2], "workspace_member": identity[2].startswith("path+"), "targets": [], "dependencies": [{{"cargo_kind": None}} for _ in deps[identity]], "dependency_edges": [{{"package": list(child)}} for child in deps[identity]]}}
+    return {{"name": identity[0], "version": identity[1], "source": identity[2], "workspace_member": identity[2].startswith("path+"), "targets": [], "dependencies": [{{"cargo_kind": None}} for _ in deps[identity]], "dependency_edges": [{{"slot": slot, "package": list(child)}} for slot, child in enumerate(deps[identity])]}}
 packages = [package(identity) for identity in [a, b, x, y]]
 units = [{{"package": list(identity), "context": "target", "features": [], "dependencies": [{{"slot": slot, "package": list(child), "context": "target"}} for slot, child in enumerate(deps[identity])]}} for identity in [a, b, x, y]]
 answer = {{"selection": {{"packages": packages}}, "units": units, "build_units": units, "packages": packages}}

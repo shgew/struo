@@ -126,8 +126,9 @@ from-build-script'
     mv "$second/Cargo.toml.tmp" "$second/Cargo.toml" || return
     rm -rf "$second/.struo"
     snapshot_cargo_checkout "$second" "$SPEC_ROOT/moved" || return
-    [ "$(comm -23 "$SPEC_ROOT/second.gates" "$SPEC_ROOT/moved.gates" | wc -l)" -eq 1 ] &&
-      [ "$(comm -13 "$SPEC_ROOT/second.gates" "$SPEC_ROOT/moved.gates" | wc -l)" -eq 1 ]
+    # Moving `left/member` changes only its build and test lowering gates.
+    [ "$(comm -23 "$SPEC_ROOT/second.gates" "$SPEC_ROOT/moved.gates" | wc -l)" -eq 2 ] &&
+      [ "$(comm -13 "$SPEC_ROOT/second.gates" "$SPEC_ROOT/moved.gates" | wc -l)" -eq 2 ]
   }
 
   snapshot_cargo_checkout() (

@@ -20890,3 +20890,52 @@ fn prelude_xcode_script_path_resolves_relative_paths_against_srcroot() {
     );
     assert_eq!(path("Vendor/Plugin.app", "App"), r#""Vendor/Plugin.app""#);
 }
+
+#[test]
+fn prelude_defer_graph_parts_coalesces_identical_reads_and_separates_distinct_patterns() {
+    let source = r#"
+def check():
+    budget = [100]
+    closure = _graph_closure(["a"], {"a": ["b"], "b": ["c", "a"], "d": ["e"]}, budget)
+    if sorted(closure.keys()) != ["a", "b", "c"]:
+        fail("bad closure: " + repr(closure))
+    specs = _defer_graph_parts(
+        [
+            {
+                "read": {"./p1": ["Cargo.toml"]},
+                "promises": {"t1": "kind_a"},
+                "record": "r1",
+            },
+            {
+                "read": {"./p1": ["Cargo.toml"]},
+                "promises": {"t2": "kind_a"},
+                "record": "r2",
+            },
+            {
+                "read": {"./p1": ["Cargo.toml", "src/**"]},
+                "promises": {"t3": "kind_a"},
+                "record": "r3",
+            },
+        ],
+        implementation = "lower",
+        name = lambda records: "+".join(records),
+        args = lambda records: {"records": records},
+    )
+    if len(specs) != 2:
+        fail("expected 2 specs, got " + repr(specs))
+    by_key = {spec["key"]: spec for spec in specs}
+    if sorted(by_key.keys()) != ["r1+r2", "r3"]:
+        fail("unexpected keys: " + repr(by_key.keys()))
+    if by_key["r1+r2"]["args"]["records"] != ["r1", "r2"]:
+        fail("expected coalesced records: " + repr(by_key["r1+r2"]))
+    if sorted(by_key["r1+r2"]["promises"].keys()) != ["t1", "t2"]:
+        fail("expected coalesced promises: " + repr(by_key["r1+r2"]))
+    if by_key["r3"]["read"] != {"./p1": ["Cargo.toml", "src/**"]}:
+        fail("distinct read patterns were not preserved: " + repr(by_key["r3"]))
+    return "ok"
+
+result = check()
+"#;
+    let source = format!("{}\n{}", include_str!("../prelude/common.star"), source);
+    assert_eq!(eval_prelude_source_to_repr(source).unwrap(), "ok");
+}

@@ -127,7 +127,7 @@ fn render_schema_human_includes_tools() {
 
     let rendered = render_schema_human(&schema);
 
-    assert!(rendered.contains("tools:\n  rust: rustc, cargo"));
+    assert!(rendered.contains("tools:\n  rust: rustc\n"));
 }
 
 #[test]

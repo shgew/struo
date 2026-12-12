@@ -296,6 +296,16 @@ fn registered_cargo_workspace_consumers_compile_before_unrelated_archives_arrive
 }
 
 #[test]
+fn registered_cargo_builds_skip_test_only_archives() {
+    registry_scenario("dev");
+}
+
+#[test]
+fn registered_cargo_locked_builds_skip_test_only_archives() {
+    registry_scenario("dev_locked");
+}
+
+#[test]
 fn registered_cargo_registry_does_not_compile_disabled_optional_packages() {
     registry_scenario("unused");
 }
@@ -318,6 +328,11 @@ fn registered_cargo_workspace_keeps_targets_enabled_by_incoming_features() {
 #[test]
 fn registered_cargo_single_consumer_compiles_before_all_its_archives_arrive() {
     registry_scenario("demand");
+}
+
+#[test]
+fn registered_cargo_host_graph_compiles_before_all_archives_arrive() {
+    registry_scenario("demand_host");
 }
 
 #[test]
@@ -516,16 +531,17 @@ fn registry_scenario(mode: &str) {
         files.insert("/index/le/ga/legacy".into(), format!("{}\n", serde_json::json!({"name":"legacy","vers":"1.0.0","deps":[],"cksum":hash,"features":{"answer":[]}})).into_bytes());
         files.insert("/crates/legacy/1.0.0/download".into(), archive);
     }
-    if mode == "overlap"
-        || mode == "unused"
-        || mode == "inactive"
-        || mode == "single"
-        || mode == "demand"
-    {
+    // An archive a workspace package's libraries must compile without, which
+    // the registry withholds until `fast` has compiled.
+    let withheld = mode == "overlap" || mode == "demand" || mode == "demand_host";
+    // An archive only tests read, which a build must not download.
+    let test_only = mode == "dev" || mode == "dev_locked";
+    let mut slow_checksum = None;
+    if withheld || test_only || mode == "unused" || mode == "inactive" || mode == "single" {
         let (slow, checksum) = package_archive(
             "slow",
             "[package]\nname='slow'\nversion='1.0.0'\nedition='2021'\n",
-            if mode != "overlap" && mode != "demand" {
+            if !withheld && !test_only {
                 "compile_error!(\"unrequested dependency was compiled\");\n"
             } else {
                 "pub fn value() -> u32 { 0 }\n"
@@ -537,10 +553,11 @@ fn registry_scenario(mode: &str) {
             format!("{entry}\n").into_bytes(),
         );
         files.insert("/crates/slow/1.0.0/download".into(), slow);
+        slow_checksum = Some(checksum);
     }
     let registry = Registry::with_held_archive(
         files,
-        (mode == "overlap" || mode == "demand").then(|| root.path().join(".struo/out/fast-1.0.0")),
+        withheld.then(|| root.path().join(".struo/out/fast-1.0.0")),
     );
     let origin = (mode == "mirror").then(|| Registry::new(BTreeMap::new()));
     let home = tempfile::tempdir().unwrap();
@@ -578,6 +595,14 @@ fn registry_scenario(mode: &str) {
     if mode == "demand" {
         write_file(root.path(), "Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nfast={version='1',features=['answer']}\nslow='1'\n");
     }
+    if mode == "demand_host" {
+        write_file(root.path(), "Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nfast={version='1',features=['answer']}\nslow='1'\n[build-dependencies]\nleaf={version='1',features=['answer']}\n");
+        write_file(
+            root.path(),
+            "build.rs",
+            "fn main() { assert_eq!(leaf::value(), 42); }\n",
+        );
+    }
     if mode == "overlap" || mode == "single" {
         write_file(
             root.path(),
@@ -593,6 +618,17 @@ fn registry_scenario(mode: &str) {
             root.path(),
             "other/src/lib.rs",
             "pub fn value() -> u32 { slow::value() }\n",
+        );
+    }
+    if mode == "dev" || mode == "dev_locked" {
+        write_file(root.path(), "Cargo.toml", "[package]\nname='app'\nversion='1.0.0'\nedition='2021'\n[dependencies]\nfast={version='1',features=['answer']}\n[dev-dependencies]\nslow='1'\n[build-dependencies]\nleaf='1'\n");
+        // A build-dependency compiles for the host, which leaves no early
+        // boundary for `fast`: only its consumer's lowering can define it.
+        write_file(root.path(), "build.rs", "fn main() {}\n");
+        write_file(
+            root.path(),
+            "tests/slow.rs",
+            "#[test] fn slow() { assert_eq!(slow::value(), 0); }\n",
         );
     }
     if mode == "unified" {
@@ -786,6 +822,16 @@ fn registry_scenario(mode: &str) {
     if mode == "checksum" || mode == "locked" || mode == "lock_update" {
         write_file(root.path(), "Cargo.lock", &locked);
     }
+    let locked = if mode == "dev_locked" {
+        let locked = format!(
+            "version=4\n[[package]]\nname='app'\nversion='1.0.0'\ndependencies=['fast','leaf','slow']\n[[package]]\nname='fast'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{checksum}'\ndependencies=['leaf']\n[[package]]\nname='leaf'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{leaf_checksum}'\n[[package]]\nname='slow'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\n",
+            slow_checksum.as_ref().unwrap()
+        );
+        write_file(root.path(), "Cargo.lock", &locked);
+        locked
+    } else {
+        locked
+    };
     let path = format!(
         "{}:{}",
         tools.path().display(),
@@ -1025,11 +1071,27 @@ fn registry_scenario(mode: &str) {
         return;
     }
     success(&built);
-    if mode == "overlap" || mode == "demand" {
+    if withheld {
         assert!(
             registry.released_after_compile.load(Ordering::SeqCst),
             "fast did not compile while the slow archive was withheld"
         );
+    }
+    if test_only {
+        let slow = |registry: &Registry| {
+            registry
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|path| path == "/crates/slow/1.0.0/download")
+        };
+        assert!(!slow(&registry), "the build downloaded a test-only archive");
+        let query = invoke(&["query", "target", "cargo_app_bin_app"]);
+        assert!(!query.status.success());
+        assert!(String::from_utf8_lossy(&query.stderr).contains("deferred_graph_incomplete"));
+        success(&invoke(&["test", "cargo_app_test_slow"]));
+        assert!(slow(&registry), "the test did not acquire its archive");
     }
     let binary = Command::new(root.path().join(".struo/out/cargo_app_bin_app/app"))
         .output()
@@ -1086,6 +1148,11 @@ fn registry_scenario(mode: &str) {
             .lock()
             .unwrap()
             .is_empty());
+    } else if mode == "dev_locked" {
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Cargo.lock")).unwrap(),
+            locked
+        );
     } else {
         assert!(!root.path().join("Cargo.lock").exists());
     }
@@ -1135,7 +1202,7 @@ fn registry_scenario(mode: &str) {
         .unwrap();
     success(&binary);
     assert_eq!(String::from_utf8(binary.stdout).unwrap().trim(), "42");
-    if mode == "locked" {
+    if mode == "locked" || mode == "dev_locked" {
         assert_eq!(
             std::fs::read_to_string(root.path().join("Cargo.lock")).unwrap(),
             locked

@@ -395,6 +395,45 @@ def _unique(values):
             out.append(value)
     return out
 
+# The nodes reachable from `seeds` over `edges`, which maps each node to the
+# nodes it points at. `budget` is a one-item list of remaining work shared by a
+# resolver's closures, so together they stay bounded.
+def _graph_closure(seeds, edges, budget):
+    result = {}
+    pending = list(seeds)
+    for _ in range(max(0, budget[0]) + 1):
+        if not pending:
+            return result
+        budget[0] -= 1
+        if budget[0] < 0:
+            break
+        node = pending.pop()
+        if node not in result:
+            result[node] = True
+            pending.extend(edges.get(node) or [])
+    fail("dependency graph closure exhausted its work budget")
+
+# Lowers a resolved dependency graph in parts, each as soon as the producers
+# its definitions read have completed, instead of in one continuation after
+# every producer of the graph. A part's targets then build while observations
+# only other parts read, such as archives of test-only dependencies, are still
+# arriving. Each part has `read`, mapping a producer to the output patterns its
+# definitions read, `promises` and optional `build_deps` as `defer_graph`
+# takes them, and `record`, the state its lowering needs. Parts that read the
+# same producers share one continuation, keyed `name(records)` and called with
+# `args(records)`, so the graph is lowered once for all of them.
+def _defer_graph_parts(parts, implementation, name, args):
+    groups = {}
+    for part in parts:
+        group = groups.setdefault(_json_encode(part["read"]), {"read": part["read"], "promises": {}, "build_deps": {}, "records": []})
+        group["promises"].update(part["promises"])
+        group["build_deps"].update(part.get("build_deps") or {})
+        group["records"].append(part["record"])
+    return [
+        defer_graph(key = name(groups[key]["records"]), after = sorted(groups[key]["read"]), read = groups[key]["read"], implementation = implementation, promises = groups[key]["promises"], build_deps = groups[key]["build_deps"], args = args(groups[key]["records"]))
+        for key in sorted(groups)
+    ]
+
 def _action_source_files(paths):
     return {"_struo_workspace_source_files": paths}
 

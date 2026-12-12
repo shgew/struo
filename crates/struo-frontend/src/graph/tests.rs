@@ -615,7 +615,7 @@ fn rust_schema_declares_its_mise_tool() {
     let schema = built_in_target_kind_schema("rust_binary").unwrap();
 
     assert_eq!(schema.tools[0].name, "rust");
-    assert_eq!(schema.tools[0].executables, ["rustc", "cargo"]);
+    assert_eq!(schema.tools[0].executables, ["rustc"]);
 }
 
 #[test]

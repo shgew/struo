@@ -66,7 +66,7 @@ def _cargo_context_request(states, features, pending, identity, context, request
 # manifests, such as one taken from a lockfile before selection has checked
 # it. Whatever would otherwise fail returns None, and a dependency without an
 # edge is left out.
-def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, dev_units, budget, partial = False):
+def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, dev_units, budget, partial = False, sliced = False):
     indexed = {_cargo_solver_identity(package): package for package in packages}
     chosen = {_cargo_solver_identity(package): package for package in selection["packages"]}
     if not _cargo_solver_spend(budget, len(chosen)):
@@ -86,6 +86,8 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
         if not _cargo_solver_spend(budget, 1):
             return None
         matches = by_key.get((root["name"], root["source"]), [])
+        if sliced and not matches:
+            continue
         if len(matches) != 1:
             if partial:
                 return None
@@ -137,6 +139,8 @@ def _cargo_compile_contexts(packages, selection, roots, resolver, host, target, 
                 if partial:
                     continue
                 fail("Cargo feature activation requires a dependency absent from the settled version graph")
+            if sliced and child not in indexed:
+                continue
             domain = "host" if context == "host" or kind == "build" or indexed[child].get("proc_macro", False) else "target"
             if not _cargo_context_request(states, features, pending, child, domain, dependency["features"], dependency.get("default_features", True), unit["reachable"] and active, unified, budget):
                 return None

@@ -46,7 +46,8 @@ def _cargo_locked_selection(prepared, locked, budget):
 
 # The compile units of a workspace whose lockfile is followed exactly, or None
 # when they cannot be told from the lockfile alone.
-def _cargo_locked_units(packages, locked, roots, resolver, host, target, max_work = 4000000):
+# `dev_units` adds the development dependencies `cargo test` compiles.
+def _cargo_locked_units(packages, locked, roots, resolver, host, target, dev_units = True, max_work = 4000000):
     budget = [max_work]
     prepared = _cargo_selection_packages(packages, budget)
     if prepared == None:
@@ -54,7 +55,7 @@ def _cargo_locked_units(packages, locked, roots, resolver, host, target, max_wor
     selection = _cargo_locked_selection(prepared, locked, budget)
     if selection == None:
         return None
-    return _cargo_compile_contexts(prepared, selection, roots, resolver, host, target, True, budget, partial = True)
+    return _cargo_compile_contexts(prepared, selection, roots, resolver, host, target, dev_units, budget, partial = True)
 
 # For each workspace package, the registry packages its compile units reach.
 def _cargo_locked_reach(units, consumers, budget):
@@ -86,7 +87,7 @@ def _cargo_locked_sources_request(args, read):
         after = sorted(read),
         read = read,
         implementation = "cargo_locked_sources",
-        promises = {name: "cargo_source_set" for name in args["source_sets"].values()},
+        promises = {name: "cargo_source_set" for sets in args["source_sets"].values() for name in sets.values()},
         args = {"ctx": {"label": {"name": args["ctx"]["label"]["name"]}, "_cargo_cache_root": args["ctx"].get("_cargo_cache_root"), "_cargo_materialize_sources": bool(_rust_attr(args["ctx"], "build_script_sources", {}))}, "source_sets": args["source_sets"], "consumers": [{"identity": consumer["identity"], "name": consumer["name"]} for consumer in args["consumers"]], "pending": args["pending"], "pinned": args["pinned"], "packages": local, "locked": locked, "roots": args["roots"], "resolver": args["resolver"], "host": args["host"], "target": args["target"]},
     )
 
@@ -114,20 +115,21 @@ def cargo_locked_sources(ctx):
         source = package["source"]
         if source.startswith(("registry+", "sparse+")):
             checksums[(package["name"], package["version"], _cargo_registry_source(source, allow_invalid = True))] = package["checksum"]
-    units = _cargo_locked_units(packages, args["locked"], args["roots"], args["resolver"], args["host"], args["target"]) or []
     sources = {}
     targets = []
-    for consumer, reached in sorted(_cargo_locked_reach(units, args["consumers"], [4000000]).items()):
-        deps = []
-        for identity in reached:
-            record = records.get(identity)
-            registry = registries.get(identity[2])
-            if record == None or registry == None or type(registry.get("dl")) != "string" or checksums.get(identity) != record["checksum"]:
-                continue
-            if identity not in sources:
-                sources[identity] = _cargo_graph_source_target(args["ctx"], registry, record)
-            deps.append("./" + sources[identity]["name"])
-        targets.append({"name": args["source_sets"][consumer], "kind": "cargo_source_set", "deps": sorted(deps)})
+    for scope in ["build", "test"]:
+        units = _cargo_locked_units(packages, args["locked"], args["roots"], args["resolver"], args["host"], args["target"], dev_units = scope == "test") or []
+        for consumer, reached in sorted(_cargo_locked_reach(units, args["consumers"], [4000000]).items()):
+            deps = []
+            for identity in reached:
+                record = records.get(identity)
+                registry = registries.get(identity[2])
+                if record == None or registry == None or type(registry.get("dl")) != "string" or checksums.get(identity) != record["checksum"]:
+                    continue
+                if identity not in sources:
+                    sources[identity] = _cargo_graph_source_target(args["ctx"], registry, record)
+                deps.append("./" + sources[identity]["name"])
+            targets.append({"name": args["source_sets"][consumer][scope], "kind": "cargo_source_set", "deps": sorted(deps)})
     return {"targets": [sources[identity] for identity in sorted(sources)] + targets}
 
 cargo_source_set = target_kind(
