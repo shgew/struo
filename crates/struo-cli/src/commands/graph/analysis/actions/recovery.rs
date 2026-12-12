@@ -628,7 +628,7 @@ pub(in crate::commands::graph::analysis) struct Repair<'a> {
 
 /// The same, owned, for a repair task that outlives the restore that
 /// started it.
-struct RepairEnv {
+pub(in crate::commands::graph::analysis) struct RepairEnv {
     workspace: PathBuf,
     cache: CacheProvider,
     source_digest_cache: Option<SourceDigestCache>,
@@ -637,7 +637,7 @@ struct RepairEnv {
 }
 
 impl RepairEnv {
-    fn repair(&self) -> Repair<'_> {
+    pub(in crate::commands::graph::analysis) fn repair(&self) -> Repair<'_> {
         Repair {
             workspace: &self.workspace,
             cache: &self.cache,
@@ -665,7 +665,7 @@ impl Repair<'_> {
         self.restore_at(result, 0, None).await
     }
 
-    fn owned(&self) -> RepairEnv {
+    pub(in crate::commands::graph::analysis) fn owned(&self) -> RepairEnv {
         RepairEnv {
             workspace: self.workspace.to_path_buf(),
             cache: self.cache.clone(),

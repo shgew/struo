@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::future::Future;
 #[cfg(test)]
 use std::path::Path;
@@ -6,15 +7,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
+#[cfg(test)]
 use futures::stream::FuturesUnordered;
 #[cfg(test)]
 use futures::FutureExt;
+#[cfg(test)]
 use futures::StreamExt;
 use struo_cas::ActionResult;
 #[cfg(test)]
 use struo_cas::CacheProvider;
 #[cfg(test)]
 use struo_core::{ResourcePermit, ResourcePool, ResourceRequest};
+use tokio::task::JoinSet;
 
 use super::paths;
 #[cfg(test)]
@@ -25,16 +29,24 @@ pub(super) async fn restore_recovering(
     repair: super::Repair<'_>,
 ) -> Result<()> {
     let limit = repair.resources.max_parallel_actions().max(1);
-    let mut running = FuturesUnordered::new();
+    let mut running = JoinSet::new();
     let mut active = BTreeSet::new();
     let mut next = 0;
     let mut failure = None;
+    let spawn_one = |running: &mut JoinSet<(usize, Result<()>)>,
+                     index: usize,
+                     result: &ActionResult,
+                     repair: &super::Repair<'_>| {
+        let env = repair.owned();
+        let result = result.clone();
+        running.spawn(async move { (index, env.repair().restore(&result).await) });
+    };
     while !running.is_empty() || (failure.is_none() && next < results.len()) {
         if active.is_empty() && failure.is_none() {
             let count = paths::batch_len(&results[next..], repair.workspace, limit);
             for (index, result) in results.iter().enumerate().skip(next).take(count) {
                 active.insert(index);
-                running.push(indexed(index, repair.restore(result)));
+                spawn_one(&mut running, index, result, &repair);
             }
             next += count;
         }
@@ -48,11 +60,21 @@ pub(super) async fn restore_recovering(
             )
         {
             active.insert(next);
-            running.push(indexed(next, repair.restore(&results[next])));
+            spawn_one(&mut running, next, &results[next], &repair);
             next += 1;
             continue;
         }
-        let (index, outcome) = running.next().await.expect("scheduled restoration window");
+        let joined = running
+            .join_next()
+            .await
+            .expect("scheduled restoration window");
+        let (index, outcome) = match joined {
+            Ok(pair) => pair,
+            Err(error) => {
+                failure.get_or_insert_with(|| anyhow::Error::new(error));
+                continue;
+            }
+        };
         active.remove(&index);
         if let Err(error) = outcome {
             failure.get_or_insert(error);
@@ -129,6 +151,7 @@ where
     }
 }
 
+#[cfg(test)]
 async fn indexed<F: Future>(index: usize, future: F) -> (usize, F::Output) {
     (index, future.await)
 }

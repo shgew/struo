@@ -41,7 +41,7 @@ mod stage;
 mod prepare;
 
 #[cfg(any(target_os = "linux", target_vendor = "apple"))]
-pub(crate) use prepare::{prepare as prepare_directory, Preparation};
+pub(crate) use prepare::{prepare as prepare_directory, Preparation, PreparedDirectory};
 
 #[derive(Clone, Copy)]
 enum DirectoryEntryKind {

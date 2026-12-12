@@ -134,11 +134,7 @@ pub(crate) fn digest_raw_file(
     Ok(writer.finish())
 }
 
-pub(crate) fn restore_file_blob_from_reader(
-    logical_path: &str,
-    abs: &Path,
-    mut reader: impl Read,
-) -> Result<()> {
+pub(crate) fn read_file_blob_mode(logical_path: &str, reader: &mut impl Read) -> Result<u32> {
     let mut header = [0_u8; FILE_BLOB_MAGIC.len() + 4];
     let mut filled = 0;
     while filled < header.len() {
@@ -154,6 +150,15 @@ pub(crate) fn restore_file_blob_from_reader(
         }
     }
     let (mode, _) = decode_file_blob(logical_path, &header[..filled])?;
+    Ok(mode)
+}
+
+pub(crate) fn restore_file_blob_from_reader(
+    logical_path: &str,
+    abs: &Path,
+    mut reader: impl Read,
+) -> Result<()> {
+    let mode = read_file_blob_mode(logical_path, &mut reader)?;
     crate::restore_file::restore(abs, reader, mode, None).map_err(|source| Error::RestoreOutput {
         path: logical_path.to_string(),
         source,

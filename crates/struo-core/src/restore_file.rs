@@ -4,52 +4,74 @@ use std::path::Path;
 const COPY_BUFFER_LIMIT: usize = 512 * 1024;
 const COPY_BUFFER_MIN: usize = 8 * 1024;
 
-pub(crate) fn restore(
+pub(crate) struct PreparedFile {
+    temporary: tempfile::NamedTempFile,
+}
+
+impl PreparedFile {
+    pub(crate) fn publish(self, path: &Path) -> std::io::Result<()> {
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+            let staging = tempfile::tempdir_in(parent)?;
+            let source = staging.path().join("file");
+            self.temporary
+                .persist(&source)
+                .map_err(|error| error.error)?;
+            rustix::fs::renameat_with(
+                rustix::fs::CWD,
+                &source,
+                rustix::fs::CWD,
+                path,
+                rustix::fs::RenameFlags::EXCHANGE,
+            )?;
+            return Ok(());
+        }
+        match self.temporary.persist(path) {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                #[cfg(windows)]
+                if error.error.kind() == std::io::ErrorKind::PermissionDenied {
+                    let metadata = std::fs::symlink_metadata(path)?;
+                    if metadata.is_file() && metadata.permissions().readonly() {
+                        let mut permissions = metadata.permissions();
+                        permissions.set_readonly(false);
+                        std::fs::set_permissions(path, permissions)?;
+                        return error
+                            .file
+                            .persist(path)
+                            .map(|_| ())
+                            .map_err(|error| error.error);
+                    }
+                }
+                Err(error.error)
+            }
+        }
+    }
+}
+
+pub(crate) fn prepare(
     path: &Path,
     reader: impl Read,
     mode: u32,
     expected_len: Option<u64>,
-) -> std::io::Result<()> {
+) -> std::io::Result<PreparedFile> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     if !parent.is_dir() {
         std::fs::create_dir_all(parent)?;
     }
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     write_content(temporary.as_file_mut(), reader, mode, expected_len)?;
-    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
-    if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
-        let staging = tempfile::tempdir_in(parent)?;
-        let source = staging.path().join("file");
-        temporary.persist(&source).map_err(|error| error.error)?;
-        rustix::fs::renameat_with(
-            rustix::fs::CWD,
-            &source,
-            rustix::fs::CWD,
-            path,
-            rustix::fs::RenameFlags::EXCHANGE,
-        )?;
-        return Ok(());
-    }
-    match temporary.persist(path) {
-        Ok(_) => Ok(()),
-        Err(error) => {
-            #[cfg(windows)]
-            if error.error.kind() == std::io::ErrorKind::PermissionDenied {
-                let metadata = std::fs::symlink_metadata(path)?;
-                if metadata.is_file() && metadata.permissions().readonly() {
-                    let mut permissions = metadata.permissions();
-                    permissions.set_readonly(false);
-                    std::fs::set_permissions(path, permissions)?;
-                    return error
-                        .file
-                        .persist(path)
-                        .map(|_| ())
-                        .map_err(|error| error.error);
-                }
-            }
-            Err(error.error)
-        }
-    }
+    Ok(PreparedFile { temporary })
+}
+
+pub(crate) fn restore(
+    path: &Path,
+    reader: impl Read,
+    mode: u32,
+    expected_len: Option<u64>,
+) -> std::io::Result<()> {
+    prepare(path, reader, mode, expected_len)?.publish(path)
 }
 
 pub(crate) fn publish_prepared(
