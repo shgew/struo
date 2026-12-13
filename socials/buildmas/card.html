@@ -1,0 +1,153 @@
+<!doctype html>
+<!--
+  Buildmas walkthrough video for X (16:9). The code types itself out one step
+  at a time in the docs code window, with each step named beside it, then the
+  run and a cached rerun. ../render.sh drives window.frame(seconds).
+  See ../AGENTS.md and AGENTS.md.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../.cache/noora-tokens.css">
+<link rel="stylesheet" href="../../web/assets/docs/shared/code-window.css">
+<link rel="stylesheet" href="../../web/assets/docs/shared/code-theme.css">
+<style>
+  @font-face { font-family: "Geist Mono"; src: url("../../web/priv/static/fonts/GeistMono-latin.woff2") format("woff2"); font-weight: 100 900; }
+  :root {
+    color-scheme: dark;
+    --struo-brand: oklch(0.665 0.181 48);
+    --bg: var(--noora-surface-background-primary);
+    --border: var(--noora-surface-border-primary);
+    --label: var(--noora-surface-label-primary);
+    --label-2: var(--noora-surface-label-secondary);
+    --label-3: var(--noora-surface-label-tertiary);
+    --noora-font-code-large: 13.5px/1.6 "Geist Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1000px; height: 562px; overflow: hidden; }
+  body { background: var(--bg); color: var(--label); font-family: "Geist Mono", ui-monospace, monospace; }
+  header { height: 52px; padding: 0 44px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 21px; font-weight: 500; letter-spacing: -0.02em; }
+  .brand img { width: 22px; height: 22px; }
+  .day { font-size: 13px; color: var(--label-2); }
+  .day b { color: var(--struo-brand); font-weight: 500; }
+  main { padding: 22px 44px 0; display: grid; grid-template-columns: 250px 1fr; gap: 28px; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.2; }
+  h1 + p { margin-top: 6px; font-size: 12px; color: var(--label-3); }
+  ol { list-style: none; padding: 0; margin-top: 22px; }
+  li { position: relative; padding: 9px 0 9px 22px; border-top: 1px solid var(--border); color: var(--label-3); font-size: 13.5px; transition: none; }
+  li:last-child { border-bottom: 1px solid var(--border); }
+  li::before { content: ""; position: absolute; left: 2px; top: 15px; width: 8px; height: 8px; border-radius: 99px; border: 1px solid var(--label-3); }
+  li[data-state="done"] { color: var(--label-2); }
+  li[data-state="done"]::before { background: var(--label-3); }
+  li[data-state="active"] { color: var(--label); font-weight: 600; }
+  li[data-state="active"]::before { background: var(--struo-brand); border-color: var(--struo-brand); }
+  li small { display: none; margin-top: 4px; font-size: 11.5px; font-weight: 400; color: var(--label-2); line-height: 1.4; }
+  li[data-state="active"] small { display: block; }
+  .right { display: flex; flex-direction: column; gap: 12px; }
+  [data-part="code-window"] > [data-part="code"] { height: 296px; overflow: hidden; padding: 14px 18px; }
+  [data-part="code"] code { white-space: pre; }
+  .cursor { display: inline-block; width: 8px; height: 1.15em; vertical-align: -0.2em; background: var(--struo-brand); }
+  .terminal { height: 112px; border: 1px solid var(--border); border-radius: var(--noora-radius-4); padding: 10px 16px; font-size: 13px; line-height: 1.6; color: var(--label-2); }
+  .terminal .p { color: var(--label-3); }
+  .terminal .ok { color: var(--noora-green-300); }
+  .terminal .hit { color: var(--struo-brand); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="../../web/priv/static/images/struo-mark.webp" alt="">struo</div>
+  <div class="day" id="day"></div>
+</header>
+<main>
+  <div>
+    <h1 id="title"></h1>
+    <p id="subtitle"></p>
+    <ol id="steps"></ol>
+  </div>
+  <div class="right">
+    <div data-part="code-window"><div data-part="bar"><div data-part="language" id="language"></div><div style="height:32px"></div></div><div data-part="code"><code id="code"></code></div></div>
+    <div class="terminal" id="terminal"></div>
+  </div>
+</main>
+<script>
+  // ../render.sh injects window.CARD from the JSON file.
+  const d = window.CARD;
+  const $ = (id) => document.getElementById(id);
+  $("day").innerHTML = d.day;
+  $("title").textContent = d.title;
+  $("subtitle").textContent = d.subtitle;
+  $("language").textContent = d.language;
+  $("steps").innerHTML = d.steps.map((s) => `<li><span>${s.label}</span><small>${s.caption}</small></li>`).join("");
+
+  const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const keywords = new Set(d.keywords);
+  // A small highlighter that emits the docs theme's classes.
+  function tokenize(source) {
+    const pattern = /("(?:[^"\\]|\\.)*")|(\b\d+\b)|([A-Za-z_]\w*!?)|(<<|\*\*|=>|[?&=*])|([()[\]{}.,:;])|(\s+|.)/g;
+    const tokens = [];
+    let match;
+    while ((match = pattern.exec(source))) {
+      const [text, string, number, word, operator, punctuation] = match;
+      let kind = "";
+      if (string) kind = "l-string";
+      else if (number) kind = "l-number";
+      else if (word) {
+        const after = source.slice(pattern.lastIndex);
+        if (keywords.has(word)) kind = "l-keyword";
+        else if (word.endsWith("!") || /^\s*\(/.test(after)) kind = "l-function";
+        else if (/^[A-Z]/.test(word)) kind = "l-type";
+        else if (/[.]$/.test(source.slice(0, match.index))) kind = "l-property";
+      } else if (operator) kind = "l-operator";
+      else if (punctuation) kind = "l-punctuation";
+      tokens.push([kind, text]);
+    }
+    return tokens;
+  }
+  const full = d.preamble + d.steps.map((s) => s.code).join("");
+  const tokens = tokenize(full);
+  function render(chars, cursor) {
+    let left = chars;
+    let html = "";
+    for (const [kind, text] of tokens) {
+      if (left <= 0) break;
+      const shown = escape(text.slice(0, left));
+      left -= text.length;
+      html += kind ? `<span class="${kind}">${shown}</span>` : shown;
+    }
+    $("code").innerHTML = html + (cursor ? '<span class="cursor"></span>' : "");
+  }
+
+  // Timeline: each step types its code, then holds; then the run plays out.
+  const v = d.video;
+  let at = 0;
+  let offset = d.preamble.length;
+  const segments = d.steps.map((s) => {
+    const seg = { start: at, typed: at + s.code.length / v.chars_per_second, end: 0, from: offset, to: offset + s.code.length };
+    seg.end = seg.typed + v.hold;
+    at = seg.end;
+    offset = seg.to;
+    return seg;
+  });
+  const runStart = at;
+  window.DURATION = runStart + d.run.reduce((sum, line) => sum + line.after, 0) + v.end_hold;
+
+  window.frame = (time) => {
+    const blink = Math.floor(time * 2) % 2 === 0;
+    let chars = d.preamble.length;
+    document.querySelectorAll("#steps li").forEach((li, i) => {
+      const seg = segments[i];
+      li.dataset.state = time >= seg.end && (i < segments.length - 1 || time >= runStart) ? "done" : time >= seg.start ? "active" : "todo";
+      if (time >= seg.start) chars = seg.from + Math.min(seg.to - seg.from, Math.floor((time - seg.start) * v.chars_per_second));
+    });
+    if (time >= runStart) document.querySelectorAll("#steps li")[segments.length - 1].dataset.state = "active";
+    render(chars, time < runStart || blink);
+    let due = runStart;
+    $("terminal").innerHTML = d.run
+      .filter((line) => time >= (due += line.after))
+      .map((line) => `<div class="${line.kind || ""}">${line.text}</div>`).join("");
+  };
+  window.frame(window.DURATION);
+</script>
+</body>
+</html>

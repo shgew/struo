@@ -1,0 +1,27 @@
+{
+  "day": "<b>buildmas</b> · day 1/12 🎄",
+  "title": "remote execution + caching, as an sdk",
+  "subtitle": "for any program, not just build systems",
+  "language": "rust",
+  "keywords": ["let", "use", "await", "None", "mut", "fn"],
+  "preamble": "use struo::{Cache, Compute, Platform, RemoteAction};\n",
+  "steps": [
+    { "label": "open a cache", "caption": "content-addressed, local or shared",
+      "code": "\nlet cache = Cache::from_workspace(\".\")?;\n" },
+    { "label": "pick providers", "caption": "a bazel remote apis fleet, tuist, docker, a sandbox",
+      "code": "let compute = Compute::from_workspace(\".\", None)?;\n" },
+    { "label": "describe the command", "caption": "inputs go in by digest, outputs come back by digest",
+      "code": "\nlet tests = RemoteAction::new([\"cargo\", \"test\"])\n    .input(\"repo\", cache.put_tree(\"repo\").await?)\n    .cwd(\"repo\")\n" },
+    { "label": "ask for a machine", "caption": "only providers that declare enough get it",
+      "code": "    .cpus(8)\n    .memory_bytes(16 << 30)\n    .platform(Platform::new(\"linux\", \"aarch64\"));\n" },
+    { "label": "run it", "caption": "the same action again comes straight from the cache",
+      "code": "\nlet run = compute.run(&cache, tests).await?;" }
+  ],
+  "run": [
+    { "after": 0.4, "kind": "p", "text": "$ cargo run" },
+    { "after": 0.9, "text": "<span class=\"ok\">exit 0</span> on fleet (linux/aarch64) · cached: false" },
+    { "after": 1.2, "kind": "p", "text": "$ cargo run" },
+    { "after": 0.5, "text": "<span class=\"ok\">exit 0</span> on fleet (linux/aarch64) · <span class=\"hit\">cached: true</span>" }
+  ],
+  "video": { "fps": 30, "chars_per_second": 34, "hold": 1.5, "end_hold": 3.5 }
+}
