@@ -847,7 +847,10 @@ impl BuildSession {
     /// Size the remote request quota from the execution service. Discovery
     /// failures leave the default; the first remote action reports them.
     async fn advertise_remote_concurrency(&self, execution: &struo_core::RemoteExecution) {
-        if struo_core::Executor::from_binding(execution).ok() != Some(struo_core::Executor::Tuist) {
+        if !matches!(
+            struo_core::Executor::from_binding(execution),
+            Ok(struo_core::Executor::Tuist | struo_core::Executor::Reapi)
+        ) {
             return;
         }
         let CacheProvider::Tuist(cache) = &self.cache else {

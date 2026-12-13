@@ -25,7 +25,8 @@ pub async fn login(
         )),
         ResolvedCacheProviderConfig::Local
         | ResolvedCacheProviderConfig::ObjectStore(_)
-        | ResolvedCacheProviderConfig::HttpCache(_) => Err(unsupported_auth_provider(provider)),
+        | ResolvedCacheProviderConfig::HttpCache(_)
+        | ResolvedCacheProviderConfig::Reapi(_) => Err(unsupported_auth_provider(provider)),
         ResolvedCacheProviderConfig::Tuist(config) => {
             let provider_name = config.provider_name.clone();
             let provider_name_for_prompt = provider_name.clone();
@@ -59,7 +60,8 @@ pub async fn logout(workspace: &Path, xdg: &Xdg, provider: &str, output: Output)
         )),
         ResolvedCacheProviderConfig::Local
         | ResolvedCacheProviderConfig::ObjectStore(_)
-        | ResolvedCacheProviderConfig::HttpCache(_) => Err(unsupported_auth_provider(provider)),
+        | ResolvedCacheProviderConfig::HttpCache(_)
+        | ResolvedCacheProviderConfig::Reapi(_) => Err(unsupported_auth_provider(provider)),
         ResolvedCacheProviderConfig::Tuist(config) => {
             let provider_name = config.provider_name.clone();
             let credentials_root = cache_provider::credentials_root(xdg);

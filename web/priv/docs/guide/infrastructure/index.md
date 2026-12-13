@@ -30,12 +30,15 @@ Pick a provider that offers a shared cache from the
 [provider list](#available-providers): a
 [bucket](/guide/infrastructure/object-storage) or an
 [HTTP build cache](/guide/infrastructure/http-cache) you already run, or a
-hosted service such as [Tuist](/guide/infrastructure/tuist).
+hosted service such as [Tuist](/guide/infrastructure/tuist) or any
+[Bazel remote cache](/guide/infrastructure/reapi).
 
 ## Run actions on another machine
 
 [Tuist](/guide/infrastructure/tuist) runs actions on single-use Linux workers
-and macOS sandboxes. Select it for execution in the root `struo.toml`:
+and macOS sandboxes, and any
+[Bazel Remote Execution API](/guide/infrastructure/reapi) service runs them on
+its own fleet. Select one for execution in the root `struo.toml`:
 
 ```toml
 [infrastructures.tuist]
@@ -68,6 +71,7 @@ Each guide covers prerequisites, configuration, usage, and limits.
 | Provider | Shared cache | Remote execution | Environment |
 | --- | --- | --- | --- |
 | [Tuist](/guide/infrastructure/tuist) | Yes | When enabled for your account | Single-use Linux workers and macOS sandboxes; also artifacts and live reporting |
+| [Bazel Remote Execution API](/guide/infrastructure/reapi) | Yes | Yes, on services that support it | Any REAPI service, such as bazel-remote, NativeLink, BuildBuddy, or EngFlow |
 | [HTTP cache](/guide/infrastructure/http-cache) | Yes | No | Any server with `GET`, `HEAD`, and `PUT` |
 | [Object storage](/guide/infrastructure/object-storage) | Yes | No | Your S3 or Azure bucket, or a shared directory |
 

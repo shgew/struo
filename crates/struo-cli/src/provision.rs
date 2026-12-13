@@ -159,7 +159,8 @@ pub fn resolve(workspace: &Path, xdg: &Xdg, provider: &str) -> Result<Provisione
         ResolvedCacheProviderConfig::Local
         | ResolvedCacheProviderConfig::Sprites(_)
         | ResolvedCacheProviderConfig::ObjectStore(_)
-        | ResolvedCacheProviderConfig::HttpCache(_) => bail!(
+        | ResolvedCacheProviderConfig::HttpCache(_)
+        | ResolvedCacheProviderConfig::Reapi(_) => bail!(
             "provider `{provider}` provides a storage-only cache and cannot create projects. \
              Choose a project-hosting provider, for example `--provider tuist`."
         ),

@@ -307,6 +307,61 @@ fn authorized_grpc_request_includes_tuist_account_header() {
     );
 }
 
+#[tokio::test]
+async fn generic_reapi_requests_carry_configured_metadata_without_tuist_headers() {
+    let temp = TempDir::new().unwrap();
+    let cache = TuistCache::reapi(
+        Cas::open(temp.path().join("cas")),
+        crate::ReapiConfig {
+            url: "grpcs://remote.example.com".into(),
+            instance_name: "main".into(),
+            headers: vec![
+                ("authorization".into(), "Bearer t0ken".into()),
+                ("X-Api-Key".into(), "k3y".into()),
+            ],
+            execution_root: None,
+            max_concurrency: 4,
+            provider_name: "bazel".into(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(cache.instance_name(), "main");
+    let request = cache.authorized_grpc_request((), "test").await.unwrap();
+    let header = |name: &str| {
+        request
+            .metadata()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    };
+    assert_eq!(header("authorization").as_deref(), Some("Bearer t0ken"));
+    assert_eq!(header("x-api-key").as_deref(), Some("k3y"));
+    assert_eq!(header("x-tuist-account-handle"), None);
+
+    let execution = cache.execution().await.unwrap();
+    assert_eq!(execution.execution_root(), None);
+    assert_eq!(execution.max_concurrency(), 4);
+}
+
+#[test]
+fn generic_reapi_rejects_a_relative_execution_root() {
+    let temp = TempDir::new().unwrap();
+    let error = TuistCache::reapi(
+        Cas::open(temp.path().join("cas")),
+        crate::ReapiConfig {
+            url: "grpc://127.0.0.1:1".into(),
+            instance_name: String::new(),
+            headers: Vec::new(),
+            execution_root: Some("work".into()),
+            max_concurrency: 1,
+            provider_name: "bazel".into(),
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("execution_root"), "{error}");
+}
+
 #[test]
 fn sha256_digest_matches_stable_vectors() {
     let cases = [

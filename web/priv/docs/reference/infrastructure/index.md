@@ -31,19 +31,21 @@ Provider dispatch is compiled into Struo; there is no dynamic provider
 registration API. A new provider needs an adapter and configuration changes in
 the [Struo repository](https://github.com/tuist/struo).
 
-Two cache kinds need no adapter:
+Three kinds need no adapter:
 
-- `kind = "object_store"` works with any service that speaks the S3, Google
-  Cloud Storage, or Azure Blob Storage API.
+- `kind = "reapi"` works with any service that speaks the Bazel Remote
+  Execution API, for caching and, where the service supports it, execution.
+- `kind = "object_store"` works with any service that speaks the S3 or Azure
+  Blob Storage API.
 - `kind = "http_cache"` works with any HTTP cache that supports `GET`, `HEAD`,
   and `PUT` on a key path.
 
-There is no generic REAPI cache or execution configuration. The Tuist adapter
-is the only one that speaks REAPI, for both its cache and its remote execution;
-the other execution adapters transfer archives to sandboxes. The cache reference
-separates provider-neutral behavior from the Tuist wire format, and the
-execution reference describes the command boundary and service requirements,
-not a new network API.
+Tuist and `kind = "reapi"` share one REAPI client for caching and execution.
+Tuist adds endpoint discovery, login, and a worker-image check; a `reapi`
+service takes its endpoint, instance name, headers, and platform from
+configuration. The cache reference separates provider-neutral behavior from
+the REAPI wire format, and the execution reference describes the command
+boundary and service requirements, not a new network API.
 
 Optional `struo connect` provisioning and `struo auth login` support are
 currently implemented for Tuist only.

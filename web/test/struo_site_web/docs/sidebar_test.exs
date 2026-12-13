@@ -64,6 +64,7 @@ defmodule StruoSiteWeb.Docs.SidebarTest do
 
     assert Enum.map(providers.items, & &1.label) == [
              "Tuist",
+             "Bazel Remote APIs",
              "HTTP Cache",
              "Object Storage"
            ]

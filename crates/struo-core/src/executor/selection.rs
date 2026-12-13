@@ -33,6 +33,8 @@ pub enum Executor {
     Tuist,
     /// Single-use Tuist macOS sandboxes whose commands Struo supervises.
     TuistSandbox,
+    /// A generic Remote Execution API service, such as a Bazel fleet.
+    Reapi,
 }
 
 impl Executor {
@@ -102,7 +104,7 @@ impl Executor {
             if network.is_denied() && executor != Self::TuistSandbox {
                 return Err(executor.unsupported("network denial"));
             }
-            if !matches!(executor, Self::Tuist | Self::TuistSandbox)
+            if !matches!(executor, Self::Tuist | Self::TuistSandbox | Self::Reapi)
                 && (stdout_path.is_some() || stderr_path.is_some())
             {
                 return Err(executor.unsupported("stdout/stderr path redirection"));
@@ -146,6 +148,7 @@ impl Executor {
             "docker" => Ok(Self::Docker),
             "tuist" => Ok(Self::Tuist),
             "tuist-sandbox" => Ok(Self::TuistSandbox),
+            "reapi" => Ok(Self::Reapi),
             adapter => Err(Error::UnsupportedRemoteProvider {
                 provider: adapter.to_string(),
             }),
@@ -265,7 +268,8 @@ impl Executor {
             | Self::Blaxel
             | Self::Docker
             | Self::Tuist
-            | Self::TuistSandbox => None,
+            | Self::TuistSandbox
+            | Self::Reapi => None,
         };
         if binding.environment.is_none() && variable.is_some_and(overridden) {
             return Err(Error::RemoteProviderConfig {
@@ -293,7 +297,8 @@ impl Executor {
             | Self::Runloop
             | Self::Blaxel
             | Self::Tuist
-            | Self::TuistSandbox => ResourceDomain::Remote,
+            | Self::TuistSandbox
+            | Self::Reapi => ResourceDomain::Remote,
         }
     }
 
@@ -317,6 +322,7 @@ impl Executor {
             Self::Docker => "docker",
             Self::Tuist => "tuist",
             Self::TuistSandbox => "tuist-sandbox",
+            Self::Reapi => "reapi",
         }
     }
 

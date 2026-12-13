@@ -209,6 +209,7 @@ defmodule StruoSiteWeb.Docs.Sidebar do
         label: "Infrastructure Providers",
         items: [
           %Item{label: "Tuist", slug: "/docs/guide/infrastructure/tuist"},
+          %Item{label: "Bazel Remote APIs", slug: "/docs/guide/infrastructure/reapi"},
           %Item{label: "HTTP Cache", slug: "/docs/guide/infrastructure/http-cache"},
           %Item{label: "Object Storage", slug: "/docs/guide/infrastructure/object-storage"}
         ]

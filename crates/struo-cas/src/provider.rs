@@ -22,8 +22,9 @@ const STREAM_REMOTE_UPLOAD_LIMIT: u64 = 8 * 1024 * 1024;
 pub enum CacheProvider {
     /// Filesystem-backed store with no remote tier.
     Local(Cas),
-    /// Local store fronting a Tuist remote tier, which is consulted on a
-    /// local miss and mirrored to on write.
+    /// Local store fronting a Remote Execution API tier, either a Tuist
+    /// project or a generic REAPI service, which is consulted on a local miss
+    /// and mirrored to on write.
     Tuist(TuistCache),
     /// Local store fronting a keyed [`RemoteStore`], such as an object
     /// storage bucket, consulted on a local miss and published to on write.
@@ -73,6 +74,14 @@ impl CacheProvider {
         Ok(Self::Tuist(TuistCache::new(
             Cas::open(local_root),
             auth_root,
+            config,
+        )?))
+    }
+
+    /// Open a local store backed by a generic REAPI service.
+    pub fn reapi(local_root: impl Into<PathBuf>, config: crate::ReapiConfig) -> Result<Self> {
+        Ok(Self::Tuist(TuistCache::reapi(
+            Cas::open(local_root),
             config,
         )?))
     }

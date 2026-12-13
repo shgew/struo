@@ -248,6 +248,65 @@ fn object_store_providers_reject_unknown_fields() {
 }
 
 #[test]
+fn reapi_providers_resolve_and_keep_credentials_out_of_the_manifest() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("struo.toml"),
+        r#"
+[infrastructure.cache]
+provider = "bazel"
+
+[infrastructures.bazel]
+kind = "reapi"
+url = "grpcs://remote.example.com"
+instance_name = "main"
+headers_env = { "x-api-key" = "BAZEL_API_KEY" }
+platform = { OSFamily = "linux" }
+"#,
+    )
+    .unwrap();
+    let ResolvedCacheProviderConfig::Reapi(resolved) =
+        resolve_cache_provider(tmp.path(), &user_config_path(tmp.path()), None).unwrap()
+    else {
+        panic!("expected a reapi provider");
+    };
+    assert_eq!(resolved.provider_name, "bazel");
+    assert_eq!(resolved.service.instance_name, "main");
+    assert_eq!(
+        resolved
+            .service
+            .headers_env
+            .get("x-api-key")
+            .map(String::as_str),
+        Some("BAZEL_API_KEY")
+    );
+    assert_eq!(
+        resolved
+            .service
+            .platform
+            .get("OSFamily")
+            .map(String::as_str),
+        Some("linux")
+    );
+
+    for invalid in [
+        "url = \"\"",
+        "url = \"grpc://c\"\ntoken = \"literal\"",
+        "url = \"grpc://c\"\nmax_concurrency = 0",
+    ] {
+        std::fs::write(
+            tmp.path().join("struo.toml"),
+            format!("[infrastructure.cache]\nprovider = \"bazel\"\n\n[infrastructures.bazel]\nkind = \"reapi\"\n{invalid}\n"),
+        )
+        .unwrap();
+        assert!(
+            resolve_cache_provider(tmp.path(), &user_config_path(tmp.path()), None).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn http_cache_providers_resolve_and_keep_credentials_out_of_the_manifest() {
     use super::ResolvedHttpCacheProviderConfig;
     use crate::HttpCacheProviderConfig;

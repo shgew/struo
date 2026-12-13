@@ -28,7 +28,7 @@ use uuid::Uuid;
 use super::recovery::Recovering;
 use super::status;
 use super::{
-    env_token, file_body, flights::Flights, join_url, redact, retry, stall, TuistAuth,
+    env_token, file_body, flights::Flights, join_url, redact, retry, stall, ReapiConfig, TuistAuth,
     TuistCacheConfig, ENDPOINTS_PATH, PROVIDER_NAME,
 };
 use crate::transfer::{self, TransferDirection};
@@ -124,6 +124,9 @@ pub struct TuistCache {
     /// A credential resolved again after the service rejected the cached one.
     /// Shared by every clone, so one refresh serves the whole process.
     refreshed_token: Arc<std::sync::Mutex<Option<String>>>,
+    /// Set for a generic REAPI service, which replaces Tuist's endpoint
+    /// discovery, login, and execution capabilities with static configuration.
+    generic: Option<Arc<ReapiConfig>>,
 }
 
 pub use execution::{Executed, TuistExecution, DEFAULT_EXECUTION_TIMEOUT};
@@ -184,7 +187,61 @@ impl TuistCache {
             execution_endpoint_override: env_token(TUIST_EXECUTION_ENDPOINT_ENV),
             execution_cache: Arc::default(),
             refreshed_token: Arc::default(),
+            generic: None,
         })
+    }
+
+    /// A cache in front of a generic REAPI service at `config.url`.
+    pub fn reapi(local: Cas, config: ReapiConfig) -> Result<Self> {
+        let invalid = |message: String| Error::InvalidConfig {
+            provider: "reapi",
+            message,
+        };
+        if config.url.trim().is_empty() {
+            return Err(invalid("cache provider `reapi` requires `url`".into()));
+        }
+        grpc_endpoint(&config.url).map_err(invalid)?;
+        if let Some(root) = &config.execution_root {
+            if !root.starts_with('/') || root.split('/').any(|part| part == "..") {
+                return Err(invalid(format!(
+                    "`execution_root` must be an absolute path without `..`, got `{root}`"
+                )));
+            }
+        }
+        let tuist = TuistCacheConfig {
+            url: config.url.clone(),
+            account: None,
+            project: None,
+            oauth_client_id: None,
+            provider_name: config.provider_name.clone(),
+        };
+        let auth = TuistAuth::new(local.root(), &tuist);
+        Ok(Self {
+            local,
+            client: Arc::default(),
+            config: tuist,
+            grpc_channel_cache: Arc::default(),
+            stream_stall_timeout: STREAM_STALL_TIMEOUT,
+            capabilities_cache: Arc::default(),
+            known_remote_blobs: Arc::new(Mutex::new(HashMap::new())),
+            publication_flights: Arc::new(Flights::default()),
+            download_flights: Arc::new(Flights::default()),
+            batch_downloads: Arc::default(),
+            transfer_limit: Arc::new(Semaphore::new(MAX_PARALLEL_TRANSFERS)),
+            budget: TransferBudget::default(),
+            auth,
+            auth_token_cache: Arc::default(),
+            endpoint_override: Some(config.url.clone()),
+            execution_endpoint_override: None,
+            execution_cache: Arc::default(),
+            refreshed_token: Arc::default(),
+            generic: Some(Arc::new(config)),
+        })
+    }
+
+    /// The generic REAPI configuration, or `None` for a Tuist project.
+    pub fn reapi_config(&self) -> Option<&ReapiConfig> {
+        self.generic.as_deref()
     }
 
     pub fn local(&self) -> &Cas {

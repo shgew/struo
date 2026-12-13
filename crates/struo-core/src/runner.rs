@@ -131,7 +131,7 @@ impl Runner {
         }
         if !matches!(
             executor,
-            Executor::Docker | Executor::Tuist | Executor::TuistSandbox
+            Executor::Docker | Executor::Tuist | Executor::Reapi | Executor::TuistSandbox
         ) && !input_sandbox
             && !post_setup_inputs.is_empty()
         {

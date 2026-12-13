@@ -20,8 +20,12 @@ pub(crate) enum ResolvedCacheProviderConfig {
     ObjectStore(struo_frontend::ResolvedObjectStoreCacheProviderConfig),
     HttpCache(struo_frontend::ResolvedHttpCacheProviderConfig),
     Sprites(struo_frontend::SpritesProviderConfig),
+    Reapi(struo_frontend::ResolvedReapiProviderConfig),
 }
 
+/// Remote actions a REAPI service runs at once when its infrastructure does
+/// not say.
+const DEFAULT_REAPI_CONCURRENCY: usize = 64;
 const DEFAULT_EXECUTION_PROVIDER: &str = "microsandbox";
 const STRUO_CACHE_PROVIDER_ENV: &str = "STRUO_CACHE_PROVIDER";
 static TRANSFER_BUDGET: std::sync::OnceLock<struo_cas::TransferBudget> = std::sync::OnceLock::new();
@@ -245,6 +249,9 @@ fn resolve_config_with_env(
         struo_frontend::ResolvedCacheProviderConfig::HttpCache(config) => {
             ResolvedCacheProviderConfig::HttpCache(config)
         }
+        struo_frontend::ResolvedCacheProviderConfig::Reapi(config) => {
+            ResolvedCacheProviderConfig::Reapi(config)
+        }
     })
 }
 
@@ -266,6 +273,33 @@ fn build_provider(xdg: &Xdg, config: ResolvedCacheProviderConfig) -> Result<Cach
         ResolvedCacheProviderConfig::Tuist(config) => {
             CacheProvider::tuist(xdg.struo_cas(), credentials_root(xdg), config)
                 .context("configuring Tuist cache provider")
+        }
+        ResolvedCacheProviderConfig::Reapi(config) => {
+            let context = || {
+                format!(
+                    "configuring REAPI infrastructure `{}`",
+                    config.provider_name
+                )
+            };
+            let service = config.service;
+            let headers = struo_cas::ReapiConfig::headers_from_env(
+                service.token_env.as_deref(),
+                &service.headers_env,
+            )
+            .with_context(context)?;
+            tracing::debug!(provider = %config.provider_name, "using REAPI cache provider");
+            CacheProvider::reapi(
+                xdg.struo_cas(),
+                struo_cas::ReapiConfig {
+                    url: service.url,
+                    instance_name: service.instance_name,
+                    headers,
+                    execution_root: service.execution_root,
+                    max_concurrency: service.max_concurrency.unwrap_or(DEFAULT_REAPI_CONCURRENCY),
+                    provider_name: config.provider_name.clone(),
+                },
+            )
+            .with_context(context)
         }
         ResolvedCacheProviderConfig::ObjectStore(config) => {
             let store =
@@ -421,6 +455,12 @@ fn resolve_named_workspace_provider(
                 },
             ))
         }
+        InfrastructureProviderConfig::Reapi(service) => Ok(ResolvedCacheProviderConfig::Reapi(
+            struo_frontend::ResolvedReapiProviderConfig {
+                provider_name: name,
+                service,
+            },
+        )),
     }
 }
 
@@ -515,6 +555,14 @@ fn remote_from_workspace_provider(
         }
         InfrastructureProviderConfig::Runloop(config) => ("runloop", Some(config.blueprint)),
         InfrastructureProviderConfig::Blaxel(config) => ("blaxel", Some(config.image)),
+        InfrastructureProviderConfig::Reapi(config) => {
+            if !config.platform.is_empty() {
+                remote
+                    .properties
+                    .insert("platform".into(), serde_json::json!(config.platform));
+            }
+            ("reapi", None)
+        }
         InfrastructureProviderConfig::ObjectStore(_)
         | InfrastructureProviderConfig::HttpCache(_) => {
             bail!(
@@ -776,7 +824,8 @@ pub fn account(workspace: &std::path::Path) -> Option<String> {
         ResolvedCacheProviderConfig::Local
         | ResolvedCacheProviderConfig::Sprites(_)
         | ResolvedCacheProviderConfig::ObjectStore(_)
-        | ResolvedCacheProviderConfig::HttpCache(_) => None,
+        | ResolvedCacheProviderConfig::HttpCache(_)
+        | ResolvedCacheProviderConfig::Reapi(_) => None,
     }
 }
 
@@ -790,7 +839,8 @@ pub fn project(workspace: &std::path::Path) -> Option<String> {
         ResolvedCacheProviderConfig::Local
         | ResolvedCacheProviderConfig::Sprites(_)
         | ResolvedCacheProviderConfig::ObjectStore(_)
-        | ResolvedCacheProviderConfig::HttpCache(_) => None,
+        | ResolvedCacheProviderConfig::HttpCache(_)
+        | ResolvedCacheProviderConfig::Reapi(_) => None,
     }
 }
 
@@ -1362,6 +1412,34 @@ project = "prj-a"
         let remote = resolve_execution(tmp.path(), &xdg, None).unwrap();
 
         assert_eq!(remote, RemoteExecution::provider("microsandbox"));
+    }
+
+    #[test]
+    fn reapi_execution_carries_its_platform_in_the_action_binding() {
+        let tmp = TempDir::new().unwrap();
+        let xdg = xdg_under(tmp.path());
+        write_workspace(
+            tmp.path(),
+            r#"
+[infrastructure.execution]
+provider = "bazel"
+[infrastructures.bazel]
+kind = "reapi"
+url = "grpc://127.0.0.1:1"
+platform = { OSFamily = "linux", container-image = "docker://img@sha256:abc" }
+"#,
+        );
+        let remote = resolve_execution_unresolved(tmp.path(), &xdg, None).unwrap();
+        assert_eq!(remote.executor.as_deref(), Some("reapi"));
+        assert_eq!(remote.environment, None);
+        assert_eq!(
+            remote.properties["platform"],
+            serde_json::json!({ "OSFamily": "linux", "container-image": "docker://img@sha256:abc" })
+        );
+        assert_eq!(
+            struo_core::Executor::from_binding(&remote).unwrap(),
+            struo_core::Executor::Reapi
+        );
     }
 
     #[test]

@@ -51,13 +51,14 @@ pub use cache_provider::{
     HttpCacheProviderConfig, InfrastructureConfig, InfrastructureProviderConfig,
     LangSmithExecutionProviderConfig, MicrosandboxExecutionProviderConfig,
     NamedCacheProviderConfig, NorthflankExecutionProviderConfig, ObjectStoreCacheProviderConfig,
-    OpenSandboxExecutionProviderConfig, RunloopExecutionProviderConfig, SpritesProviderConfig,
-    TogetherExecutionProviderConfig, TuistCacheProviderConfig, VercelExecutionProviderConfig,
-    DEFAULT_TUIST_URL,
+    OpenSandboxExecutionProviderConfig, ReapiProviderConfig, RunloopExecutionProviderConfig,
+    SpritesProviderConfig, TogetherExecutionProviderConfig, TuistCacheProviderConfig,
+    VercelExecutionProviderConfig, DEFAULT_TUIST_URL,
 };
 pub use cache_resolution::{
     resolve_cache_provider, ResolvedCacheProviderConfig, ResolvedHttpCacheProviderConfig,
-    ResolvedObjectStoreCacheProviderConfig, ResolvedTuistCacheProviderConfig,
+    ResolvedObjectStoreCacheProviderConfig, ResolvedReapiProviderConfig,
+    ResolvedTuistCacheProviderConfig,
 };
 pub use error::{CacheProviderError, Error, ManifestSchemaError, Result, ScriptHeaderError};
 pub use examples::{load_example_bundle, load_target_kind_example};

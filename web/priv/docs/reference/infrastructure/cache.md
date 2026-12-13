@@ -79,7 +79,7 @@ release starts cold under `v2`.
 Credentials come from the client environment, never from the record or the
 key: the AWS SDK credential chain for S3, including `~/.aws` profiles and SSO
 sessions, and each service's standard environment variables and ambient
-identity for Google Cloud Storage and Azure Blob Storage.
+identity for Azure Blob Storage.
 
 Object storage and HTTP cache action records are limited to 16 MiB of JSON.
 Struo keeps larger results locally without publishing their records, so a
@@ -170,8 +170,9 @@ for credentials, TLS, disk budgets, and restart behavior.
 
 ## Existing REAPI Transport
 
-To serve the current Tuist adapter, implement the following gRPC REAPI v2
-storage services in the `build.bazel.remote.execution.v2` package:
+Tuist and generic `kind = "reapi"` services share this transport. A service
+must implement the following gRPC REAPI v2 storage services in the
+`build.bazel.remote.execution.v2` package:
 
 - **`Capabilities.GetCapabilities`:** advertise supported compression and
   batch limits. Identity transfers must work without compression support.
@@ -184,12 +185,17 @@ Also implement `google.bytestream.ByteStream.Read` and `Write` for larger
 content and file-backed uploads. Support both batch and streaming reads;
 not every Struo read path falls back when `BatchReadBlobs` is unimplemented.
 
-No REAPI execution service is required. Struo does not upload REAPI `Action`
-or `Command` messages or call `QueryWriteStatus` in this cache transport.
+No REAPI execution service is required for caching. Struo does not upload REAPI
+`Action` or `Command` messages or call `QueryWriteStatus` in this cache
+transport.
 
 ### Discovery and tenant isolation
 
-The Tuist control plane receives:
+A `kind = "reapi"` service has no discovery: Struo connects to its configured
+`url`, sends its configured `instance_name` (empty by default), and attaches
+the headers its `token_env` and `headers_env` name to every call.
+
+For Tuist, the control plane receives:
 
 ```http
 GET /api/cache/endpoints?account_handle=acme

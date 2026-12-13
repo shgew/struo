@@ -43,7 +43,7 @@ pub struct TuistExecution {
     cas: TuistCache,
     executor: Channel,
     image: String,
-    root: String,
+    root: Option<String>,
     max_concurrency: usize,
     /// Actions in flight, bounded by the account's advertised concurrency so
     /// a wide build waits here instead of overflowing the service's queue.
@@ -90,7 +90,12 @@ impl TuistCache {
     pub async fn execution(&self) -> Result<TuistExecution> {
         let this = self.clone();
         self.execution_cache
-            .get_or_try_init(move || async move { this.connect_execution().await })
+            .get_or_try_init(move || async move {
+                match &this.generic {
+                    Some(generic) => this.generic_execution(generic, "connect remote execution"),
+                    None => this.connect_execution().await,
+                }
+            })
             .await
             .cloned()
     }
@@ -189,7 +194,30 @@ impl TuistCache {
             cas: self.pinned_to(cas_endpoint),
             executor,
             image: capabilities.image,
-            root,
+            root: Some(root),
+            max_concurrency,
+            slots: Arc::new(Semaphore::new(max_concurrency)),
+        })
+    }
+
+    /// A generic REAPI service runs actions at the endpoint it caches at, with
+    /// the root and concurrency its configuration sets.
+    fn generic_execution(
+        &self,
+        generic: &ReapiConfig,
+        operation: &'static str,
+    ) -> Result<TuistExecution> {
+        let executor = grpc_endpoint(&generic.url)
+            .map_err(|message| status::remote(operation, ErrorKind::Misconfigured, message))?
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .keep_alive_while_idle(true)
+            .connect_lazy();
+        let max_concurrency = generic.max_concurrency.clamp(1, Semaphore::MAX_PERMITS);
+        Ok(TuistExecution {
+            cas: self.clone(),
+            executor,
+            image: String::new(),
+            root: generic.execution_root.clone(),
             max_concurrency,
             slots: Arc::new(Semaphore::new(max_concurrency)),
         })
@@ -231,9 +259,10 @@ impl TuistExecution {
         self.max_concurrency
     }
 
-    /// Absolute directory each action's input root is materialized at.
-    pub fn execution_root(&self) -> &str {
-        &self.root
+    /// Absolute directory each action's input root is materialized at, when
+    /// the service fixes one. Tuist always does.
+    pub fn execution_root(&self) -> Option<&str> {
+        self.root.as_deref()
     }
 
     /// Wait for one of the account's execution slots. Hold it from upload
@@ -736,7 +765,7 @@ mod tests {
                 cas: cache.clone(),
                 executor: Endpoint::from_shared(url).unwrap().connect_lazy(),
                 image: String::new(),
-                root: String::new(),
+                root: None,
                 max_concurrency: 1,
                 slots: Arc::new(Semaphore::new(1)),
             };

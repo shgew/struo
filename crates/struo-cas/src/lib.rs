@@ -44,9 +44,9 @@ pub use remote::{
 pub use store::{Cas, StagedBlob, StagedBlobReader};
 pub use struo_cache_core::Digest;
 pub use tuist::{
-    Executed, ProjectCreateError, RemoteProject, TuistAuth, TuistAuthPrompt, TuistCacheConfig,
-    TuistExecution, TuistProjects, DEFAULT_EXECUTION_TIMEOUT, TUIST_APP_OAUTH_CLIENT_ID,
-    TUIST_OAUTH_CLIENT_ID_ENV,
+    Executed, ProjectCreateError, ReapiConfig, RemoteProject, TuistAuth, TuistAuthPrompt,
+    TuistCacheConfig, TuistExecution, TuistProjects, DEFAULT_EXECUTION_TIMEOUT,
+    TUIST_APP_OAUTH_CLIENT_ID, TUIST_OAUTH_CLIENT_ID_ENV,
 };
 
 /// Remote Execution API messages exchanged with execution services.

@@ -763,7 +763,8 @@ async fn execute_command(
             | Executor::Blaxel
             | Executor::Docker
             | Executor::Tuist
-            | Executor::TuistSandbox,
+            | Executor::TuistSandbox
+            | Executor::Reapi,
             _,
             _,
         ) => {
@@ -835,7 +836,7 @@ async fn execute_command(
     let result = result?;
     Ok((
         result,
-        executor == Executor::Tuist
+        matches!(executor, Executor::Tuist | Executor::Reapi)
             || *sandbox == SandboxMode::ReadOnlyWorkspace
             || workspace_artifacts.is_some(),
     ))

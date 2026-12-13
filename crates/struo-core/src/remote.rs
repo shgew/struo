@@ -105,7 +105,11 @@ pub(crate) async fn execute_command(
     }
     if !matches!(
         executor,
-        Executor::Docker | Executor::Tuist | Executor::TuistSandbox | Executor::Sprites
+        Executor::Docker
+            | Executor::Tuist
+            | Executor::Reapi
+            | Executor::TuistSandbox
+            | Executor::Sprites
     ) && (!setup.clean_paths.is_empty()
         || !setup.create_dirs.is_empty()
         || !setup.post_setup_inputs.is_empty())
@@ -258,7 +262,7 @@ pub(crate) async fn execute_command(
             .await
         }
         #[cfg(any(target_os = "linux", target_vendor = "apple"))]
-        Executor::Tuist => {
+        Executor::Tuist | Executor::Reapi => {
             futures::FutureExt::boxed(tuist::execute_command(
                 remote,
                 command,
@@ -270,7 +274,9 @@ pub(crate) async fn execute_command(
             .await
         }
         #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-        Executor::Tuist => Err(executor.unsupported("Tuist remote execution on this host")),
+        Executor::Tuist | Executor::Reapi => {
+            Err(executor.unsupported("REAPI remote execution on this host"))
+        }
         Executor::TuistSandbox => {
             Box::pin(tuist_sandbox::execute_command(
                 remote,

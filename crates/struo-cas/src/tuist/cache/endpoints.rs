@@ -335,6 +335,10 @@ impl TuistCache {
         message: T,
         operation: &'static str,
     ) -> Result<Request<T>> {
+        if let Some(generic) = &self.generic {
+            return generic_grpc_request(message, &generic.headers)
+                .map_err(|message| status::remote(operation, ErrorKind::Misconfigured, message));
+        }
         let refreshed = self
             .refreshed_token
             .lock()
@@ -351,6 +355,9 @@ impl TuistCache {
     /// Resolve the credential again, refreshing a stored session that is
     /// about to expire, after the service rejected the one in use.
     pub(super) async fn refresh_auth_token(&self) -> Result<()> {
+        if self.generic.is_some() {
+            return Ok(());
+        }
         let auth = self.auth.clone();
         let token = tokio::task::spawn_blocking(move || auth.token())
             .await
@@ -372,6 +379,9 @@ impl TuistCache {
     }
 
     pub(super) fn instance_name(&self) -> String {
+        if let Some(generic) = &self.generic {
+            return generic.instance_name.clone();
+        }
         let Some(project) = self.config.project.as_deref() else {
             return "default".to_string();
         };
@@ -460,6 +470,23 @@ pub(super) fn grpc_endpoint(endpoint: &str) -> std::result::Result<Endpoint, Str
             .map_err(|_| invalid())?;
     }
     Ok(endpoint)
+}
+
+/// A request carrying the configured metadata. Header names are lowercased,
+/// as gRPC metadata requires.
+pub(super) fn generic_grpc_request<T>(
+    message: T,
+    headers: &[(String, String)],
+) -> std::result::Result<Request<T>, String> {
+    let mut request = Request::new(message);
+    for (name, value) in headers {
+        let key = tonic::metadata::MetadataKey::from_bytes(name.to_ascii_lowercase().as_bytes())
+            .map_err(|_| format!("invalid header name `{name}`"))?;
+        let value = MetadataValue::try_from(value.as_str())
+            .map_err(|_| format!("header `{name}` has a value gRPC metadata cannot carry"))?;
+        request.metadata_mut().insert(key, value);
+    }
+    Ok(request)
 }
 
 pub(super) fn authorized_grpc_request_with_token<T>(

@@ -11,3 +11,7 @@ The shared cache guides now list only providers verified to restore one
 machine's results on another: Tuist, HTTP caches such as `struo cache serve`
 and WebDAV servers, and object storage on S3, Azure, or a shared directory.
 The Sprites cache and Google Cloud Storage are no longer documented.
+
+A new `kind = "reapi"` infrastructure connects Struo to any Bazel Remote
+Execution API service, such as bazel-remote, NativeLink, BuildBuddy, or
+EngFlow, for shared caching and remote execution.

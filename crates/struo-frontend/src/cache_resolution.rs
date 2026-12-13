@@ -21,6 +21,13 @@ pub enum ResolvedCacheProviderConfig {
     ObjectStore(ResolvedObjectStoreCacheProviderConfig),
     HttpCache(ResolvedHttpCacheProviderConfig),
     Sprites(crate::SpritesProviderConfig),
+    Reapi(ResolvedReapiProviderConfig),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedReapiProviderConfig {
+    pub provider_name: String,
+    pub service: crate::ReapiProviderConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +238,12 @@ fn resolve_named_workspace_provider(
                 cache,
             }),
         ),
+        InfrastructureProviderConfig::Reapi(service) => Ok(ResolvedCacheProviderConfig::Reapi(
+            ResolvedReapiProviderConfig {
+                provider_name: name,
+                service,
+            },
+        )),
     }
 }
 

@@ -90,6 +90,36 @@ pub struct HttpCacheProviderConfig {
     pub read_only: bool,
 }
 
+/// A service that speaks the Remote Execution API, such as a Bazel remote
+/// cache or remote execution fleet.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReapiProviderConfig {
+    /// gRPC endpoint: `grpcs://host[:port]` with TLS, `grpc://` without.
+    pub url: String,
+    /// REAPI instance name the service partitions entries by.
+    #[serde(default)]
+    pub instance_name: String,
+    /// Environment variable holding a token sent as `authorization: Bearer`.
+    #[serde(default)]
+    pub token_env: Option<String>,
+    /// gRPC metadata to send, mapped to the environment variables holding
+    /// their values, such as `{ "x-buildbuddy-api-key" = "BUILDBUDDY_API_KEY" }`.
+    #[serde(default)]
+    pub headers_env: BTreeMap<String, String>,
+    /// Platform properties remote actions request, such as
+    /// `{ OSFamily = "linux", container-image = "docker://..." }`.
+    #[serde(default)]
+    pub platform: BTreeMap<String, String>,
+    /// Absolute directory the service runs each action's input root at, when
+    /// it uses a fixed one.
+    #[serde(default)]
+    pub execution_root: Option<String>,
+    /// Remote actions submitted at once.
+    #[serde(default)]
+    pub max_concurrency: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MicrosandboxExecutionProviderConfig {
     pub image: String,
@@ -197,6 +227,7 @@ pub enum InfrastructureProviderConfig {
     Tuist(TuistCacheProviderConfig),
     ObjectStore(ObjectStoreCacheProviderConfig),
     HttpCache(HttpCacheProviderConfig),
+    Reapi(ReapiProviderConfig),
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -331,6 +362,7 @@ pub(crate) enum InfrastructureProviderToml {
     },
     ObjectStore(ObjectStoreCacheProviderConfig),
     HttpCache(HttpCacheProviderConfig),
+    Reapi(ReapiProviderConfig),
 }
 
 impl CacheProviderToml {
@@ -542,6 +574,19 @@ impl InfrastructureProviderToml {
             }),
             Self::ObjectStore(config) => InfrastructureProviderConfig::ObjectStore(config),
             Self::HttpCache(config) => InfrastructureProviderConfig::HttpCache(config),
+            Self::Reapi(mut config) => {
+                config.url =
+                    required_value(display_name, provider_name, "reapi", "url", &config.url)?;
+                if config.max_concurrency == Some(0) {
+                    return Err(Error::Eval {
+                        path: display_name.to_string(),
+                        message: format!(
+                            "reapi infrastructure `{provider_name}` max_concurrency must be at least 1"
+                        ),
+                    });
+                }
+                InfrastructureProviderConfig::Reapi(config)
+            }
         })
     }
 }

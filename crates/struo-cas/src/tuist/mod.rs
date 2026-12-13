@@ -27,6 +27,75 @@ pub use projects::{ProjectCreateError, RemoteProject, TuistProjects};
 const PROVIDER_NAME: &str = "tuist";
 const ENDPOINTS_PATH: &str = "api/cache/endpoints";
 
+/// How to reach a generic Remote Execution API service, such as a Bazel
+/// remote cache or remote execution fleet, without Tuist's discovery or login.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReapiConfig {
+    /// gRPC endpoint, such as `grpcs://remote.example.com`.
+    pub url: String,
+    /// REAPI instance name sent with every request; empty by default.
+    pub instance_name: String,
+    /// gRPC metadata sent with every request, such as `authorization`.
+    pub headers: Vec<(String, String)>,
+    /// Absolute directory workers materialize each input root at, when the
+    /// service fixes one. Without it, paths resolve relative to the input root.
+    pub execution_root: Option<String>,
+    /// Actions submitted at once.
+    pub max_concurrency: usize,
+    /// Name reported in errors and logs for this provider instance.
+    pub provider_name: String,
+}
+
+impl ReapiConfig {
+    /// gRPC metadata read from the environment: `token_env` becomes an
+    /// `authorization: Bearer` header, and each `headers_env` entry maps a
+    /// header name to the variable holding its value. A named variable that is
+    /// unset or empty fails instead of sending an anonymous request.
+    pub fn headers_from_env<'a>(
+        token_env: Option<&str>,
+        headers_env: impl IntoIterator<Item = (&'a String, &'a String)>,
+    ) -> Result<Vec<(String, String)>> {
+        let read = |name: &str| {
+            env_token(name).ok_or_else(|| Error::InvalidConfig {
+                provider: "reapi",
+                message: format!("environment variable `{name}` is not set"),
+            })
+        };
+        let mut headers = Vec::new();
+        if let Some(name) = token_env {
+            headers.push((
+                "authorization".to_string(),
+                format!("Bearer {}", read(name)?),
+            ));
+        }
+        for (header, variable) in headers_env {
+            headers.push((header.clone(), read(variable)?));
+        }
+        Ok(headers)
+    }
+}
+
+/// Header values are credentials, so only their names are printed.
+impl std::fmt::Debug for ReapiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReapiConfig")
+            .field("url", &redact::endpoint(&self.url))
+            .field("instance_name", &self.instance_name)
+            .field(
+                "headers",
+                &self
+                    .headers
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            )
+            .field("execution_root", &self.execution_root)
+            .field("max_concurrency", &self.max_concurrency)
+            .field("provider_name", &self.provider_name)
+            .finish()
+    }
+}
+
 /// How to reach a Tuist remote cache tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TuistCacheConfig {

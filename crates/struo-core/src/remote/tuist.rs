@@ -77,6 +77,7 @@ pub(super) async fn execute_command(
     setup: CommandFilesystemSetup<'_>,
 ) -> Result<ActionResult> {
     let prepare_started = Instant::now();
+    let executor = Executor::from_binding(remote)?.name();
     let execution = connect(remote, cache).await?;
     let limits = command
         .lease
@@ -96,13 +97,13 @@ pub(super) async fn execute_command(
     let upload_started = Instant::now();
     upload_missing(&execution, &input_tree, workspace, lease).await?;
     let input_upload_ms = elapsed_ms(upload_started);
-    tracing::debug!(executor = PROVIDER, action_digest = %action_digest.hash, "executing remote action");
+    tracing::debug!(executor, action_digest = %action_digest.hash, "executing remote action");
 
     let execute_started = Instant::now();
     let executed = match execution.execute(&action_digest, timeout).await {
         Err(error) if error.is_not_found() => {
             tracing::debug!(
-                executor = PROVIDER,
+                executor,
                 "inputs left the execution CAS before the action ran; uploading them again"
             );
             upload_missing(&execution, &input_tree, workspace, lease).await?;
@@ -149,7 +150,7 @@ pub(super) async fn execute_command(
             .await?
     };
     tracing::debug!(
-        executor = PROVIDER,
+        executor,
         action_digest = %action_digest.hash,
         exit_code = result.exit_code,
         prepare_ms,
@@ -172,11 +173,36 @@ async fn connect(remote: &RemoteExecution, cache: &CacheProvider) -> Result<Tuis
         provider: remote.provider.clone(),
         message,
     };
+    let generic = Executor::from_binding(remote)? == Executor::Reapi;
     let CacheProvider::Tuist(tuist) = cache else {
-        return Err(config_error(
-            "Tuist remote execution reads inputs from the project's Tuist cache; set infrastructure.cache to the same Tuist infrastructure".into(),
-        ));
+        return Err(config_error(if generic {
+            "REAPI remote execution reads inputs from the service's CAS; set infrastructure.cache to the same reapi infrastructure".into()
+        } else {
+            "Tuist remote execution reads inputs from the project's Tuist cache; set infrastructure.cache to the same Tuist infrastructure".into()
+        }));
     };
+    match (generic, tuist.reapi_config()) {
+        (true, Some(config)) => {
+            if config.provider_name != remote.provider {
+                return Err(config_error(format!(
+                    "execution uses reapi infrastructure `{}` but the cache uses `{}`; bind infrastructure.cache and infrastructure.execution to the same reapi infrastructure",
+                    remote.provider, config.provider_name
+                )));
+            }
+            return Ok(tuist.execution().await?);
+        }
+        (true, None) => {
+            return Err(config_error(
+                "REAPI remote execution reads inputs from the service's CAS; set infrastructure.cache to the same reapi infrastructure".into(),
+            ));
+        }
+        (false, Some(_)) => {
+            return Err(config_error(
+                "Tuist remote execution reads inputs from the project's Tuist cache; set infrastructure.cache to the same Tuist infrastructure".into(),
+            ));
+        }
+        (false, None) => {}
+    }
     for (field, expected, actual) in [
         ("account", &remote.account, &tuist.config().account),
         ("project", &remote.project, &tuist.config().project),
@@ -213,8 +239,24 @@ async fn prepare(
     workspace: &Path,
     limits: RemoteIoLimits,
 ) -> Result<(reapi::Digest, tree::InputTree, Option<Duration>)> {
+    let generic = Executor::from_binding(remote)? == Executor::Reapi;
     let image = remote.environment.as_deref().unwrap_or_default();
-    let root = Path::new(execution.execution_root());
+    // Without a fixed root, workers start each command in its input root, so
+    // paths resolve relative to it. A command that changes directory first
+    // cannot name the root that way.
+    let root = Path::new(execution.execution_root().unwrap_or("."));
+    if execution.execution_root().is_none()
+        && command.cwd.is_some()
+        && command
+            .argv
+            .iter()
+            .chain(command.env.values())
+            .any(|value| value.contains(crate::EXECUTION_ROOT_MARKER))
+    {
+        return Err(Executor::Reapi.unsupported(
+            "execution-root paths with a working directory unless the infrastructure sets execution_root",
+        ));
+    }
     let output_paths = command::output_roots(command.outputs)
         .iter()
         .map(|output| output.as_str().to_string())
@@ -273,7 +315,7 @@ async fn prepare(
     .map_err(|source| tree::api_error(format!("input tree task failed: {source}")))??;
 
     let timeout = command.timeout_ms.map(Duration::from_millis);
-    if timeout.is_some_and(|timeout| timeout > MAX_TIMEOUT) {
+    if !generic && timeout.is_some_and(|timeout| timeout > MAX_TIMEOUT) {
         return Err(Executor::Tuist.unsupported("action timeouts longer than ten minutes"));
     }
     let command_bytes = remote_command.encode_to_vec();
@@ -286,21 +328,24 @@ async fn prepare(
             nanos: i32::try_from(timeout.subsec_nanos()).unwrap_or_default(),
         }),
         platform: Some(reapi::Platform {
-            properties: [
-                ("Arch", "amd64"),
-                ("OSFamily", "Linux"),
-                ("tuist-image", image),
-            ]
+            properties: if generic {
+                configured_platform(remote)?
+            } else {
+                [
+                    ("Arch", "amd64"),
+                    ("OSFamily", "Linux"),
+                    ("tuist-image", image),
+                ]
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .chain(
+                    vm_memory_gb(command.resources, execution.max_concurrency())
+                        .map(|gb| (MEMORY_PROPERTY.to_string(), gb.to_string())),
+                )
+                .collect()
+            }
             .into_iter()
-            .map(|(name, value)| (name, value.to_string()))
-            .chain(
-                vm_memory_gb(command.resources, execution.max_concurrency())
-                    .map(|gb| (MEMORY_PROPERTY, gb.to_string())),
-            )
-            .map(|(name, value)| reapi::platform::Property {
-                name: name.into(),
-                value,
-            })
+            .map(|(name, value)| reapi::platform::Property { name, value })
             .collect(),
         }),
         ..Default::default()
@@ -316,6 +361,32 @@ async fn prepare(
             .insert(tree::key(&digest), (digest, tree::Blob::Bytes(bytes)));
     }
     Ok((action_digest, input_tree, timeout))
+}
+
+/// Platform properties a generic REAPI infrastructure requests, carried in
+/// the binding's `platform` property so they partition the action key. REAPI
+/// requires them sorted by name.
+fn configured_platform(remote: &RemoteExecution) -> Result<Vec<(String, String)>> {
+    let Some(platform) = remote.properties.get("platform") else {
+        return Ok(Vec::new());
+    };
+    let invalid = || Error::RemoteProviderConfig {
+        provider: remote.provider.clone(),
+        message: "platform must map property names to strings".into(),
+    };
+    let mut properties = platform
+        .as_object()
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|(name, value)| {
+            Ok((
+                name.clone(),
+                value.as_str().ok_or_else(invalid)?.to_string(),
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    properties.sort();
+    Ok(properties)
 }
 
 async fn upload_missing(

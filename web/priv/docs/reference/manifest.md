@@ -249,8 +249,22 @@ provider = "tuist"
 provider = "tuist"
 ```
 
+Any Bazel Remote Execution API service provides the same two capabilities with
+`kind = "reapi"`:
+
+```toml
+[infrastructures.bazel]
+kind = "reapi"
+url = "grpcs://remote.example.com"
+instance_name = "main"
+token_env = "REMOTE_TOKEN"
+platform = { OSFamily = "linux" }
+```
+
+See [Bazel Remote Execution API](/guide/infrastructure/reapi) for every field.
+
 The provider name is a workspace policy label. Script headers and command-line
-options select it by name without coupling the script to Tuist. See
+options select it by name without coupling the script to a provider. See
 [Remote Execution](/guide/infrastructure/remote-execution) and the
 [Tuist guide](/guide/infrastructure/tuist) for worker images and macOS
 sandboxes.

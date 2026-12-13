@@ -91,6 +91,24 @@ impl Cache {
                 )?),
                 struo_cas::RemoteAccess::from_config(config.read_only)?,
             ),
+            struo_frontend::ResolvedCacheProviderConfig::Reapi(config) => {
+                let service = config.service;
+                let headers = struo_cas::ReapiConfig::headers_from_env(
+                    service.token_env.as_deref(),
+                    &service.headers_env,
+                )?;
+                CacheProvider::reapi(
+                    xdg.struo_cas(),
+                    struo_cas::ReapiConfig {
+                        url: service.url,
+                        instance_name: service.instance_name,
+                        headers,
+                        execution_root: service.execution_root,
+                        max_concurrency: service.max_concurrency.unwrap_or(64),
+                        provider_name: config.provider_name,
+                    },
+                )?
+            }
             struo_frontend::ResolvedCacheProviderConfig::HttpCache(config) => {
                 let cache = config.cache;
                 let auth = struo_cas::HttpCacheAuth::from_env(

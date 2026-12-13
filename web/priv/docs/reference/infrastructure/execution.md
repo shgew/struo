@@ -7,8 +7,8 @@ kinds or test selection.
 
 Start with the [provider guide](/guide/infrastructure/providers). This reference
 describes the internal adapter boundary and hosted service requirements. It is
-not an HTTP schema. The Tuist adapter is the one adapter that speaks the REAPI
-`Execution` service; the others transfer archives to sandboxes.
+not an HTTP schema. Tuist and generic `kind = "reapi"` services use the REAPI
+`Execution` service; other adapters transfer archives to sandboxes.
 
 ## Prepared Command
 

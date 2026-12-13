@@ -1,17 +1,18 @@
 # Remote Execution
 
 Run Struo build graph actions, commands, and annotated scripts on
-[Tuist](/guide/infrastructure/tuist) workers, with inputs, outputs, and caching
-declared in your repository.
+[Tuist](/guide/infrastructure/tuist) workers or any
+[Bazel Remote Execution API](/guide/infrastructure/reapi) service, with inputs,
+outputs, and caching declared in your repository.
 
 The action stays the boundary: your repository declares what an action reads,
 runs, and produces, and the provider only supplies the environment it runs in.
 Cache hits never reach the provider.
 
-## Select Tuist for execution
+## Select a provider for execution
 
-Bind the same Tuist infrastructure to caching and execution in the repository
-root `struo.toml`:
+Bind the same infrastructure to caching and execution in the repository root
+`struo.toml`. For Tuist:
 
 ```toml
 [infrastructures.tuist]
@@ -30,6 +31,24 @@ Remote execution must be enabled for the Tuist account. See the
 [Tuist guide](/guide/infrastructure/tuist#run-actions-on-tuist-workers) for
 authentication, worker images, and macOS sandboxes.
 
+For a Bazel-compatible service, such as BuildBuddy, EngFlow, or NativeLink:
+
+```toml
+[infrastructures.bazel]
+kind = "reapi"
+url = "grpcs://remote.example.com"
+token_env = "REMOTE_TOKEN"
+platform = { OSFamily = "linux" }
+
+[infrastructure.cache]
+provider = "bazel"
+
+[infrastructure.execution]
+provider = "bazel"
+```
+
+See [Bazel Remote Execution API](/guide/infrastructure/reapi) for every field.
+
 ## Run build graph actions remotely
 
 Declared build graphs dispatch each uncached command action to the selected
@@ -47,9 +66,9 @@ reuse the results.
 
 ## Run commands and scripts remotely
 
-`struo exec --remote` and annotated scripts need a pinned worker image, because
-they do not ask the service which image it runs. Add `execution_image` to the
-Tuist infrastructure:
+With Tuist, `struo exec --remote` and annotated scripts need a pinned worker
+image, because they do not ask the service which image it runs. Add
+`execution_image` to the Tuist infrastructure:
 
 ```toml
 [infrastructures.tuist]
@@ -119,7 +138,7 @@ For every uncached remote action, Struo:
 1. Uploads only the declared input files and directories that the project
    cache does not already hold, with executable modes and symbolic links that
    resolve inside declared inputs.
-2. Asks Tuist to run the declared arguments on a single-use worker with the
+2. Asks the service to run the declared arguments on a worker with the
    declared working directory, selected environment variables, and timeout.
 3. After a successful exit, reads the declared outputs back from the cache by
    digest and validates them before installing them locally.
@@ -133,7 +152,7 @@ environment or included in the action identity.
 `--memory-limit` bounds how much work Struo admits at once on your computer.
 Each local action reserves its declared memory estimate, 250 MiB by default. A
 remote action reserves a fixed amount of local memory for packaging and
-transfers; Tuist schedules the worker's own CPU and memory. These budgets apply
+transfers; the service schedules the worker's own CPU and memory. These budgets apply
 within one Struo invocation, not across invocations or accounts.
 
 ## Limitations
