@@ -1,7 +1,8 @@
 # Object Storage Cache
 
-Share Struo cache results across machines and CI through an Amazon S3, Google
-Cloud Storage, Azure Blob Storage, or S3-compatible bucket, with no cache server.
+Share Struo cache results across machines and CI through an Amazon S3, Azure
+Blob Storage, or S3-compatible bucket, or a shared directory, with no cache
+server.
 
 Every machine keeps its local cache, consults the bucket on a local miss, and
 publishes new results to it. Use it for teams and CI fleets that already have a
@@ -12,17 +13,18 @@ bucket, for a self-hosted cache, or to try shared caching without an account.
 | Capability | Support |
 | --- | --- |
 | Shared cache | Yes |
-| Remote execution | No; use an [execution provider](/guide/infrastructure/#available-providers) |
+| Remote execution | No; use [Tuist](/guide/infrastructure/tuist#run-actions-on-tuist-workers) |
 | Artifact publication | No |
 | Project setup | Manual [configuration](#configuration) |
 | Authentication | Each cloud's [credential chain](#authentication) |
 
-Automated checks use local emulators; live cloud services are unverified.
+Cross-machine reuse is verified against S3 and Azure emulators and a shared
+directory. Live cloud services are unverified.
 
 ## Prerequisites
 
-Create a bucket or container in Amazon S3, Google Cloud Storage, Azure Blob
-Storage, or an API-compatible service. A local or mounted directory also works.
+Create a bucket or container in Amazon S3, Azure Blob Storage, or an
+S3-compatible service. A local or mounted directory also works.
 Give trusted clients read/write access and untrusted jobs read-only access.
 Configure retention in the storage service.
 
@@ -45,7 +47,6 @@ Struo writes under:
 | URL | Service |
 | --- | --- |
 | `s3://bucket/prefix` | Amazon S3 and S3-compatible services |
-| `gs://bucket/prefix` | Google Cloud Storage |
 | `az://container/prefix` | Azure Blob Storage |
 | `file:///absolute/directory` | A local or mounted directory |
 
@@ -64,7 +65,7 @@ options = { endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com", region = "
 ```
 
 Option names follow the configuration keys of the Rust `object_store` library,
-with or without their `aws_`, `google_`, or `azure_` prefix, plus `profile` for
+with or without their `aws_` or `azure_` prefix, plus `profile` for
 S3 (see [Authentication](#authentication)). Unknown names are rejected. Credential
 options, such as `secret_access_key` or `account_key`, are also rejected so
 that secrets never land in a configuration file; set them in the environment
@@ -90,10 +91,6 @@ each service's own tools use:
   covers GitHub Actions and other CI OpenID Connect federation; ECS and EKS
   container credentials; and the EC2 instance metadata service. Temporary
   credentials are renewed five minutes before they expire.
-- **Google Cloud Storage:** `GOOGLE_SERVICE_ACCOUNT` or
-  `GOOGLE_APPLICATION_CREDENTIALS` naming a key file, the application default
-  credentials that `gcloud auth application-default login` writes, and the
-  metadata server on Google Cloud.
 - **Azure Blob Storage:** `AZURE_STORAGE_ACCOUNT_NAME` with
   `AZURE_STORAGE_ACCOUNT_KEY`, a SAS token in `AZURE_STORAGE_SAS_TOKEN`, a
   service principal through `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, and
@@ -172,7 +169,7 @@ deleted is treated as a miss, and Struo runs the action again.
   the credentials, or set `STRUO_CACHE_PROVIDER=local` to bypass the bucket for
   one invocation. An explicit STS authentication or role-permission refusal
   also fails the command rather than falling back to local execution, as do
-  rejected Azure or Google OAuth token exchanges.
+  rejected Azure OAuth token exchanges.
 - **Unreachable credential source:** when the source exists but cannot answer,
   such as the SSO portal or STS while offline, or when an SSO session has
   expired, the action runs locally. The warning gives safe recovery guidance;
@@ -186,13 +183,12 @@ command still succeeds with its local result.
 
 ### Service compatibility
 
-The `s3://`, `gs://`, and `az://` backends use each service's REST API, so any
-service implementing that API with standard request signing is expected to
-work. Automated checks cover S3 through moto, Azure through Azurite, and local
-directories. Live Amazon S3, Google Cloud Storage, Azure and S3-compatible
-services have not been verified. This includes Cloudflare R2, MinIO, Backblaze
-B2, Wasabi, DigitalOcean Spaces, Tigris and Ceph RGW. Validate your chosen
-service and authentication method before relying on it.
+The `s3://` and `az://` backends use each service's REST API. A second client
+with an empty local cache restores results published by another client through
+the moto S3 emulator, the Azurite Azure emulator, and a shared directory. Live
+Amazon S3, Azure and S3-compatible services such as Cloudflare R2 or MinIO have
+not been verified. Validate your chosen service and authentication method
+before relying on it.
 
 Some S3-compatible services need `virtual_hosted_style_request = "true"` or a
 specific `region`, such as `auto` for Cloudflare R2. Plain HTTP endpoints, such

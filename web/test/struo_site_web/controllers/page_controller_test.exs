@@ -100,4 +100,11 @@ defmodule StruoSiteWeb.PageControllerTest do
     assert redirected_to(conn, 301) ==
              "/docs/guide/infrastructure/tuist#create-and-connect-a-project"
   end
+
+  test "removed execution provider guides redirect to Tuist workers", %{conn: conn} do
+    conn = get(conn, "/docs/guide/infrastructure/e2b")
+
+    assert redirected_to(conn, 301) ==
+             "/docs/guide/infrastructure/tuist#run-actions-on-tuist-workers"
+  end
 end

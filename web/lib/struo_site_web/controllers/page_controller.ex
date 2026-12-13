@@ -35,10 +35,24 @@ defmodule StruoSiteWeb.PageController do
     |> render(:privacy)
   end
 
-  @moved_pages %{
-    "/docs/guide/infrastructure/connect" =>
-      "/docs/guide/infrastructure/tuist#create-and-connect-a-project"
-  }
+  @removed_execution_providers ~w(blaxel boat cloudflare daytona docker e2b langsmith
+    microsandbox northflank opensandbox runloop tensorlake together vercel)
+
+  @moved_pages Map.merge(
+                 %{
+                   "/docs/guide/infrastructure/connect" =>
+                     "/docs/guide/infrastructure/tuist#create-and-connect-a-project",
+                   "/docs/guide/infrastructure/sprites" =>
+                     "/docs/guide/infrastructure#available-providers"
+                 },
+                 Map.new(
+                   @removed_execution_providers,
+                   &{"/docs/guide/infrastructure/#{&1}",
+                    "/docs/guide/infrastructure/tuist#run-actions-on-tuist-workers"}
+                 )
+               )
+
+  def moved_paths, do: Map.keys(@moved_pages)
 
   def moved(conn, _params) do
     conn

@@ -209,23 +209,8 @@ defmodule StruoSiteWeb.Docs.Sidebar do
         label: "Infrastructure Providers",
         items: [
           %Item{label: "Tuist", slug: "/docs/guide/infrastructure/tuist"},
-          %Item{label: "Blaxel", slug: "/docs/guide/infrastructure/blaxel"},
-          %Item{label: "Boat", slug: "/docs/guide/infrastructure/boat"},
-          %Item{label: "Cloudflare", slug: "/docs/guide/infrastructure/cloudflare"},
-          %Item{label: "Daytona", slug: "/docs/guide/infrastructure/daytona"},
-          %Item{label: "Docker", slug: "/docs/guide/infrastructure/docker"},
-          %Item{label: "E2B", slug: "/docs/guide/infrastructure/e2b"},
           %Item{label: "HTTP Cache", slug: "/docs/guide/infrastructure/http-cache"},
-          %Item{label: "LangSmith", slug: "/docs/guide/infrastructure/langsmith"},
-          %Item{label: "Microsandbox", slug: "/docs/guide/infrastructure/microsandbox"},
-          %Item{label: "Northflank", slug: "/docs/guide/infrastructure/northflank"},
-          %Item{label: "Object Storage", slug: "/docs/guide/infrastructure/object-storage"},
-          %Item{label: "OpenSandbox", slug: "/docs/guide/infrastructure/opensandbox"},
-          %Item{label: "Runloop", slug: "/docs/guide/infrastructure/runloop"},
-          %Item{label: "Sprites", slug: "/docs/guide/infrastructure/sprites"},
-          %Item{label: "Tensorlake", slug: "/docs/guide/infrastructure/tensorlake"},
-          %Item{label: "Together", slug: "/docs/guide/infrastructure/together"},
-          %Item{label: "Vercel Sandbox", slug: "/docs/guide/infrastructure/vercel"}
+          %Item{label: "Object Storage", slug: "/docs/guide/infrastructure/object-storage"}
         ]
       },
       %Group{

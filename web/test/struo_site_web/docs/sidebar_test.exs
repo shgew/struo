@@ -64,23 +64,8 @@ defmodule StruoSiteWeb.Docs.SidebarTest do
 
     assert Enum.map(providers.items, & &1.label) == [
              "Tuist",
-             "Blaxel",
-             "Boat",
-             "Cloudflare",
-             "Daytona",
-             "Docker",
-             "E2B",
              "HTTP Cache",
-             "LangSmith",
-             "Microsandbox",
-             "Northflank",
-             "Object Storage",
-             "OpenSandbox",
-             "Runloop",
-             "Sprites",
-             "Tensorlake",
-             "Together",
-             "Vercel Sandbox"
+             "Object Storage"
            ]
 
     for provider <- providers.items do

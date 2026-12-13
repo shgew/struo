@@ -34,25 +34,30 @@ hosted service such as [Tuist](/guide/infrastructure/tuist).
 
 ## Run actions on another machine
 
-Name an execution provider and select it in the root `struo.toml`:
+[Tuist](/guide/infrastructure/tuist) runs actions on single-use Linux workers
+and macOS sandboxes. Select it for execution in the root `struo.toml`:
 
 ```toml
-[infrastructures.remote_tests]
-kind = "e2b"
-template = "vitest-node-22"
+[infrastructures.tuist]
+kind = "tuist"
+account = "acme"
+project = "app"
+
+[infrastructure.cache]
+provider = "tuist"
 
 [infrastructure.execution]
-provider = "remote_tests"
+provider = "tuist"
 ```
 
-Then run a command through it:
+Then build through it:
 
 ```sh
-struo exec --remote -- node --version
+struo build --remote your_target
 ```
 
-Struo transfers only the declared inputs to a fresh environment, runs the
-command, retrieves the declared outputs, and deletes the environment. Read
+Struo sends only the declared inputs, runs the command on a fresh worker, and
+retrieves the declared outputs. Read
 [Remote Execution](/guide/infrastructure/remote-execution) for scripts, build
 graphs, and limits.
 
@@ -63,23 +68,8 @@ Each guide covers prerequisites, configuration, usage, and limits.
 | Provider | Shared cache | Remote execution | Environment |
 | --- | --- | --- | --- |
 | [Tuist](/guide/infrastructure/tuist) | Yes | When enabled for your account | Single-use Linux workers and macOS sandboxes; also artifacts and live reporting |
-| [Blaxel](/guide/infrastructure/blaxel) | No | Yes | Hosted sandbox image |
-| [Boat](/guide/infrastructure/boat) | No | Yes | Hosted saved snapshot |
-| [Cloudflare](/guide/infrastructure/cloudflare) | No | Yes, through a Worker bridge you deploy | Containers in your Cloudflare account |
-| [Daytona](/guide/infrastructure/daytona) | No | Yes | Hosted container image |
-| [Docker](/guide/infrastructure/docker) | No | Local containers | Local immutable image |
-| [E2B](/guide/infrastructure/e2b) | No | Yes | Hosted template |
 | [HTTP cache](/guide/infrastructure/http-cache) | Yes | No | Any server with `GET`, `HEAD`, and `PUT` |
-| [LangSmith](/guide/infrastructure/langsmith) | No | Yes | Hosted snapshot in your LangSmith workspace |
-| [Microsandbox](/guide/infrastructure/microsandbox) | No | Local micro-VMs | Local image |
-| [Northflank](/guide/infrastructure/northflank) | No | Yes | Service-backed sandbox image |
-| [Object storage](/guide/infrastructure/object-storage) | Yes | No | Your S3, Google Cloud Storage, or Azure bucket |
-| [OpenSandbox](/guide/infrastructure/opensandbox) | No | Yes, self-hosted | Your own sandbox service |
-| [Runloop](/guide/infrastructure/runloop) | No | Yes | Hosted Devbox Blueprint |
-| [Sprites](/guide/infrastructure/sprites) | Yes, optional retained cache | Yes | Disposable Fly.io Linux environments or a locked worker pool |
-| [Tensorlake](/guide/infrastructure/tensorlake) | No | Yes | Hosted registered image or snapshot |
-| [Together Code Sandbox](/guide/infrastructure/together) | No | Yes | Hosted snapshot |
-| [Vercel Sandbox](/guide/infrastructure/vercel) | No | Yes | Hosted runtime |
+| [Object storage](/guide/infrastructure/object-storage) | Yes | No | Your S3 or Azure bucket, or a shared directory |
 
 [Buildkite](/guide/infrastructure/buildkite) is not a cache or execution
 provider. It is an example of CI orchestration for
@@ -101,14 +91,12 @@ The local cache stays available after you configure a shared cache. Set
 STRUO_CACHE_PROVIDER=local ./scripts/package-site.sh
 ```
 
-For execution, omit `--remote` to run on the current computer, or pass
-`--compute <provider>` with `--remote` to choose a different named execution
-provider for one invocation.
+For execution, omit `--remote` to run on the current computer.
 
 ## Next steps
 
-- [Available providers](#available-providers), to choose a shared cache or
-  execution environment and follow its guide.
+- [Available providers](#available-providers), to choose a shared cache and
+  follow its guide.
 - [Remote Execution](/guide/infrastructure/remote-execution), to run scripts and
   graph actions in fresh environments.
 - [Become an Infrastructure Provider](/guide/infrastructure/providers), if you

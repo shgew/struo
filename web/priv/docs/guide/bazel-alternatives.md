@@ -48,7 +48,7 @@ Caching and execution are configured separately in the repository's
 `struo.toml`. A [shared cache](/guide/infrastructure/#share-results-across-machines)
 can be an HTTP server, your own object storage bucket, or Tuist, and
 [remote execution](/guide/infrastructure/remote-execution) runs declared
-actions in fresh sandboxes from an execution provider. The
+actions on single-use Tuist workers. The
 [provider list](/guide/infrastructure/#available-providers) shows which provider
 supports which capability.
 

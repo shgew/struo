@@ -36,18 +36,18 @@ passes these values to an execution adapter:
   staging, capture, or cleanup still consumes resources.
 
 Graph callers can also pass explicit `clean_paths` and `create_dirs` through
-the admitted command runner. Docker applies this setup inside its worker after
-staging ordinary inputs, then restores explicitly selected post-setup inputs,
-such as response files inside reset scratch directories. This does not import
-coordinator scratch contents implicitly. Other remote adapters currently reject
-nonempty setup. Setup must participate in the graph caller's command/cache
+the admitted command runner. An adapter that supports this applies the setup
+inside its worker after staging ordinary inputs, then restores explicitly
+selected post-setup inputs, such as response files inside reset scratch
+directories. This does not import coordinator scratch contents implicitly.
+Adapters that cannot apply setup reject it. Setup must participate in the graph caller's command/cache
 identity; passing it separately does not key it
 automatically. Portable graph filesystem operations still run on the coordinator.
 
 Race-safe archive transfer currently supports Linux and Apple coordinators.
 Other coordinator platforms return an unsupported-platform error rather than
 falling back to unsafe path traversal. This applies to all archive-backed
-remote adapters, not only Docker.
+remote adapters.
 
 The resolved [`RemoteExecution`](https://github.com/tuist/struo/blob/main/crates/struo-core/src/action.rs)
 separately identifies the named provider, executor adapter, environment
@@ -57,9 +57,8 @@ be enforced or rejected, never silently ignored.
 Use Struo's
 [`resolve_execution_argv` and `resolve_execution_env`](https://github.com/tuist/struo/blob/main/crates/struo-core/src/execution_path.rs)
 to resolve workspace placeholders at the guest root. Preserve argv semantics
-even if a provider API only accepts a command string. E2B's process transport
-and Daytona's command quoting are examples, not a reason to require a shell
-for every action.
+even if a provider API only accepts a command string. A service that only
+accepts a command string is not a reason to require a shell for every action.
 
 ## Service Operations
 
@@ -95,12 +94,6 @@ archive adapters also require `tar` and their setup utilities in the guest.
 Those are requirements of these transports, not a mandatory wire format for
 all future providers.
 
-Use the [E2B adapter](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/e2b.rs)
-as a hosted reference for preparation, command execution, output retrieval,
-and cleanup. The
-[Daytona adapter](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/daytona.rs)
-shows a service that captures streams in guest files instead of returning them
-as a live process stream.
 
 ## Input and Output Safety
 
@@ -152,10 +145,6 @@ resource domain, not just adding an HTTP client.
 ## Resource and Transfer Budgets
 
 Local processes and local virtual machines consume the host resource domain.
-Docker additionally reserves against the actual daemon's CPU capacity and two
-thirds of its reported memory, shared across aliases within the process.
-Container limits follow that worker reservation, which survives cancellation
-until physical cleanup completes or uncertain ownership is reconciled.
 Hosted providers consume the remote request domain and still reserve bounded
 host memory for packaging, transfers, capture, and validation. Aliases share
 the scheduler's remote request quota; another name does not create more
@@ -208,9 +197,7 @@ deletion retries. Integrate it instead of relying only on a `finally` block.
 The lifecycle's internal `Provider` trait supplies `scope`, `credential`,
 `find`, and `delete`. `HostedSandbox` supplies the id. These are cleanup seams,
 not a complete execution-provider trait: transfer and process calls still
-belong to the adapter. See the
-[E2B cleanup binding](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/e2b/cleanup.rs)
-for a concrete implementation.
+belong to the adapter.
 
 Authenticated lookup must distinguish a complete absence from an incomplete
 or untrusted listing. Another credential's empty listing cannot establish
@@ -238,8 +225,6 @@ hit cannot bypass the executor being tested.
    [input archive tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/archive/input/tests.rs).
 2. **Arguments containing spaces, quotes, empty strings, and metacharacters:**
    same argv and selected environment, without accidental shell evaluation.
-   See the [Daytona quoting tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/daytona.rs)
-   and [E2B process transport](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/e2b/protocol/process.rs).
 3. **Accepted nonzero exit versus unaccepted exit:** outputs returned only for
    accepted codes, preserving status and streams. See
    [`PreparedCommand` acceptance and adapters](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote.rs).
@@ -248,12 +233,9 @@ hit cannot bypass the executor being tested.
    the [output validation tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/archive/output.rs)
    and [rollback tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/output_install/tests.rs).
 5. **Oversized/stalled transfer or excessive capture:** bounded failure and
-   cleanup, without unbounded memory or staging growth. See the
-   [E2B transport tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/e2b/transport/tests.rs).
+   cleanup, without unbounded memory or staging growth.
 6. **Upload, startup, execution, deadline, or deletion failure:** cleanup is
-   attempted and awaited without hiding the original failure. See the
-   [E2B lifecycle tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/e2b.rs)
-   and [Daytona lifecycle tests](https://github.com/tuist/struo/blob/main/crates/struo-core/src/remote/daytona.rs).
+   attempted and awaited without hiding the original failure.
 7. **Lost create response, cancellation, credential rotation, or foreign marker:**
    no duplicate create or foreign deletion; ownership records retained and
    permits held through cleanup. See the

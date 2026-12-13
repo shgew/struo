@@ -1,23 +1,24 @@
 # HTTP Build Cache
 
 Share Struo cache results across machines and CI through any HTTP or WebDAV
-server that supports `GET`, `HEAD`, and `PUT`, such as Depot or Namespace caches.
+server that supports `GET`, `HEAD`, and `PUT`, such as `struo cache serve`.
 
 Every machine keeps its local cache, consults the server on a local miss, and
-publishes new results to it. Use a managed build cache your CI runners already
-reach, or a cache server you run yourself.
+publishes new results to it. Run Struo's own cache server, or point it at a
+WebDAV server you already run.
 
 ## Capabilities
 
 | Capability | Support |
 | --- | --- |
 | Shared cache | Yes |
-| Remote execution | No; use an [execution provider](/guide/infrastructure/#available-providers) |
+| Remote execution | No; use [Tuist](/guide/infrastructure/tuist#run-actions-on-tuist-workers) |
 | Artifact publication | No |
 | Project setup | Manual [configuration](#configuration) |
 | Authentication | [Bearer or basic credentials](#authentication) |
 
-Automated checks cover local HTTP servers; hosted caches are unverified.
+Cross-machine reuse is verified with `struo cache serve` and an rclone WebDAV
+server. Hosted caches are unverified.
 
 ## Prerequisites
 
@@ -71,30 +72,6 @@ fragments.
 Short-lived tokens are read when the command starts. A token that expires
 during a long command turns later requests into refusals.
 
-### Hosted runner caches
-
-Some runner providers offer an HTTP build cache with credentials their runners
-receive automatically. Their documentation describes these interfaces for
-sccache and similar tools; Struo has not been tested against either service yet.
-
-- **Depot:** Depot documents `https://cache.depot.dev` as a
-  [`WebDAV` cache](https://depot.dev/docs/cache/integrations/sccache), and
-  [injects a short-lived `DEPOT_CACHE_TOKEN`](https://depot.dev/docs/cache/authentication)
-  into jobs on its GitHub Actions runners. Outside those runners, use a Depot
-  organization or user token.
-
-  ```toml
-  [infrastructures.depot]
-  kind = "http_cache"
-  url = "https://cache.depot.dev"
-  token_env = "DEPOT_CACHE_TOKEN"
-  ```
-
-- **Namespace:** [`nsc cache sccache setup`](https://namespace.so/docs/reference/cli/sccache-setup)
-  prints the endpoint, a key prefix, and a short-lived token for a named cache.
-  Copy the endpoint and prefix into `url` and `key_prefix`, and export the
-  token under the variable `token_env` names.
-
 ## Usage
 
 Run your cacheable scripts or builds as usual after configuring the binding.
@@ -134,8 +111,7 @@ reuse unless the client requests closure. Transfers stream through bounded
 buffers, reserving 128 KiB of the server's memory budget per connection,
 including idle connections. Network idle timeouts are ten seconds.
 
-This command does not provision infrastructure. The managed Sprites cache
-currently installs its bundled Python service, not this executable.
+This command does not provision infrastructure.
 
 ### Use it from CI
 
@@ -182,16 +158,6 @@ whose referenced content has been evicted is treated as a miss.
 Publishing is best effort. A failed upload is logged as a warning, and the
 command still succeeds with its local result.
 
-### Compatibility
-
-Locked Sprites workers can fetch input blobs and publish output files directly
-to this cache. Configure the usual cache and execution bindings; Struo passes
-cache-only connection material to the trusted worker service, never to actions.
-The coordinator still restores outputs locally, but downstream workers fetch
-their bytes from the shared cache rather than receiving another relay upload.
-Read-only mode disables worker publication. Cache misses, integrity failures,
-outages, or insufficient worker transfer memory use coordinator transfers.
-
 ### Service requirements
 
 - Raw responses need a `Content-Length`. Negotiated zstd downloads may use
@@ -217,7 +183,7 @@ adopting it.
 ## Next steps
 
 - [Object Storage Cache](/guide/infrastructure/object-storage): share results
-  through an S3, Google Cloud Storage, or Azure bucket instead.
+  through an S3 or Azure bucket instead.
 - [Cache provider contract](/reference/infrastructure/cache): see the exact
   requests and layout Struo uses.
 - [Remote Execution](/guide/infrastructure/remote-execution): run actions on

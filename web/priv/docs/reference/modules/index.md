@@ -3026,7 +3026,7 @@ A walk rooted inside one of these directories returns an empty list.
   `path`. Bindings may appear inside `argv` and `env` values, including inline
   shell arguments, but not in generated files or response files. Toolchain
   probing remains on the analysis host; keep its versions aligned with the
-  worker's lockfile. Prepared Sprites workers support this resolution.
+  worker's lockfile.
 - `cmd_args(args, use_arg_file = None, format = None, before_each = None)`
   creates a structured command-line fragment. `args` is a transitive set or a
   list of strings and transitive sets; each set contributes its items in
@@ -4185,8 +4185,7 @@ compilers. Local analysis retains existing host tool discovery.
 
 This cross-host path supports ordinary C/Swift compilation and ad-hoc signing,
 not arbitrary Xcode builds. Explicit modules, Swift macro compilation, SwiftPM
-build-tool plugins, Catalyst, and Apple test/run runtimes are rejected. See
-[Docker execution](/guide/infrastructure/docker) for configuration and limits.
+build-tool plugins, Catalyst, and Apple test/run runtimes are rejected.
 
 ## Native Swift Optimization
 

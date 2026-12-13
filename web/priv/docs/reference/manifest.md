@@ -233,120 +233,27 @@ overrides that layer on top of these workspace defaults for a single
 invocation. See the [configurations guide](/guide/graph/configuration) for
 the override model, precedence, and how outputs stay separated.
 
-An execution-only provider can select a sandbox adapter and immutable tool
-environment:
+Tuist provides both execution and shared caching. Bind each capability
+independently, naming the same infrastructure for both:
 
 ```toml
-[infrastructures.remote_tests]
-kind = "microsandbox"
-image = "node:22.18.0-alpine"
+[infrastructures.tuist]
+kind = "tuist"
+account = "acme"
+project = "app"
+
+[infrastructure.cache]
+provider = "tuist"
 
 [infrastructure.execution]
-provider = "remote_tests"
+provider = "tuist"
 ```
 
 The provider name is a workspace policy label. Script headers and command-line
-options can select it without coupling the script to Microsandbox.
-
-Hosted execution providers select their immutable environment with a template
-or image:
-
-```toml
-[infrastructures.e2b_tests]
-kind = "e2b"
-template = "vitest-node-22"
-
-[infrastructures.daytona_tests]
-kind = "daytona"
-image = "node:22.18.0-bookworm"
-
-[infrastructures.boat_tests]
-kind = "boat"
-snapshot = "node-tests-v1"
-
-[infrastructures.langsmith_tests]
-kind = "langsmith"
-snapshot = "node-tests:v1"
-
-[infrastructures.together_tests]
-kind = "together"
-snapshot = "<snapshot-id>"
-
-[infrastructures.northflank_tests]
-kind = "northflank"
-image = "node:22.18.0-bookworm"
-deployment_plan = "nf-compute-200"
-
-[infrastructures.self_hosted]
-kind = "opensandbox"
-image = "node:22.18.0-bookworm"
-
-[infrastructures.vercel_tests]
-kind = "vercel"
-runtime = "node24"
-
-[infrastructures.runloop_tests]
-kind = "runloop"
-blueprint = "bpt_your_node_blueprint"
-
-[infrastructures.blaxel_tests]
-kind = "blaxel"
-image = "blaxel/base-image:latest"
-```
-
-Northflank also requires a `project` in the execution binding. For team-scoped
-tokens, set `account` to the team ID. See [Northflank execution](/guide/infrastructure/northflank).
-
-Docker execution requires an already available, full immutable image ID in
-`image`, not a tag. See [Docker execution](/guide/infrastructure/docker) for
-image preparation and coordinator requirements.
-
-Together requires an existing snapshot ID and organization sandbox access. See
-[Together Code Sandbox](/guide/infrastructure/together) for setup and lifecycle.
-
-Sprites uses its standard hosted environment without an image or template:
-
-```toml
-[infrastructures.sprite_tests]
-kind = "sprites"
-```
-
-See [Sprites](/guide/infrastructure/sprites) for credentials and disposal.
-
-Tensorlake requires a prepared image or snapshot and the API key's namespace:
-
-```toml
-[infrastructures.tensorlake_tests]
-kind = "tensorlake"
-image = "node-tests-v1" # Or snapshot = "snapshot-id", not both.
-namespace = "your-project-namespace"
-```
-
-See [Tensorlake](/guide/infrastructure/tensorlake) for prerequisites and cleanup.
-
-LangSmith requires a prepared v2 snapshot and an explicit workspace UUID in the
-environment. See [LangSmith Sandboxes](/guide/infrastructure/langsmith) for
-credentials, trusted sandbox origins, and cleanup.
-
-Boat uses a saved snapshot rather than an OCI image. See
-[Boat execution](/guide/infrastructure/boat) for snapshot preparation and cleanup.
-
-Vercel selects a provider-managed runtime rather than an immutable image. See
-[Vercel Sandbox](/guide/infrastructure/vercel) for authentication and team/project scope.
-
-Runloop requires a Blueprint ID in `blueprint`. See
-[Runloop Devboxes](/guide/infrastructure/runloop) for authentication and lifecycle details.
-
-Blaxel requires a prepared image and workspace credentials. Its execution
-binding must include `properties.workspace`; the CLI resolves it from
-`STRUO_BLAXEL_WORKSPACE` or `BL_WORKSPACE` when not explicitly configured.
-The workspace participates in action cache identity. See
-[Blaxel](/guide/infrastructure/blaxel) for setup and cleanup.
-
-Docker, E2B, Daytona, Blaxel, Boat, LangSmith, Together, Northflank, Sprites, Tensorlake,
-OpenSandbox, Vercel Sandbox, Runloop, and Microsandbox provide execution only.
-Tuist provides execution and shared caching. Bind each capability independently
-when a workspace uses both.
+options select it by name without coupling the script to Tuist. See
+[Remote Execution](/guide/infrastructure/remote-execution) and the
+[Tuist guide](/guide/infrastructure/tuist) for worker images and macOS
+sandboxes.
 
 ## Targets
 

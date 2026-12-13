@@ -367,7 +367,5 @@ a key file or key management URI; leave it empty for keyless signing.
 
 - [Go](/guide/graph/go): build the static executables that native images
   package.
-- [Docker](/guide/infrastructure/docker): run Struo actions in local
-  containers.
 - [Starlark modules](/reference/modules/): the input, provider, cache
   dependency, and archive contracts behind these target kinds.

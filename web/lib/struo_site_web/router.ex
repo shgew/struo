@@ -53,7 +53,10 @@ defmodule StruoSiteWeb.Router do
     get "/blog/:slug", BlogController, :show
 
     get "/docs-markdown/*path", DocsMarkdownController, :show
-    get "/docs/guide/infrastructure/connect", PageController, :moved
+
+    for path <- StruoSiteWeb.PageController.moved_paths() do
+      get path, PageController, :moved
+    end
   end
 
   scope "/", StruoSiteWeb do

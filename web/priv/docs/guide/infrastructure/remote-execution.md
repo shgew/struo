@@ -1,38 +1,69 @@
 # Remote Execution
 
-Run Struo commands, annotated scripts, and build graph actions in fresh sandboxes
-from an execution provider, with inputs, outputs, and caching declared in your
-repository.
+Run Struo build graph actions, commands, and annotated scripts on
+[Tuist](/guide/infrastructure/tuist) workers, with inputs, outputs, and caching
+declared in your repository.
 
 The action stays the boundary: your repository declares what an action reads,
 runs, and produces, and the provider only supplies the environment it runs in.
 Cache hits never reach the provider.
 
-## Run a command remotely
+## Select Tuist for execution
 
-Name an execution provider in the repository root `struo.toml` and select it as
-the default:
+Bind the same Tuist infrastructure to caching and execution in the repository
+root `struo.toml`:
 
 ```toml
-[infrastructures.remote_tests]
-kind = "e2b"
-template = "vitest-node-22"
+[infrastructures.tuist]
+kind = "tuist"
+account = "acme"
+project = "app"
+
+[infrastructure.cache]
+provider = "tuist"
 
 [infrastructure.execution]
-provider = "remote_tests"
+provider = "tuist"
 ```
 
-Then run a literal command through it:
+Remote execution must be enabled for the Tuist account. See the
+[Tuist guide](/guide/infrastructure/tuist#run-actions-on-tuist-workers) for
+authentication, worker images, and macOS sandboxes.
+
+## Run build graph actions remotely
+
+Declared build graphs dispatch each uncached command action to the selected
+provider:
+
+```sh
+struo build --remote your_target
+struo test --remote --all
+```
+
+Struo keeps dependency scheduling on your computer, and graph analysis must
+select tools that exist in the worker image. Tuist workers read inputs from
+and write outputs to the project cache, so later builds and other machines
+reuse the results.
+
+## Run commands and scripts remotely
+
+`struo exec --remote` and annotated scripts need a pinned worker image, because
+they do not ask the service which image it runs. Add `execution_image` to the
+Tuist infrastructure:
+
+```toml
+[infrastructures.tuist]
+kind = "tuist"
+account = "acme"
+project = "app"
+execution_image = "sha-..."
+```
+
+Then run a literal command:
 
 ```sh
 struo exec --remote -- node --version
 ```
-
-Pick the provider whose environment fits your work from the
-[provider list](/guide/infrastructure/#available-providers); each guide shows
-its `kind` and required fields.
-
-## Run scripts remotely
 
 Annotated scripts select a provider with `# struo remote "<name>"`. Treat
 dependency installation and testing as separate actions. This install script
@@ -45,7 +76,7 @@ uses [npm](https://www.npmjs.com/), reads the package manifests, and produces
 # struo input "../package-lock.json"
 # struo output "../node_modules"
 # struo cwd ".."
-# struo remote "remote_tests"
+# struo remote "tuist"
 
 npm clean-install --no-audit --no-fund
 ```
@@ -59,38 +90,22 @@ The test script depends on that action and consumes its output:
 # struo input "../tests"
 # struo output "../reports"
 # struo cwd ".."
-# struo remote "remote_tests"
+# struo remote "tuist"
 
 ./node_modules/.bin/vitest run \
   --reporter=json \
   --outputFile=reports/vitest.json
 ```
 
-The provider environment supplies Node.js, npm, and basic operating-system
-tools; the install action supplies the exact repository dependencies, including
+The worker image supplies Node.js, npm, and basic operating-system tools; the
+install action supplies the exact repository dependencies, including
 package-manager symbolic links and executable modes. A lockfile change reruns
 installation. A source or test change reruns only the test action.
 
-## Run build graph actions remotely
+## Choose where to run per invocation
 
-Declared build graphs dispatch each uncached command action to the selected
-provider:
-
-```sh
-struo build --remote --compute <provider>
-```
-
-`struo run --remote` does the same for a target's `run` capability. Struo keeps
-dependency scheduling and caching on your computer, and graph analysis must
-select tools that exist in the provider's environment. Start with
-[Docker](/guide/infrastructure/docker) to validate this locally in fresh
-containers, or use [Tuist workers](/guide/infrastructure/tuist) for a hosted
-fleet.
-
-## Choose a provider per invocation
-
-`--compute <provider>` with `--remote` selects a different named execution
-provider for one command. Omit `--remote` to run on the current computer.
+Omit `--remote` to run on the current computer. `--compute <provider>` with
+`--remote` selects a different named execution provider for one command.
 
 A named infrastructure with `kind = "local"` selects native execution with its
 usual sandbox and network policies. Provider names are part of action identity,
@@ -101,63 +116,43 @@ separately.
 
 For every uncached remote action, Struo:
 
-1. Creates a fresh sandbox from the configured image, template, or snapshot.
-   Use an immutable reference when reproducibility matters; a tag alone does
-   not pin the environment.
-2. Transfers only the declared input files and directories, with executable
-   modes and symbolic links that resolve inside declared inputs.
-3. Runs the declared arguments with the declared working directory, selected
-   environment variables, resources, and timeout.
-4. After a successful exit, downloads only the declared outputs and validates
-   them before installing them locally.
-5. Deletes the sandbox, whether the action succeeded or failed.
+1. Uploads only the declared input files and directories that the project
+   cache does not already hold, with executable modes and symbolic links that
+   resolve inside declared inputs.
+2. Asks Tuist to run the declared arguments on a single-use worker with the
+   declared working directory, selected environment variables, and timeout.
+3. After a successful exit, reads the declared outputs back from the cache by
+   digest and validates them before installing them locally.
 
-Provider access keys configure the transport only. They are not placed in the
-action environment or included in the action identity.
-
-E2B, Daytona, and Runloop transfer each direction as one archive, so their
-image or template must provide `tar`. These adapters upload the complete set of
-declared inputs on every cache miss. The Tuist adapter uploads only the input
-blobs the project cache is missing and reads outputs back by digest, as
-[Bazel remote execution](https://bazel.build/remote/rbe) does.
+This follows [Bazel remote execution](https://bazel.build/remote/rbe). Provider
+access keys configure the transport only. They are not placed in the action
+environment or included in the action identity.
 
 ## Budget memory
 
 `--memory-limit` bounds how much work Struo admits at once on your computer.
-Each local action reserves its declared memory estimate, 250 MiB by default.
-Microsandbox guests receive that reservation as their memory and CPU
-allocation. A hosted action reserves a fixed amount of local memory for
-packaging and transfers; the provider schedules the remote machine's own CPU
-and memory. These budgets apply within one Struo invocation, not across
-invocations or accounts.
+Each local action reserves its declared memory estimate, 250 MiB by default. A
+remote action reserves a fixed amount of local memory for packaging and
+transfers; Tuist schedules the worker's own CPU and memory. These budgets apply
+within one Struo invocation, not across invocations or accounts.
 
 ## Limitations
 
-- Sandbox providers cannot enforce `--network deny`, stdout or stderr path
-  redirection, or a non-default output symlink policy. Struo rejects actions
-  that require them instead of ignoring the requirement.
-- Explicit execution account or project requirements are rejected; the
-  configured access key selects the hosted account.
 - Struo never falls back to another executor when a command or the
   infrastructure fails.
-- Selecting a provider does not add a warm worker pool or a distributed
-  artifact service.
 - Transfers that make no progress for 30 seconds fail. A quiet command is not a
   stalled transfer.
-- If a provider refuses to delete a sandbox after a successful action, the
-  action fails. Interrupted runs, rotated credentials, or a lost workspace can
-  still leave a sandbox behind, so keep the provider's own lifetime or cleanup
-  policy enabled. Struo retries cleanup of sandboxes it created on a later
-  hosted action. Local Microsandbox VMs have no such policy and may need manual
-  cleanup after an interrupted run.
 - Locally, `--network deny` needs Linux 5.11 or later with seccomp; Struo
   refuses the action when it cannot enforce the denial.
 
+See [Tuist limits](/guide/infrastructure/tuist#limits-and-cleanup) for worker
+concurrency and output rules.
+
 ## Next steps
 
+- [Tuist](/guide/infrastructure/tuist), to connect a project and enable
+  workers or macOS sandboxes.
 - [Artifacts](/guide/infrastructure/artifacts), to publish the immutable
   products of your builds.
-- [Docker](/guide/infrastructure/docker), to validate remote graph dispatch on
-  your own computer.
 - [Execution provider contract](/reference/infrastructure/execution), for the
   exact boundary a provider must satisfy.
