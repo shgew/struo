@@ -627,16 +627,14 @@ mod tests {
                 .rsplit_once('/')
                 .map_or("", |(parent, _)| parent)
                 .to_string();
-            {
-                let server = state.lock().unwrap();
-                if server.webdav && parent != "/cache" && !server.collections.contains(&parent) {
-                    return status(409);
-                }
-            }
             let body = axum::body::to_bytes(request.into_body(), usize::MAX)
                 .await
                 .unwrap();
-            state.lock().unwrap().objects.insert(path, body.to_vec());
+            let mut server = state.lock().unwrap();
+            if server.webdav && parent != "/cache" && !server.collections.contains(&parent) {
+                return status(409);
+            }
+            server.objects.insert(path, body.to_vec());
             return status(201);
         }
         let object = state.lock().unwrap().objects.get(&path).cloned();
