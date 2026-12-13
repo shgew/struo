@@ -3,7 +3,7 @@ defmodule StruoSite.Changelog do
   Loads changelog entries from `priv/changelog/*.md`.
 
   Each file has YAML-ish frontmatter (`title`, `date`) followed by a markdown
-  body. Entries are returned newest first and are used by the changelog page and
+  body, rendered like a blog post so code blocks use the docs code window. Entries are returned newest first and are used by the changelog page and
   the RSS/Atom feeds.
   """
 
@@ -11,12 +11,6 @@ defmodule StruoSite.Changelog do
     @moduledoc false
     defstruct [:slug, :title, :date, :html, :summary]
   end
-
-  @mdex_options [
-    extension: [autolink: true, table: true, strikethrough: true, tasklist: true],
-    render: [unsafe: true],
-    syntax_highlight: nil
-  ]
 
   @doc "All changelog entries, newest first."
   @spec entries() :: [Entry.t()]
@@ -49,7 +43,7 @@ defmodule StruoSite.Changelog do
       slug: file |> Path.basename(".md"),
       title: Map.get(frontmatter, "title", "Update"),
       date: parse_date(Map.get(frontmatter, "date")),
-      html: MDEx.to_html!(body, @mdex_options),
+      html: StruoSite.Blog.MarkdownConverter.render(body),
       summary: summary(body)
     }
   end

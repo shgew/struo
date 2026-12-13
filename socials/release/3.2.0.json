@@ -1,0 +1,11 @@
+{
+  "version": "3.2.0",
+  "date": "December 13, 2026",
+  "category": "SDK",
+  "command": "npm i @tuist/struo",
+  "highlights": [
+    ["Remote execution", "send commands to bigger machines"],
+    ["Shared caching", "skip work that already ran"],
+    ["Rust, Node, browsers", "Bazel Remote APIs over gRPC-web"]
+  ]
+}

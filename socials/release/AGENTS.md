@@ -38,6 +38,7 @@ Copy the latest `<version>.json` to `<new version>.json` and edit it:
 | `date` | the latest release's date, e.g. `November 24, 2026` |
 | `category` | `CLI` for the CLI; `SDK` or `Site` when the release is only about those |
 | `highlights` | exactly three `[title, description]` pairs; titles of two or three words, descriptions of about 40 characters or fewer so they fit on one line |
+| `command` | optional; replaces the CLI install line, such as `npm i @tuist/struo` for an `SDK` card |
 
 Then run `socials/render.sh socials/release/<version>.json`.
 

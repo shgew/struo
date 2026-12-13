@@ -58,7 +58,7 @@
   <section>
     <h1>struo <span id="version"></span></h1>
     <dl class="rows" id="rows"></dl>
-    <div class="code"><div class="title">terminal</div><pre><span class="p">$ </span>mise use -g github:tuist/struo@<span class="v" id="install"></span></pre></div>
+    <div class="code"><div class="title">terminal</div><pre><span class="p">$ </span><span id="command">mise use -g github:tuist/struo@<span class="v" id="install"></span></span></pre></div>
   </section>
 </main>
 <script>
@@ -67,6 +67,7 @@
   const set = (id, text) => (document.getElementById(id).textContent = text);
   set("date", r.date); set("category", r.category);
   set("version", r.version); set("install", r.version);
+  if (r.command) set("command", r.command);
   document.getElementById("rows").innerHTML = r.highlights
     .map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join("");
 </script>

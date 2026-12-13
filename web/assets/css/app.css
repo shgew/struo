@@ -2109,7 +2109,11 @@ A tube that has cut out takes the lamps on the dial down with it.
   text-decoration: underline;
 }
 
-[data-part="entry-prose"] code {
+[data-part="entry-prose"] [data-part="code-window"] {
+  margin: 0 0 14px;
+}
+
+[data-part="entry-prose"] :not(pre, [data-part="code-window"], [data-part="code"]) > code {
   border-radius: var(--noora-radius-1, 4px);
   background: var(--noora-surface-background-secondary);
   padding: 2px 6px;
