@@ -9,8 +9,11 @@ use crate::{
     ObjectStoreCacheProviderConfig, Result, TuistCacheProviderConfig, DEFAULT_TUIST_URL,
 };
 
+mod execution;
 mod tuist_swift;
 mod user;
+
+pub use execution::{bind_execution_environment, resolve_execution_provider};
 
 use user::{load_user_config, maybe_load_user_config, take_named_user_provider, UserCacheProvider};
 

@@ -6,10 +6,7 @@ use serde::Deserialize;
 use struo_cas::{CacheProvider, TuistCacheConfig, TUIST_OAUTH_CLIENT_ID_ENV};
 use struo_core::RemoteExecution;
 use struo_core::Xdg;
-use struo_frontend::{
-    ExecutionProviderConfig, InfrastructureConfig, InfrastructureProviderConfig,
-    NamedCacheProviderConfig, DEFAULT_TUIST_URL,
-};
+use struo_frontend::{InfrastructureProviderConfig, NamedCacheProviderConfig, DEFAULT_TUIST_URL};
 
 mod worker_pool;
 
@@ -26,7 +23,6 @@ pub(crate) enum ResolvedCacheProviderConfig {
 /// Remote actions a REAPI service runs at once when its infrastructure does
 /// not say.
 const DEFAULT_REAPI_CONCURRENCY: usize = 64;
-const DEFAULT_EXECUTION_PROVIDER: &str = "microsandbox";
 const STRUO_CACHE_PROVIDER_ENV: &str = "STRUO_CACHE_PROVIDER";
 static TRANSFER_BUDGET: std::sync::OnceLock<struo_cas::TransferBudget> = std::sync::OnceLock::new();
 
@@ -48,7 +44,8 @@ pub(crate) fn resolve_execution(
     explicit_provider: Option<&str>,
 ) -> Result<RemoteExecution> {
     let binding = resolve_execution_unresolved(workspace, xdg, explicit_provider)?;
-    let binding = bind_environment_override(binding, |name| std::env::var(name).ok());
+    let binding =
+        struo_frontend::bind_execution_environment(binding, |name| std::env::var(name).ok());
     worker_pool::bind(workspace, binding)
 }
 
@@ -76,83 +73,16 @@ pub(crate) async fn resolve_execution_image(
     Ok(binding)
 }
 
-fn bind_environment_override(
-    mut binding: RemoteExecution,
-    lookup: impl Fn(&str) -> Option<String>,
-) -> RemoteExecution {
-    if binding.executor.as_deref().unwrap_or(&binding.provider) == "vercel" {
-        for (field, variable) in [
-            (&mut binding.account, "VERCEL_TEAM_ID"),
-            (&mut binding.project, "VERCEL_PROJECT_ID"),
-        ] {
-            if field.is_none() {
-                *field = lookup(variable).filter(|value| !value.trim().is_empty());
-            }
-        }
-    }
-    if binding.executor.as_deref().unwrap_or(&binding.provider) == "blaxel"
-        && !binding.properties.contains_key("workspace")
-    {
-        if let Some(workspace) = lookup("STRUO_BLAXEL_WORKSPACE")
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| lookup("BL_WORKSPACE").filter(|value| !value.trim().is_empty()))
-        {
-            binding
-                .properties
-                .insert("workspace".into(), workspace.into());
-        }
-    }
-    if binding.environment.is_none() {
-        let variable = match binding.executor.as_deref().unwrap_or(&binding.provider) {
-            "e2b" => Some("STRUO_E2B_TEMPLATE"),
-            "microsandbox" => Some("STRUO_MICROSANDBOX_IMAGE"),
-            _ => None,
-        };
-        binding.environment = variable.and_then(lookup).filter(|value| !value.is_empty());
-    }
-    binding
-}
-
 fn resolve_execution_unresolved(
     workspace: &Path,
     xdg: &Xdg,
     explicit_provider: Option<&str>,
 ) -> Result<RemoteExecution> {
-    let workspace_config =
-        struo_frontend::load_infrastructure_config(workspace).context("loading infrastructure")?;
-    if let Some(provider) = explicit_provider.and_then(non_empty_str) {
-        let configured = match workspace_config.execution.clone() {
-            Some(binding) => Some(binding),
-            None => maybe_load_user_config(xdg)?
-                .and_then(|config| config.infrastructure)
-                .and_then(|infrastructure| infrastructure.execution)
-                .map(UserExecutionProviderBinding::into_execution),
-        };
-        let binding = configured
-            .filter(|binding| binding.name == provider)
-            .unwrap_or_else(|| ExecutionProviderConfig {
-                name: provider.to_string(),
-                account: None,
-                project: None,
-                properties: BTreeMap::new(),
-            });
-        return resolve_execution_binding(xdg, &workspace_config, binding);
-    }
-    if let Some(binding) = workspace_config.execution.clone() {
-        return resolve_execution_binding(xdg, &workspace_config, binding);
-    }
-
-    if let Some(mut config) = maybe_load_user_config(xdg)? {
-        if let Some(binding) = config
-            .infrastructure
-            .take()
-            .and_then(|infrastructure| infrastructure.execution)
-        {
-            return resolve_execution_user_binding(xdg, binding.into_execution(), config);
-        }
-    }
-
-    Ok(RemoteExecution::provider(DEFAULT_EXECUTION_PROVIDER))
+    Ok(struo_frontend::resolve_execution_provider(
+        workspace,
+        &user_config_path(xdg),
+        explicit_provider,
+    )?)
 }
 
 pub(crate) fn resolve_auth_provider(
@@ -473,206 +403,6 @@ fn resolve_named_workspace_provider(
     }
 }
 
-fn resolve_execution_binding(
-    xdg: &Xdg,
-    workspace_config: &InfrastructureConfig,
-    binding: ExecutionProviderConfig,
-) -> Result<RemoteExecution> {
-    if let Some(provider) = workspace_config.providers.get(&binding.name) {
-        return remote_from_workspace_provider(binding, provider.clone());
-    }
-
-    if let Some(config) = maybe_load_user_config(xdg)? {
-        return resolve_execution_user_binding(xdg, binding, config);
-    }
-
-    if is_builtin_execution_provider(&binding.name) {
-        return Ok(remote_from_binding(binding));
-    }
-
-    bail!(
-        "infrastructure `{}` was not found in {}",
-        binding.name,
-        user_config_path(xdg).display()
-    )
-}
-
-fn resolve_execution_user_binding(
-    xdg: &Xdg,
-    binding: ExecutionProviderConfig,
-    mut config: UserConfig,
-) -> Result<RemoteExecution> {
-    if let Some(provider) = take_named_user_provider(&mut config, &binding.name) {
-        return remote_from_user_provider(binding, provider);
-    }
-    if is_builtin_execution_provider(&binding.name) {
-        return Ok(remote_from_binding(binding));
-    }
-    bail!(
-        "infrastructure `{}` was not found in {}",
-        binding.name,
-        user_config_path(xdg).display()
-    )
-}
-
-fn remote_from_workspace_provider(
-    binding: ExecutionProviderConfig,
-    provider: InfrastructureProviderConfig,
-) -> Result<RemoteExecution> {
-    let mut remote = remote_from_binding(binding);
-    let (executor, environment) = match provider {
-        InfrastructureProviderConfig::Local => ("local", None),
-        InfrastructureProviderConfig::Microsandbox(config) => ("microsandbox", Some(config.image)),
-        InfrastructureProviderConfig::E2b(config) => ("e2b", Some(config.template)),
-        InfrastructureProviderConfig::Sprites(_) => ("sprites", None),
-        InfrastructureProviderConfig::Tensorlake {
-            environment,
-            environment_kind,
-            namespace,
-        } => {
-            remote
-                .properties
-                .insert("environment_kind".into(), environment_kind.into());
-            remote
-                .properties
-                .insert("namespace".into(), namespace.into());
-            ("tensorlake", Some(environment))
-        }
-        InfrastructureProviderConfig::Daytona(config) => ("daytona", Some(config.image)),
-        InfrastructureProviderConfig::Boat(config) => ("boat", Some(config.snapshot)),
-        InfrastructureProviderConfig::LangSmith(config) => ("langsmith", Some(config.snapshot)),
-        InfrastructureProviderConfig::Vercel(config) => ("vercel", Some(config.runtime)),
-        InfrastructureProviderConfig::Together(config) => ("together", Some(config.snapshot)),
-        InfrastructureProviderConfig::Northflank(config) => {
-            remote
-                .properties
-                .entry("deployment_plan".into())
-                .or_insert(config.deployment_plan.into());
-            ("northflank", Some(config.image))
-        }
-        InfrastructureProviderConfig::Cloudflare(config) => ("cloudflare", Some(config.image)),
-        InfrastructureProviderConfig::Docker(config) => ("docker", Some(config.image)),
-        InfrastructureProviderConfig::OpenSandbox(config) => ("opensandbox", Some(config.image)),
-        InfrastructureProviderConfig::Tuist(config) => {
-            remote.account = remote.account.or(config.account);
-            remote.project = remote.project.or(config.project);
-            if remote.properties.contains_key("sandbox") {
-                ("tuist-sandbox", None)
-            } else {
-                ("tuist", config.execution_image)
-            }
-        }
-        InfrastructureProviderConfig::Runloop(config) => ("runloop", Some(config.blueprint)),
-        InfrastructureProviderConfig::Blaxel(config) => ("blaxel", Some(config.image)),
-        InfrastructureProviderConfig::Reapi(config) => {
-            if !config.platform.is_empty() {
-                remote
-                    .properties
-                    .insert("platform".into(), serde_json::json!(config.platform));
-            }
-            ("reapi", None)
-        }
-        InfrastructureProviderConfig::ObjectStore(_)
-        | InfrastructureProviderConfig::HttpCache(_) => {
-            bail!(
-                "infrastructure `{}` provides shared caching but not execution",
-                remote.provider
-            )
-        }
-    };
-    remote.executor = Some(executor.into());
-    remote.environment = environment;
-    Ok(remote)
-}
-
-fn remote_from_user_provider(
-    binding: ExecutionProviderConfig,
-    provider: UserCacheProvider,
-) -> Result<RemoteExecution> {
-    let ExecutionProviderConfig {
-        name,
-        account: binding_account,
-        project: binding_project,
-        properties,
-    } = binding;
-    Ok(match provider {
-        UserCacheProvider::Sprites(_) => RemoteExecution {
-            provider: name,
-            properties,
-            executor: Some("sprites".to_string()),
-            environment: None,
-            account: binding_account,
-            project: binding_project,
-        },
-        UserCacheProvider::Tuist {
-            account, project, ..
-        } => RemoteExecution {
-            provider: name,
-            executor: Some(
-                if properties.contains_key("sandbox") {
-                    "tuist-sandbox"
-                } else {
-                    "tuist"
-                }
-                .to_string(),
-            ),
-            properties,
-            environment: None,
-            account: binding_account.or(account),
-            project: binding_project.or(project),
-        },
-        UserCacheProvider::Reapi(config) => {
-            let mut properties = properties;
-            if !config.platform.is_empty() {
-                properties.insert("platform".into(), serde_json::json!(config.platform));
-            }
-            RemoteExecution {
-                provider: name,
-                properties,
-                executor: Some("reapi".to_string()),
-                environment: None,
-                account: binding_account,
-                project: binding_project,
-            }
-        }
-        UserCacheProvider::ObjectStore(_) | UserCacheProvider::HttpCache(_) => {
-            bail!("infrastructure `{name}` provides shared caching but not execution")
-        }
-    })
-}
-
-fn remote_from_binding(binding: ExecutionProviderConfig) -> RemoteExecution {
-    RemoteExecution {
-        provider: binding.name,
-        properties: binding.properties,
-        executor: None,
-        environment: None,
-        account: binding.account,
-        project: binding.project,
-    }
-}
-
-fn is_builtin_execution_provider(name: &str) -> bool {
-    matches!(
-        name,
-        "microsandbox"
-            | "e2b"
-            | "daytona"
-            | "boat"
-            | "langsmith"
-            | "together"
-            | "northflank"
-            | "cloudflare"
-            | "sprites"
-            | "tensorlake"
-            | "opensandbox"
-            | "vercel"
-            | "runloop"
-            | "blaxel"
-            | "docker"
-    )
-}
-
 fn default_tuist_config(
     provider_name: String,
     url: String,
@@ -707,29 +437,9 @@ struct UserConfig {
 #[serde(default, deny_unknown_fields)]
 struct UserInfrastructureConfig {
     cache: Option<UserCacheProviderBinding>,
-    execution: Option<UserExecutionProviderBinding>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UserExecutionProviderBinding {
-    #[serde(alias = "provider")]
-    name: String,
-    account: Option<String>,
-    project: Option<String>,
-    #[serde(default)]
-    properties: BTreeMap<String, serde_json::Value>,
-}
-
-impl UserExecutionProviderBinding {
-    fn into_execution(self) -> ExecutionProviderConfig {
-        ExecutionProviderConfig {
-            name: self.name,
-            account: self.account,
-            project: self.project,
-            properties: self.properties,
-        }
-    }
+    /// Parsed and validated by `struo_frontend::resolve_execution_provider`.
+    #[allow(dead_code)]
+    execution: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -780,21 +490,6 @@ fn maybe_load_user_config(xdg: &Xdg) -> Result<Option<UserConfig>> {
     {
         normalize_binding(binding, &path)?;
     }
-    if let Some(binding) = config
-        .infrastructure
-        .as_mut()
-        .and_then(|infrastructure| infrastructure.execution.as_mut())
-    {
-        let mut named = UserCacheProviderBinding {
-            name: binding.name.clone(),
-            account: binding.account.take(),
-            project: binding.project.take(),
-        };
-        normalize_binding(&mut named, &path)?;
-        binding.name = named.name;
-        binding.account = named.account;
-        binding.project = named.project;
-    }
     Ok(Some(config))
 }
 
@@ -824,15 +519,6 @@ fn non_empty(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
-}
-
-fn non_empty_str(value: &str) -> Option<&str> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
-    }
 }
 
 /// The Tuist account this workspace's cache is configured against.
@@ -881,11 +567,13 @@ mod tests {
         ] {
             let mut binding = RemoteExecution::provider("named-fleet");
             binding.executor = Some(adapter.into());
-            let first = bind_environment_override(binding.clone(), |name| {
+            let first = struo_frontend::bind_execution_environment(binding.clone(), |name| {
                 assert_eq!(name, variable);
                 Some("environment-v1".into())
             });
-            let second = bind_environment_override(binding, |_| Some("environment-v2".into()));
+            let second = struo_frontend::bind_execution_environment(binding, |_| {
+                Some("environment-v2".into())
+            });
             assert_ne!(first, second);
             assert_eq!(first.environment.as_deref(), Some("environment-v1"));
         }
@@ -896,7 +584,10 @@ mod tests {
         for provider in ["e2b", "microsandbox"] {
             let binding = RemoteExecution::provider(provider);
             assert_eq!(
-                bind_environment_override(binding.clone(), |_| Some(String::new())),
+                struo_frontend::bind_execution_environment(
+                    binding.clone(),
+                    |_| Some(String::new())
+                ),
                 binding
             );
         }
@@ -907,12 +598,14 @@ mod tests {
         let mut binding = RemoteExecution::provider("e2b");
         binding.environment = Some("explicit-environment".into());
         assert_eq!(
-            bind_environment_override(binding.clone(), |_| panic!("must not read defaults")),
+            struo_frontend::bind_execution_environment(binding.clone(), |_| panic!(
+                "must not read defaults"
+            )),
             binding
         );
         let local = RemoteExecution::provider("local");
         assert_eq!(
-            bind_environment_override(local.clone(), |_| panic!(
+            struo_frontend::bind_execution_environment(local.clone(), |_| panic!(
                 "native execution has no template"
             )),
             local
@@ -1369,12 +1062,14 @@ project = "prj-a"
             ("team-b", "prj-a"),
             ("team-a", "prj-b"),
         ] {
-            let binding =
-                bind_environment_override(RemoteExecution::provider("vercel"), |name| match name {
+            let binding = struo_frontend::bind_execution_environment(
+                RemoteExecution::provider("vercel"),
+                |name| match name {
                     "VERCEL_TEAM_ID" => Some(team.into()),
                     "VERCEL_PROJECT_ID" => Some(project.into()),
                     _ => None,
-                });
+                },
+            );
             assert_eq!(binding.account.as_deref(), Some(team));
             assert_eq!(binding.project.as_deref(), Some(project));
             let action: struo_core::Action = serde_json::from_value(serde_json::json!({
@@ -1387,7 +1082,7 @@ project = "prj-a"
         binding.account = Some("explicit-team".into());
         binding.project = Some("explicit-project".into());
         assert_eq!(
-            bind_environment_override(binding.clone(), |_| Some("other".into())),
+            struo_frontend::bind_execution_environment(binding.clone(), |_| Some("other".into())),
             binding
         );
     }
@@ -1400,12 +1095,14 @@ project = "prj-a"
             (None, Some("production"), "production"),
             (Some(" "), Some("staging"), "staging"),
         ] {
-            let binding =
-                bind_environment_override(RemoteExecution::provider("blaxel"), |name| match name {
+            let binding = struo_frontend::bind_execution_environment(
+                RemoteExecution::provider("blaxel"),
+                |name| match name {
                     "STRUO_BLAXEL_WORKSPACE" => primary.map(str::to_owned),
                     "BL_WORKSPACE" => fallback.map(str::to_owned),
                     _ => None,
-                });
+                },
+            );
             assert_eq!(
                 binding.properties.get("workspace"),
                 Some(&serde_json::json!(expected))
@@ -1421,7 +1118,7 @@ project = "prj-a"
             .properties
             .insert("workspace".into(), "explicit-workspace".into());
         assert_eq!(
-            bind_environment_override(binding.clone(), |_| panic!(
+            struo_frontend::bind_execution_environment(binding.clone(), |_| panic!(
                 "must retain explicit workspace"
             )),
             binding

@@ -172,6 +172,13 @@ pub enum CacheProviderError {
          set it to the name of an `[infrastructures.<name>]` block"
     )]
     EmptyInfrastructureName,
+    #[error(
+        "execution infrastructure `{name}` was not found; \
+         add an `[infrastructures.{name}]` block or name a built-in execution provider"
+    )]
+    ExecutionInfrastructureNotFound { name: String },
+    #[error("infrastructure `{name}` provides shared caching but not execution")]
+    CacheOnlyInfrastructure { name: String },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

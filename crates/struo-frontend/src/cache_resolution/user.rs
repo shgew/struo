@@ -21,6 +21,18 @@ pub(super) struct UserInfrastructureConfig {
     execution: Option<crate::cache_provider::ExecutionProviderToml>,
 }
 
+impl UserInfrastructureConfig {
+    /// The user's default execution binding, validated when the file loaded.
+    pub(super) fn execution(&self, path: &Path) -> Result<Option<crate::ExecutionProviderConfig>> {
+        self.execution
+            .clone()
+            .map(|binding| {
+                binding.into_config(&path.display().to_string(), "infrastructure.execution")
+            })
+            .transpose()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UserCacheProviderBinding {

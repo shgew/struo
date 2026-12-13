@@ -56,7 +56,8 @@ pub use cache_provider::{
     VercelExecutionProviderConfig, DEFAULT_TUIST_URL,
 };
 pub use cache_resolution::{
-    resolve_cache_provider, ResolvedCacheProviderConfig, ResolvedHttpCacheProviderConfig,
+    bind_execution_environment, resolve_cache_provider, resolve_execution_provider,
+    ResolvedCacheProviderConfig, ResolvedHttpCacheProviderConfig,
     ResolvedObjectStoreCacheProviderConfig, ResolvedReapiProviderConfig,
     ResolvedTuistCacheProviderConfig,
 };
