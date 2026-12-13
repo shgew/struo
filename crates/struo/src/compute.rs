@@ -41,6 +41,7 @@ pub struct RemoteAction {
     timeout: Option<Duration>,
     platform: Option<Platform>,
     cache_policy: CachePolicy,
+    accept_undeclared_size: bool,
 }
 
 impl RemoteAction {
@@ -60,6 +61,7 @@ impl RemoteAction {
             timeout: None,
             platform: None,
             cache_policy: CachePolicy::default(),
+            accept_undeclared_size: false,
         }
     }
 
@@ -121,6 +123,16 @@ impl RemoteAction {
         self
     }
 
+    /// Also place the action on providers that do not declare their
+    /// machine size, which may run it with fewer CPUs or less memory than
+    /// requested. Without this, a request above one CPU or with a memory
+    /// amount only goes to providers that declare enough.
+    #[must_use]
+    pub fn accept_undeclared_size(mut self) -> Self {
+        self.accept_undeclared_size = true;
+        self
+    }
+
     /// Choose whether this action reads and writes the cache.
     #[must_use]
     pub fn cache_policy(mut self, policy: CachePolicy) -> Self {
@@ -145,12 +157,14 @@ pub struct Run {
 /// Runs actions on remote execution providers, with results cached.
 ///
 /// A `Compute` holds an ordered pool of providers. Each action goes to the
-/// first provider whose limits fit its CPUs, memory, and timeout; a provider
-/// is never asked to run it on less than it requested.
+/// first provider whose declared limits fit its CPUs, memory, timeout and
+/// platform. A provider that declares no machine size only takes actions
+/// that ask for one CPU and no set memory, unless the action accepts that.
 #[derive(Clone)]
 pub struct Compute {
     pool: Vec<RemoteExecution>,
     state_root: PathBuf,
+    resources: ExecutorResources,
 }
 
 impl Compute {
@@ -159,6 +173,7 @@ impl Compute {
         Self {
             pool: pool.into_iter().collect(),
             state_root: struo_core::Xdg::from_env().struo_data().join("compute"),
+            resources: shared_resources().clone(),
         }
     }
 
@@ -171,6 +186,16 @@ impl Compute {
             &xdg.config_home.join("struo").join("config.toml"),
             provider,
         )?;
+        if binding.properties.contains_key("worker_pool") {
+            return Err(Error::Configuration(
+                format!(
+                    "infrastructure `{}` sets worker_pool, which only the command line supports; \
+                     remove it or pass a provider without one",
+                    binding.provider
+                )
+                .into(),
+            ));
+        }
         Ok(Self::new([struo_frontend::bind_execution_environment(
             binding,
             |name| std::env::var(name).ok(),
@@ -182,6 +207,17 @@ impl Compute {
     #[must_use]
     pub fn with_state_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.state_root = root.into();
+        self
+    }
+
+    /// Admit actions that run on this machine against `bytes` of memory
+    /// instead of the default, two thirds of the memory the host has. Every
+    /// `Compute` without a limit of its own shares one default budget.
+    #[must_use]
+    pub fn with_memory_limit(mut self, bytes: u64) -> Self {
+        self.resources = ExecutorResources::new(Arc::new(ResourcePool::new(
+            ResourceLimits::default().with_memory_bytes(bytes),
+        )));
         self
     }
 
@@ -206,15 +242,18 @@ impl Compute {
         let mut candidates = Vec::new();
         for remote in &self.pool {
             let limits = match struo_core::static_executor_limits(remote) {
-                Ok(limits) => limits,
+                Ok(limits) => self.with_host_size(remote, limits),
                 Err(error) => {
                     rejections.push((remote.provider.clone(), error.to_string()));
                     continue;
                 }
             };
-            if let Some(reason) =
-                limits.rejection(&request.resources, timeout_ms, request.platform.as_ref())
-            {
+            if let Some(reason) = limits.rejection(
+                &request.resources,
+                timeout_ms,
+                request.platform.as_ref(),
+                request.accept_undeclared_size,
+            ) {
                 rejections.push((remote.provider.clone(), reason));
                 continue;
             }
@@ -230,7 +269,7 @@ impl Compute {
         if request.cache_policy == CachePolicy::ReadWrite {
             for (remote, action) in &candidates {
                 let action_digest = action.digest();
-                if let Some(result) = cache.get_action_result(&action_digest).await? {
+                if let Some(result) = complete_cached_result(cache, &action_digest).await? {
                     return Ok(Run {
                         action_digest,
                         placement: remote.provider.clone(),
@@ -243,15 +282,18 @@ impl Compute {
 
         for (remote, action) in candidates {
             let limits = match struo_core::executor_limits(&remote, cache).await {
-                Ok(limits) => limits,
+                Ok(limits) => self.with_host_size(&remote, limits),
                 Err(error) => {
                     rejections.push((remote.provider.clone(), error.to_string()));
                     continue;
                 }
             };
-            if let Some(reason) =
-                limits.rejection(&request.resources, timeout_ms, request.platform.as_ref())
-            {
+            if let Some(reason) = limits.rejection(
+                &request.resources,
+                timeout_ms,
+                request.platform.as_ref(),
+                request.accept_undeclared_size,
+            ) {
                 rejections.push((remote.provider.clone(), reason));
                 continue;
             }
@@ -260,6 +302,33 @@ impl Compute {
                 .await;
         }
         Err(Error::Unplaceable { rejections })
+    }
+
+    /// Executors that run on this machine admit work through its resource pool,
+    /// which clamps a larger request, so they fit nothing above the pool's size.
+    fn with_host_size(
+        &self,
+        remote: &RemoteExecution,
+        mut limits: struo_core::ExecutorLimits,
+    ) -> struo_core::ExecutorLimits {
+        let on_host = struo_core::Executor::from_binding(remote)
+            .is_ok_and(|executor| executor.resource_domain() == struo_core::ResourceDomain::Host);
+        if on_host {
+            let host = self.resources.host().limits();
+            limits.max_cpu_slots = Some(
+                limits
+                    .max_cpu_slots
+                    .map_or(host.cpu_slots, |max| max.min(host.cpu_slots)),
+            );
+            if host.memory_bytes > 0 {
+                limits.max_memory_bytes = Some(
+                    limits
+                        .max_memory_bytes
+                        .map_or(host.memory_bytes, |max| max.min(host.memory_bytes)),
+                );
+            }
+        }
+        limits
     }
 
     async fn execute(
@@ -292,7 +361,7 @@ impl Compute {
         struo_core::materialize_outputs(&inputs, scratch.path(), cache).await?;
 
         let runner = Runner::with_cache(cache.clone(), scratch.path(), RunOpts::default())
-            .with_executor_resources(shared_resources().clone());
+            .with_executor_resources(self.resources.clone());
         let action_digest = action.digest();
         let (result, cached) = match request.cache_policy {
             CachePolicy::ReadWrite => {
@@ -315,6 +384,37 @@ impl Compute {
             result,
         })
     }
+}
+
+/// A cached result whose stdout, stderr and outputs are all still stored.
+/// An entry with an evicted blob, or a cache that cannot be reached, is a
+/// miss, so the action runs again instead of failing on restore.
+async fn complete_cached_result(
+    cache: &CacheProvider,
+    action_digest: &Digest,
+) -> Result<Option<ActionResult>> {
+    let hit = match cache.lookup_action_result(action_digest).await {
+        Ok(Some(hit)) => hit,
+        Ok(None) => return Ok(None),
+        Err(error) if error.is_unavailable() => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !hit.blobs_available {
+        let empty = Digest::of_bytes(&[]);
+        let result = &hit.result;
+        for digest in result
+            .stdout
+            .iter()
+            .chain(&result.stderr)
+            .chain(result.outputs.values())
+            .filter(|digest| **digest != empty)
+        {
+            if !cache.has_blob(digest).await? {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(hit.result))
 }
 
 /// One memory budget for every `Compute` in the process, so two handles do

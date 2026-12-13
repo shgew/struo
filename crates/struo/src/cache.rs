@@ -7,6 +7,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Everything that can go wrong in the embeddable cache surface.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// A hex digest string was not 64 valid hex characters.
     #[error("invalid digest: {0}")]
@@ -16,10 +17,11 @@ pub enum Error {
     Cache(#[from] struo_cas::Error),
     /// Struo could not stage, run, or capture an action.
     #[error(transparent)]
-    Execution(#[from] struo_core::Error),
-    /// The workspace or user configuration could not be resolved.
+    Execution(Box<dyn std::error::Error + Send + Sync>),
+    /// The workspace or user configuration could not be resolved, or asks
+    /// for something the SDK does not support.
     #[error(transparent)]
-    Configuration(#[from] struo_frontend::Error),
+    Configuration(Box<dyn std::error::Error + Send + Sync>),
     /// A path was absolute, escaped its root, or was otherwise not a
     /// relative path inside the action root.
     #[error("invalid action path `{path}`: {message}")]
@@ -36,6 +38,18 @@ pub enum Error {
         /// Provider names and their reasons, in pool order.
         rejections: Vec<(String, String)>,
     },
+}
+
+impl From<struo_core::Error> for Error {
+    fn from(error: struo_core::Error) -> Self {
+        Self::Execution(Box::new(error))
+    }
+}
+
+impl From<struo_frontend::Error> for Error {
+    fn from(error: struo_frontend::Error) -> Self {
+        Self::Configuration(Box::new(error))
+    }
 }
 
 fn describe_rejections(rejections: &[(String, String)]) -> String {
@@ -262,13 +276,34 @@ impl Cache {
                 path: parent.to_path_buf(),
                 source,
             })?;
+        let io_error = |path: &Path| {
+            let path = path.to_path_buf();
+            move |source| struo_cas::Error::Io { path, source }
+        };
+        // Restore next to `path`, so the rename stays on one filesystem and
+        // the restore's own state leaves nothing in the caller's directory.
+        let staging = tempfile::Builder::new()
+            .prefix(".struo-restore-")
+            .tempdir_in(parent)
+            .map_err(io_error(parent))?;
         let tree = ActionResult {
             exit_code: 0,
             stdout: None,
             stderr: None,
             outputs: [(name.to_string(), digest)].into(),
         };
-        Ok(struo_core::materialize_outputs(&tree, parent, &self.cache).await?)
+        struo_core::materialize_outputs(&tree, staging.path(), &self.cache).await?;
+        match tokio::fs::symlink_metadata(path).await {
+            Ok(existing) if existing.is_dir() => tokio::fs::remove_dir_all(path).await,
+            Ok(_) => tokio::fs::remove_file(path).await,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+        .map_err(io_error(path))?;
+        tokio::fs::rename(staging.path().join(name), path)
+            .await
+            .map_err(io_error(path))?;
+        Ok(())
     }
 
     /// Read a blob by digest.

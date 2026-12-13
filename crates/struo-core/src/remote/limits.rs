@@ -57,7 +57,7 @@ impl std::fmt::Display for Platform {
 }
 
 /// Largest action an execution provider runs, and where. `None` means the
-/// provider declares nothing on that axis.
+/// provider declares nothing on that axis, so its size is unknown.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutorLimits {
     pub max_cpu_slots: Option<usize>,
@@ -72,11 +72,16 @@ pub struct ExecutorLimits {
 impl ExecutorLimits {
     /// Why `request` with `timeout_ms` on `platform` does not fit, or `None`
     /// when it does.
+    ///
+    /// A request for more than one CPU or for a set amount of memory does
+    /// not fit a provider that declares no limit on that axis, because it
+    /// may run the action on a smaller machine, unless `accept_undeclared`.
     pub fn rejection(
         &self,
         request: &ResourceRequest,
         timeout_ms: Option<u64>,
         platform: Option<&Platform>,
+        accept_undeclared: bool,
     ) -> Option<String> {
         let mut reasons = Vec::new();
         if let Some(platform) = platform {
@@ -99,29 +104,32 @@ impl ExecutorLimits {
                 Some(_) => {}
             }
         }
-        if let Some(max) = self.max_cpu_slots.filter(|max| request.cpu_slots > *max) {
-            reasons.push(format!(
+        match self.max_cpu_slots {
+            Some(max) if request.cpu_slots > max => reasons.push(format!(
                 "{} CPUs requested, at most {max}",
                 request.cpu_slots
-            ));
+            )),
+            None if request.cpu_slots > 1 && !accept_undeclared => reasons.push(format!(
+                "{} CPUs requested, machine size not declared",
+                request.cpu_slots
+            )),
+            _ => {}
         }
-        if let Some(max) = self
-            .max_memory_bytes
-            .filter(|max| request.memory_bytes > *max)
-        {
-            reasons.push(format!(
+        match self.max_memory_bytes {
+            Some(max) if request.memory_bytes > max => reasons.push(format!(
                 "{} bytes of memory requested, at most {max}",
                 request.memory_bytes
-            ));
+            )),
+            None if request.memory_bytes > 0 && !accept_undeclared => reasons.push(format!(
+                "{} bytes of memory requested, machine size not declared",
+                request.memory_bytes
+            )),
+            _ => {}
         }
-        match (self.max_timeout_ms, timeout_ms) {
-            (Some(max), Some(timeout)) if timeout > max => {
+        if let (Some(max), Some(timeout)) = (self.max_timeout_ms, timeout_ms) {
+            if timeout > max {
                 reasons.push(format!("{timeout} ms timeout requested, at most {max}"));
             }
-            (Some(max), None) => {
-                reasons.push(format!("no timeout requested, at most {max} ms"));
-            }
-            _ => {}
         }
         (!reasons.is_empty()).then(|| reasons.join("; "))
     }
@@ -170,7 +178,10 @@ pub async fn executor_limits(
     Ok(match Executor::from_binding(remote)? {
         Executor::Tuist => {
             let CacheProvider::Tuist(tuist) = cache else {
-                return Ok(limits);
+                return Err(crate::Error::RemoteProviderConfig {
+                    provider: remote.provider.clone(),
+                    message: "Tuist remote execution needs the Tuist cache".into(),
+                });
             };
             let largest_gb =
                 tuist_limits::largest_vm_gb(tuist.execution().await?.max_concurrency());
@@ -232,18 +243,31 @@ mod tests {
             platforms: None,
         };
         assert_eq!(
-            limits.rejection(&request(8, 16 * GIB), Some(600_000), None),
+            limits.rejection(&request(8, 16 * GIB), Some(600_000), None, false),
             None
         );
         let reason = limits
-            .rejection(&request(9, 16 * GIB + 1), Some(600_001), None)
+            .rejection(&request(9, 16 * GIB + 1), Some(600_001), None, false)
             .unwrap();
         assert!(reason.contains("9 CPUs"), "{reason}");
         assert!(reason.contains("memory"), "{reason}");
         assert!(reason.contains("600001 ms"), "{reason}");
-        assert!(limits.rejection(&request(1, 0), None, None).is_some());
+        assert_eq!(limits.rejection(&request(1, 0), None, None, false), None);
+    }
+
+    #[test]
+    fn undeclared_size_takes_only_the_default_request_unless_accepted() {
+        let unknown = ExecutorLimits::default();
+        assert_eq!(unknown.rejection(&request(1, 0), None, None, false), None);
+        let cpus = unknown
+            .rejection(&request(2, 0), None, None, false)
+            .unwrap();
+        assert!(cpus.contains("not declared"), "{cpus}");
+        assert!(unknown
+            .rejection(&request(1, 1), None, None, false)
+            .is_some());
         assert_eq!(
-            ExecutorLimits::default().rejection(&request(512, u64::MAX), None, None),
+            unknown.rejection(&request(512, u64::MAX), None, None, true),
             None
         );
     }
@@ -255,8 +279,9 @@ mod tests {
         remote.environment = Some("sha-0123456".into());
         let limits = static_executor_limits(&remote).unwrap();
         assert!(limits
-            .rejection(&request(1, 0), Some(20 * 60_000), None)
+            .rejection(&request(1, 0), Some(20 * 60_000), None, false)
             .is_some());
+        assert_eq!(limits.rejection(&request(1, 0), None, None, false), None);
         let mut generic = RemoteExecution::provider("fleet");
         generic.executor = Some("reapi".into());
         assert_eq!(

@@ -56,6 +56,11 @@ pub(crate) async fn resolve_execution_image(
     xdg: &Xdg,
     binding: RemoteExecution,
 ) -> Result<RemoteExecution> {
+    if binding.environment.is_some()
+        || binding.executor.as_deref().unwrap_or(&binding.provider) != "tuist"
+    {
+        return Ok(binding);
+    }
     struo_core::bind_execution_image(binding, &resolve(workspace, xdg)?)
         .await
         .context("discovering the image Tuist remote execution runs")

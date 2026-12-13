@@ -51,6 +51,11 @@ impl Fixture {
             .get_tree(run.result.outputs["out/result.txt"], &file)
             .await
             .unwrap();
+        let left: Vec<_> = std::fs::read_dir(&restored)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["result.txt"], "restoring left files behind");
         std::fs::read_to_string(file).unwrap()
     }
 }
@@ -198,4 +203,83 @@ async fn uncached_runs_neither_read_nor_write_the_cache() {
     assert!(!after.cached, "an uncached run stored its result");
     assert!(!off_again.cached, "an uncached run read a stored result");
     assert_eq!(fixture.output(&off_again).await, "HELLO\n");
+}
+
+#[tokio::test]
+async fn reruns_a_cached_action_whose_output_was_evicted() {
+    let fixture = Fixture::new();
+    let compute = fixture.compute([provider("here", "local")]);
+    let first = compute
+        .run(&fixture.cache, fixture.uppercase("hello\n").await)
+        .await
+        .unwrap();
+
+    let hex = first.result.outputs["out/result.txt"].to_hex();
+    let (prefix, rest) = hex.split_at(2);
+    let evicted = walk(&fixture.root.path().join("cas"))
+        .into_iter()
+        .filter(|path| {
+            path.file_name().is_some_and(|name| name == rest)
+                && path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_some_and(|parent| parent == prefix)
+        })
+        .map(|path| std::fs::remove_file(path).unwrap())
+        .count();
+    assert_eq!(evicted, 1, "output blob not found in the store");
+
+    let second = compute
+        .run(&fixture.cache, fixture.uppercase("hello\n").await)
+        .await
+        .unwrap();
+    assert!(!second.cached, "returned a result whose output is gone");
+    assert_eq!(fixture.output(&second).await, "HELLO\n");
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn never_places_a_sized_request_on_a_provider_of_unknown_size() {
+    let fixture = Fixture::new();
+    let host_cpus = shared_resources().host().limits().cpu_slots;
+    let compute = fixture.compute([provider("sandbox", "e2b"), provider("here", "local")]);
+
+    let small = compute
+        .run(&fixture.cache, fixture.uppercase("hello\n").await.cpus(2))
+        .await;
+    let refused = compute
+        .run(
+            &fixture.cache,
+            fixture.uppercase("hello\n").await.cpus(host_cpus + 1),
+        )
+        .await
+        .unwrap_err();
+
+    if host_cpus >= 2 {
+        assert_eq!(small.unwrap().placement, "here");
+    }
+    let Error::Unplaceable { rejections } = refused else {
+        panic!("expected no placement, got {refused}");
+    };
+    assert_eq!(rejections.len(), 2, "{rejections:?}");
+    assert!(rejections[0].1.contains("not declared"), "{rejections:?}");
+    assert!(
+        rejections[1].1.contains(&format!("at most {host_cpus}")),
+        "{rejections:?}"
+    );
 }

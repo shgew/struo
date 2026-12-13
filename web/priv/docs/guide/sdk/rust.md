@@ -221,7 +221,7 @@ async fn main() -> struo::Result<()> {
         .output("out/vmlinux")
         .cpus(8)
         .memory_bytes(16 << 30)
-        .timeout(Duration::from_secs(20 * 60));
+        .timeout(Duration::from_secs(10 * 60));
 
     let run = compute.run(&cache, action).await?;
     println!("exit {} on {} (cached: {})", run.result.exit_code, run.placement, run.cached);
@@ -234,17 +234,26 @@ async fn main() -> struo::Result<()> {
 
 `Compute::from_workspace(workspace, provider)` selects the execution provider
 the command line would use for that workspace, or the infrastructure named
-`provider`. `Compute::new(pool)` takes an ordered list of `RemoteExecution`
+`provider`. It does not support a `worker_pool` setting, which only the
+command line reads. `Compute::new(pool)` takes an ordered list of `RemoteExecution`
 bindings instead. Results are cached per provider, so two providers never
 share a result.
 
-`run()` returns a cached result without starting a machine when one exists.
-Otherwise it sends the action to the first provider in the pool whose CPUs,
-memory, and timeout limits fit the request, and never asks a provider to run
-it on less than it requested. When no provider fits, it returns
+`run()` returns a cached result without starting a machine when one exists
+and every output it names is still stored. Otherwise it sends the action to
+the first provider in the pool whose declared CPU, memory, timeout, and
+platform limits fit the request. When no provider fits, it returns
 `Error::Unplaceable` with each provider's reason. A provider whose
 configuration is incomplete, or whose service cannot report its limits, is
 skipped with its error as the reason.
+
+Tuist and Docker report the largest machine they run, and providers that run
+on this machine are bounded by its memory budget. Other providers, including
+Bazel Remote APIs services and hosted sandboxes, do not declare a machine
+size, so they may run an action with fewer CPUs or less memory than it asked
+for. An action that asks for more than one CPU, or for a set amount of
+memory, skips those providers unless it calls
+`RemoteAction::accept_undeclared_size()`.
 
 | API | Use |
 | --- | --- |
@@ -253,8 +262,10 @@ skipped with its error as the reason.
 | `RemoteAction::input(path, digest)` | Places stored content at a path relative to the action root. |
 | `RemoteAction::output(path)` | Declares a file or directory the command produces. |
 | `RemoteAction::platform(platform)` | Runs only on providers that declare this operating system and architecture, such as `Platform::new("linux", "aarch64")`. |
-| `RemoteAction::cache_policy(policy)` | `ReadWrite` by default; `WriteOnly` always runs and stores the result; `Off` neither reads nor stores, for commands that are not reproducible. |
+| `RemoteAction::accept_undeclared_size()` | Also places a sized action on providers that do not declare their machine size. |
+| `RemoteAction::cache_policy(policy)` | `ReadWrite` by default; `WriteOnly` always runs and stores the result; `Off` always runs and stores no result, for commands that are not reproducible. Output files are still stored so you can restore them. |
 | `Compute::with_state_root(path)` | Keeps cleanup records for remote sandboxes under `path` instead of the user data directory. |
+| `Compute::with_memory_limit(bytes)` | Admits actions that run on this machine against `bytes` of memory instead of two thirds of the host's memory. |
 
 Platforms use one spelling for every provider: `linux/aarch64`,
 `linux/x86_64`, `macos/aarch64`. `arm64`, `amd64`, and `darwin` are accepted as
@@ -264,8 +275,8 @@ aliases. A Bazel Remote APIs infrastructure declares its platform through the
 names a platform is never placed on a provider that declares none, and its
 result is cached separately from the same action without one.
 
-Only successful results are stored. Every `Compute` in a process shares one
-local memory budget, and each `run()` call has its own retry budget for
+Only successful results are stored. Every `Compute` without its own memory
+limit shares one local memory budget, and each `run()` call has its own retry budget for
 infrastructure failures. Output is returned when the action finishes; it is
 not streamed while the command runs.
 
