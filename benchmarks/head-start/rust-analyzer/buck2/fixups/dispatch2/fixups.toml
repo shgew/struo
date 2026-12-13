@@ -1,0 +1,6 @@
+
+[resolver.dependencies.block2]
+narrow_to = "^0.6"
+
+[resolver.dependencies.objc2]
+narrow_to = "^0.6"

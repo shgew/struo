@@ -1,7 +1,14 @@
 'use strict'
 // Alpine heightfield, terraces and routes recovered from the mountain cut.
 const SEC=.22,ease=v=>{v=Math.max(0,Math.min(1,v));return v*v*(3-2*v)}
-const RUNS=CARD.scenes.map(s=>{
+// A "tools" card replays Struo against Cargo from a multi-tool summary.json;
+// a scene may race Struo against Cargo's medians from another scenario, such
+// as Cargo's cold build when Cargo has no shared cache.
+const RUNS=CARD.format==='tools'?CARD.scenes.map(s=>{
+ const cells=CARD.summary.cells,struo=cells[s.scenario].struo,cargo=cells[s.cargo_scenario||s.scenario].cargo
+ if(struo.n!==CARD.sample_count||cargo.n!==CARD.sample_count)throw Error('Sample count differs for '+s.scenario)
+ return{...s,cacheLabel:s.note,cargo:[cargo.median],struo:[struo.median]}
+}):CARD.scenes.map(s=>{
  const observations=CARD.cache.cache_actions.filter(r=>r.scenario===s.scenario),{hit=0,miss=0}=observations[0].actions
  if(observations.length!==CARD.sample_count||observations.some(r=>(r.actions.hit||0)!==hit||(r.actions.miss||0)!==miss))throw Error('Cache counts differ within '+s.scenario)
  return{...s,cacheLabel:`${hit}/${hit+miss} action hits`,cargo:[CARD.data[CARD.variant][s.scenario].cargo.median],struo:[CARD.data[CARD.variant][s.scenario].struo.median]}

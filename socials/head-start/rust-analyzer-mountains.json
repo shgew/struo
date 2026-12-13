@@ -1,0 +1,38 @@
+{
+  "project": "rust-analyzer",
+  "title": "rust-analyzer remote cache benchmark",
+  "format": "tools",
+  "results": "benchmarks/head-start/rust-analyzer/runs/2026-12-12-v3.1.1-same-region",
+  "output": ".amp/in/artifacts/rust-analyzer-v3.1.1-mountains",
+  "sample_count": 5,
+  "hud_kind": "remote cache benchmark",
+  "meta_lines": ["struo v3.1.1 · published", "rust-analyzer 271bcc0 · dev profile", "medians of 5 · 16 CPUs", "rustc 1.100.1"],
+  "text": {
+    "hud": "rust-analyzer · struo v3.1.1",
+    "intro": "rust-analyzer, with remote cache",
+    "sub": "fresh checkout · nothing local"
+  },
+  "scenes": [
+    {"scenario": "remote", "cargo_scenario": "cold", "title": "cold build with remote cache", "note": "2 ms remote cache vs uncached cargo", "speed": 6},
+    {"scenario": "remote-leaf", "title": "leaf edit with remote cache", "note": "uncached leaf edit · unchanged deps cached", "speed": 6}
+  ],
+  "board": {
+    "title": "fresh checkout, remote cache",
+    "subtitle": "rust-analyzer binary · dev profile · medians of 5 runs each",
+    "tools": [
+      {"id": "cargo", "label": "Cargo (no cache)"},
+      {"id": "struo", "label": "Struo (remote cache)"}
+    ],
+    "rows": [
+      {"scenario": "remote", "cargo_scenario": "cold", "label": "cold build", "detail": "fresh checkout · empty local state · cache warm for struo"},
+      {"scenario": "remote-leaf", "label": "leaf crate edit", "detail": "fresh checkout · uncached edit in rust-analyzer · unchanged deps cached"}
+    ],
+    "conditions": [
+      "rust-analyzer 271bcc0a · rustc 1.100.1 · 16 CPUs · one Linux orb · Struo v3.1.1",
+      "Struo remote cache: S3-compatible store behind a 2 ms / 5 Gbit/s proxy (same-region). Cargo has no built-in remote cache.",
+      "Cold remote seed excluded (46.2s). Every build verified with identical rust-analyzer parse output.",
+      "Routes illustrative; finish clocks are measured medians."
+    ]
+  },
+  "video": {"fps": 30, "controls_seconds": 8}
+}

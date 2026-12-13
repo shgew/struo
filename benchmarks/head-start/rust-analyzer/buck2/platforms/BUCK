@@ -1,0 +1,4 @@
+load(":defs.bzl", "platforms")
+
+# Local execution with the remote action cache, for remote-cache runs.
+platforms(name = "remote")

@@ -20,3 +20,5 @@
 /report
 /.shellspec-quick.log
 /.shellspec-failures.log
+__pycache__/
+benchmarks/head-start/rust-analyzer/runs/*/logs/

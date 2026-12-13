@@ -1,0 +1,72 @@
+{
+  "date_utc": "2026-12-12T22:37:23Z",
+  "project": {
+    "repository": "https://github.com/rust-lang/rust-analyzer",
+    "revision": "271bcc0ad9d89541511fbd9288e8a613b53bafc5",
+    "artifact": "rust-analyzer binary, dev profile"
+  },
+  "struo": {
+    "binary_sha256": "9cae237783f01efc5214409afa021a1d4dfb1f26cc934fea9ef3199eb5c9d4b5",
+    "source_revision": "6ec569352c0eb993935d5636613294aeb5b84f06",
+    "build_origin": "GitHub Release v3.1.1 (https://github.com/tuist/struo/releases/download/3.1.1/struo-3.1.1-x86_64-unknown-linux-gnu.tar.gz)",
+    "version": "struo 3.1.1"
+  },
+  "versions": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "sccache": "sccache 0.21.0",
+    "bazel": "9.3.3 (bazelisk)",
+    "rules_rust": "0.75.0",
+    "buck2": "buck2 2026-07-14-1560aca2002865cd73d7cafb22c705cfb640b2bc",
+    "subrosa": "subrosa 0.2.0 (02146cb950750e4c58e775708b0b5304ec02d020)",
+    "bazel_remote": "Incorrect Usage: flag provided but not defined: -version",
+    "redis": "Redis server v=7.0.15 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=9d5b9ad0902a17d6",
+    "node": "v22.24.0",
+    "versitygw": "Version  : 1.12.0"
+  },
+  "host": {
+    "os": "Linux-6.1.155+-x86_64-with-glibc2.39",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC",
+    "cpus": 16,
+    "memory_bytes": 33679818752
+  },
+  "parameters": {
+    "rounds": 5,
+    "scenarios": [
+      "cold",
+      "remote",
+      "remote-leaf",
+      "worktree",
+      "incremental"
+    ],
+    "tools": [
+      "cargo",
+      "cargo-ci",
+      "sccache",
+      "bazel",
+      "buck2",
+      "subrosa",
+      "subrosa-ci",
+      "struo",
+      "struo-stateful"
+    ],
+    "edits": {
+      "leaf": "crates/rust-analyzer/src/lib.rs",
+      "core": "crates/stdx/src/lib.rs"
+    },
+    "proxy": {
+      "profile": "same-region",
+      "rtt_ms": 2,
+      "mbits": 5000
+    },
+    "struo_target": "cargo_rust_analyzer_bin_rust_analyzer",
+    "remote_isolation": {
+      "checkout_path": "/home/user/bench/work/active/run/rust-analyzer",
+      "distinct_home": true,
+      "distinct_cargo_home_for_bazel_buck2_struo": true,
+      "sccache_same_cargo_home_ci": true,
+      "note": "Remote cache runs use a fixed CI-style checkout path with distinct HOME and CARGO_HOME (because rust-analyzer's crates/test-utils compiles env!(\"CARGO_MANIFEST_DIR\"), which Cargo and Struo set to the absolute path). Distinct checkout paths are measured in the worktree scenario."
+    }
+  }
+}

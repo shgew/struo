@@ -1,0 +1,3 @@
+# Cargo's dev profile in rust-analyzer sets debug = 1 for workspace and
+# registry crates; build scripts and proc macros keep Cargo's debug = false.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=1

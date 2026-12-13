@@ -1,0 +1,3 @@
+
+[resolver.dependencies.windows-sys]
+narrow_to = "^0.61"

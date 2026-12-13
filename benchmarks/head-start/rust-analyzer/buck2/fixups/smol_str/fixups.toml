@@ -1,0 +1,2 @@
+extra_srcs = ["src/gdb_smolstr_printer.py"]
+rustc_flags = ["-Copt-level=3"]

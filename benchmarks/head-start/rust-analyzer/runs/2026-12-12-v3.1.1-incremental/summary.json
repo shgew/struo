@@ -1,0 +1,200 @@
+{
+  "cells": {
+    "incremental-leaf": {
+      "cargo": {
+        "n": 5,
+        "median": 2.42,
+        "min": 2.2778,
+        "max": 2.5257,
+        "samples": [
+          2.2778,
+          2.4181,
+          2.4195,
+          2.4729,
+          2.5257
+        ],
+        "vs_cargo": 1.0
+      },
+      "sccache": {
+        "n": 5,
+        "median": 6.339,
+        "min": 6.2387,
+        "max": 6.39,
+        "samples": [
+          6.2387,
+          6.2639,
+          6.3388,
+          6.3435,
+          6.39
+        ],
+        "vs_cargo": 2.619
+      },
+      "bazel": {
+        "n": 5,
+        "median": 9.451,
+        "min": 9.3214,
+        "max": 9.5981,
+        "samples": [
+          9.3214,
+          9.4148,
+          9.4511,
+          9.4965,
+          9.5981
+        ],
+        "vs_cargo": 3.905
+      },
+      "buck2": {
+        "n": 5,
+        "median": 6.326,
+        "min": 6.2018,
+        "max": 6.7389,
+        "samples": [
+          6.2018,
+          6.2843,
+          6.3258,
+          6.3348,
+          6.7389
+        ],
+        "vs_cargo": 2.614
+      },
+      "subrosa": {
+        "n": 5,
+        "median": 2.26,
+        "min": 2.205,
+        "max": 2.3157,
+        "samples": [
+          2.205,
+          2.2351,
+          2.2599,
+          2.2838,
+          2.3157
+        ],
+        "vs_cargo": 0.934
+      },
+      "struo": {
+        "n": 5,
+        "median": 6.75,
+        "min": 6.6292,
+        "max": 6.8573,
+        "samples": [
+          6.6292,
+          6.7136,
+          6.7498,
+          6.8206,
+          6.8573
+        ],
+        "vs_cargo": 2.789
+      },
+      "struo-stateful": {
+        "n": 5,
+        "median": 3.228,
+        "min": 3.1829,
+        "max": 3.3239,
+        "samples": [
+          3.1829,
+          3.2045,
+          3.2278,
+          3.2437,
+          3.3239
+        ],
+        "vs_cargo": 1.334
+      }
+    },
+    "incremental-core": {
+      "cargo": {
+        "n": 5,
+        "median": 8.622,
+        "min": 8.5265,
+        "max": 8.672,
+        "samples": [
+          8.5265,
+          8.6176,
+          8.6222,
+          8.6481,
+          8.672
+        ],
+        "vs_cargo": 1.0
+      },
+      "sccache": {
+        "n": 5,
+        "median": 28.125,
+        "min": 28.0744,
+        "max": 28.3378,
+        "samples": [
+          28.0744,
+          28.1154,
+          28.1249,
+          28.2662,
+          28.3378
+        ],
+        "vs_cargo": 3.262
+      },
+      "bazel": {
+        "n": 5,
+        "median": 36.986,
+        "min": 36.8624,
+        "max": 37.0564,
+        "samples": [
+          36.8624,
+          36.9174,
+          36.9856,
+          37.014,
+          37.0564
+        ],
+        "vs_cargo": 4.29
+      },
+      "struo": {
+        "n": 5,
+        "median": 27.591,
+        "min": 27.2879,
+        "max": 27.8081,
+        "samples": [
+          27.2879,
+          27.2972,
+          27.5908,
+          27.7809,
+          27.8081
+        ],
+        "vs_cargo": 3.2
+      },
+      "struo-stateful": {
+        "n": 5,
+        "median": 10.694,
+        "min": 9.7147,
+        "max": 10.9525,
+        "samples": [
+          9.7147,
+          10.0731,
+          10.6939,
+          10.7458,
+          10.9525
+        ],
+        "vs_cargo": 1.24
+      }
+    }
+  },
+  "ratio_method": "tool median / Cargo median for the same scenario; remote compares against Cargo's cold median (and cargo-ci cold median in vs_cargo_ci)",
+  "validation": {
+    "builds_checked": 67,
+    "parse_outputs": [
+      "86af4a7679ae53b4c6a775c0da7ac973e516991a6bd883273fdf69dea5398f16"
+    ],
+    "versions": [
+      "rust-analyzer 0.0.0",
+      "rust-analyzer 0.0.0 (271bcc0ad9 2026-12-11)"
+    ],
+    "parse_failures": 0
+  },
+  "remote_seed_seconds": {},
+  "remote_seed_proxy_up_bytes": {},
+  "worktree_seed_seconds": {},
+  "incremental_initial_seconds": {
+    "cargo": 37.174,
+    "sccache": 33.7797,
+    "bazel": 66.3785,
+    "buck2": 41.2479,
+    "subrosa": 38.9876,
+    "struo": 41.9525,
+    "struo-stateful": 47.6165
+  }
+}

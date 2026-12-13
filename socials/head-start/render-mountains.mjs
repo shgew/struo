@@ -7,13 +7,14 @@ import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 
 const root=path.resolve(import.meta.dirname,'../..');
-const configPath='socials/head-start/helix-recovery-mountains.json';
+const configPath=process.argv.find(a=>a.startsWith('--config='))?.split('=')[1]||'socials/head-start/helix-recovery-mountains.json';
 const config=JSON.parse(fs.readFileSync(path.join(root,configPath)));
 const sourceFiles=['mountains.html','mountains-engine.js','mountains-terrain.js','mountains-flight.js','render-mountains.mjs'].map(f=>'socials/head-start/'+f);
 const assets=['web/priv/static/fonts/GeistMono-latin.woff2','web/priv/static/fonts/GeistPixel-Line.woff2','web/priv/static/images/struo-mark.webp'];
-const summaryPath=config.results+'/accepted-summary.json',checksPath=config.results+'/check.json';
+const tools=config.format==='tools',summaryPath=config.results+(tools?'/summary.json':'/accepted-summary.json'),checksPath=config.results+'/check.json';
+const evidence=tools?[summaryPath]:[summaryPath,checksPath,config.warm_controls,config.private_controls];
 if(process.argv.includes('--serve')){
- const allowed=new Set([...sourceFiles,configPath,summaryPath,checksPath,config.warm_controls,config.private_controls,...assets]);
+ const allowed=new Set([...sourceFiles,configPath,...evidence,...assets]);
  const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.json':'application/json','.woff2':'font/woff2','.webp':'image/webp'};
  http.createServer((req,res)=>{
   const file=new URL(req.url,'http://localhost').pathname.slice(1);
@@ -22,7 +23,7 @@ if(process.argv.includes('--serve')){
   fs.createReadStream(path.join(root,file)).pipe(res);
  }).listen(Number(process.env.PORT||8107),'0.0.0.0');
 }else{
- const out=path.resolve(root,'.amp/in/artifacts/helix-cache-mountains');
+ const out=path.resolve(root,config.output||'.amp/in/artifacts/helix-cache-mountains');
  fs.mkdirSync(out,{recursive:true});
  const part=process.argv.find(a=>a.startsWith('--part='))?.split('=')[1]||'0/1';
  const [index,total]=part.split('/').map(Number);
@@ -44,12 +45,13 @@ if(process.argv.includes('--serve')){
   const info=await evaluate('window.RENDER_INFO');
   const summary=JSON.parse(fs.readFileSync(path.join(root,summaryPath)));
   for(const r of info.runs)for(const tool of ['cargo','struo']){
-   assert.equal(r[tool][0],summary[config.variant][r.scenario][tool].median);
-   assert.equal(summary[config.variant][r.scenario][tool].n,config.sample_count);
+   const cell=tools?summary.cells[tool==='cargo'&&r.cargo_scenario||r.scenario][tool]:summary[config.variant][r.scenario][tool];
+   assert.equal(r[tool][0],cell.median);
+   assert.equal(cell.n,config.sample_count);
   }
   const checks=await evaluate(`(()=>{const result=[],paint=drawLand;drawLand=()=>{};try{for(const b of BLOCKS)for(const side of ['cargo','struo']){const i=PEAKS.findIndex(p=>p.run===b.i&&p.side===side),pk=PEAKS[i],end=b.go+pk.sec/b.run.speed;drawFlight(end-.00001);const before=climberAt(i).done;drawFlight(end+.00001);const after=climberAt(i).done;if(!(before<1&&after===1))throw Error('Finish boundary '+side+' '+b.i);result.push({scenario:b.run.scenario,side,seconds:pk.sec,videoFinish:end,before,after});}return result;}finally{drawLand=paint;}})()`);
   if(index===0){
-   fs.writeFileSync(path.join(out,'render-info.json'),JSON.stringify({...info,config,sourceHashes:Object.fromEntries([...sourceFiles,configPath,summaryPath,checksPath,config.warm_controls,config.private_controls,...assets].map(f=>[f,createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex')]))},null,2)+'\n');
+   fs.writeFileSync(path.join(out,'render-info.json'),JSON.stringify({...info,config,sourceHashes:Object.fromEntries([...sourceFiles,configPath,...evidence,...assets].map(f=>[f,createHash('sha256').update(fs.readFileSync(path.join(root,f))).digest('hex')]))},null,2)+'\n');
    fs.writeFileSync(path.join(out,'clock-checks.json'),JSON.stringify(checks,null,2)+'\n');
   }
   const states=[['opening',1.2],...info.blocks.flatMap((b,i)=>[[`race-${i}-mid`,b.go+.5*Math.max(info.runs[i].cargo[0],info.runs[i].struo[0])/b.speed],[`race-${i}-finish`,b.end-.7]]),['aerial',info.climbed+.7],['conditions',info.controls+2],['end-card',info.seconds-1]];

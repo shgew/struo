@@ -7,14 +7,18 @@
   html,body { margin:0; background:#000; overflow:hidden; }
   canvas { display:block; width:100vw; height:100vh; object-fit:contain; }
 </style>
-<canvas id="out" width="1920" height="1080" aria-label="Illustrative mountain replay of measured Helix fresh-checkout cache restores"></canvas>
+<canvas id="out" width="1920" height="1080" aria-label="Illustrative mountain replay of measured builds"></canvas>
 <script type="module">
   try {
     window.CARD = await (await fetch(new URLSearchParams(location.search).get('config') || 'helix-recovery-mountains.json')).json();
-    CARD.data = await (await fetch('../../' + CARD.results + '/accepted-summary.json')).json();
-    CARD.cache = await (await fetch('../../' + CARD.results + '/check.json')).json();
-    CARD.warm = await (await fetch('../../' + CARD.warm_controls)).json();
-    CARD.private = await (await fetch('../../' + CARD.private_controls)).json();
+    if (CARD.format === 'tools') {
+      CARD.summary = await (await fetch('../../' + CARD.results + '/summary.json')).json();
+    } else {
+      CARD.data = await (await fetch('../../' + CARD.results + '/accepted-summary.json')).json();
+      CARD.cache = await (await fetch('../../' + CARD.results + '/check.json')).json();
+      CARD.warm = await (await fetch('../../' + CARD.warm_controls)).json();
+      CARD.private = await (await fetch('../../' + CARD.private_controls)).json();
+    }
     for (const src of ['mountains-engine.js', 'mountains-terrain.js', 'mountains-flight.js']) {
       await new Promise((resolve,reject) => {
         const script=document.createElement('script');

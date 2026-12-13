@@ -1,0 +1,572 @@
+{
+  "cells": {
+    "cold": {
+      "cargo": {
+        "n": 5,
+        "median": 36.969,
+        "min": 36.4609,
+        "max": 37.8744,
+        "samples": [
+          36.4609,
+          36.7047,
+          36.9695,
+          37.4594,
+          37.8744
+        ],
+        "vs_cargo": 1.0,
+        "vs_cargo_ci": 1.193
+      },
+      "cargo-ci": {
+        "n": 5,
+        "median": 30.997,
+        "min": 30.6568,
+        "max": 31.7932,
+        "samples": [
+          30.6568,
+          30.9338,
+          30.997,
+          31.7392,
+          31.7932
+        ],
+        "vs_cargo": 0.838,
+        "vs_cargo_ci": 1.0
+      },
+      "sccache": {
+        "n": 5,
+        "median": 34.017,
+        "min": 33.7543,
+        "max": 34.9727,
+        "samples": [
+          33.7543,
+          33.9715,
+          34.0168,
+          34.7459,
+          34.9727
+        ],
+        "vs_cargo": 0.92,
+        "vs_cargo_ci": 1.097
+      },
+      "bazel": {
+        "n": 5,
+        "median": 66.557,
+        "min": 66.1161,
+        "max": 66.6469,
+        "samples": [
+          66.1161,
+          66.4038,
+          66.5573,
+          66.5752,
+          66.6469
+        ],
+        "vs_cargo": 1.8,
+        "vs_cargo_ci": 2.147
+      },
+      "buck2": {
+        "n": 5,
+        "median": 41.465,
+        "min": 41.1005,
+        "max": 42.2839,
+        "samples": [
+          41.1005,
+          41.4399,
+          41.465,
+          41.6141,
+          42.2839
+        ],
+        "vs_cargo": 1.122,
+        "vs_cargo_ci": 1.338
+      },
+      "subrosa": {
+        "n": 5,
+        "median": 37.855,
+        "min": 37.4797,
+        "max": 38.5035,
+        "samples": [
+          37.4797,
+          37.7864,
+          37.8555,
+          38.0531,
+          38.5035
+        ],
+        "vs_cargo": 1.024,
+        "vs_cargo_ci": 1.221
+      },
+      "subrosa-ci": {
+        "n": 5,
+        "median": 31.768,
+        "min": 31.6423,
+        "max": 32.0289,
+        "samples": [
+          31.6423,
+          31.6749,
+          31.7676,
+          31.9053,
+          32.0289
+        ],
+        "vs_cargo": 0.859,
+        "vs_cargo_ci": 1.025
+      },
+      "struo": {
+        "n": 5,
+        "median": 41.853,
+        "min": 41.2857,
+        "max": 43.0215,
+        "samples": [
+          41.2857,
+          41.4351,
+          41.8535,
+          42.6439,
+          43.0215
+        ],
+        "vs_cargo": 1.132,
+        "vs_cargo_ci": 1.35
+      },
+      "struo-stateful": {
+        "n": 5,
+        "median": 48.876,
+        "min": 47.4245,
+        "max": 49.2679,
+        "samples": [
+          47.4245,
+          48.3427,
+          48.8761,
+          49.1006,
+          49.2679
+        ],
+        "vs_cargo": 1.322,
+        "vs_cargo_ci": 1.577
+      }
+    },
+    "remote": {
+      "sccache": {
+        "n": 5,
+        "median": 5.452,
+        "min": 5.4293,
+        "max": 5.497,
+        "samples": [
+          5.4293,
+          5.4515,
+          5.4518,
+          5.464,
+          5.497
+        ],
+        "proxy_down_bytes_median": 223476507,
+        "proxy_up_bytes_median": 22428,
+        "proxy_connections_median": 6,
+        "vs_cargo": 0.147,
+        "vs_cargo_ci": 0.176
+      },
+      "bazel": {
+        "n": 5,
+        "median": 4.59,
+        "min": 4.3084,
+        "max": 4.6755,
+        "samples": [
+          4.3084,
+          4.4796,
+          4.5895,
+          4.6534,
+          4.6755
+        ],
+        "proxy_down_bytes_median": 476703206,
+        "proxy_up_bytes_median": 331317,
+        "proxy_connections_median": 1,
+        "vs_cargo": 0.124,
+        "vs_cargo_ci": 0.148
+      },
+      "buck2": {
+        "n": 5,
+        "median": 3.138,
+        "min": 2.6833,
+        "max": 3.5717,
+        "samples": [
+          2.6833,
+          3.0814,
+          3.1376,
+          3.4935,
+          3.5717
+        ],
+        "proxy_down_bytes_median": 85366258,
+        "proxy_up_bytes_median": 310825,
+        "proxy_connections_median": 4,
+        "vs_cargo": 0.085,
+        "vs_cargo_ci": 0.101
+      },
+      "struo": {
+        "n": 5,
+        "median": 1.183,
+        "min": 1.1772,
+        "max": 1.255,
+        "samples": [
+          1.1772,
+          1.1809,
+          1.1828,
+          1.2117,
+          1.255
+        ],
+        "proxy_down_bytes_median": 75538635,
+        "proxy_up_bytes_median": 277011,
+        "proxy_connections_median": 65,
+        "vs_cargo": 0.032,
+        "vs_cargo_ci": 0.038
+      }
+    },
+    "remote-leaf": {
+      "cargo": {
+        "n": 5,
+        "median": 37.11,
+        "min": 36.7445,
+        "max": 37.2346,
+        "samples": [
+          36.7445,
+          37.0595,
+          37.11,
+          37.2158,
+          37.2346
+        ],
+        "vs_cargo": 1.0,
+        "vs_cargo_ci": 1.196
+      },
+      "cargo-ci": {
+        "n": 5,
+        "median": 31.022,
+        "min": 30.8811,
+        "max": 31.3265,
+        "samples": [
+          30.8811,
+          30.9911,
+          31.0217,
+          31.1052,
+          31.3265
+        ],
+        "vs_cargo": 0.836,
+        "vs_cargo_ci": 1.0
+      },
+      "sccache": {
+        "n": 5,
+        "median": 10.423,
+        "min": 10.3698,
+        "max": 10.4452,
+        "samples": [
+          10.3698,
+          10.4116,
+          10.423,
+          10.431,
+          10.4452
+        ],
+        "proxy_down_bytes_median": 209267548,
+        "proxy_up_bytes_median": 14225735,
+        "proxy_connections_median": 6,
+        "vs_cargo": 0.281,
+        "vs_cargo_ci": 0.336
+      },
+      "bazel": {
+        "n": 5,
+        "median": 15.406,
+        "min": 15.2432,
+        "max": 15.6559,
+        "samples": [
+          15.2432,
+          15.2999,
+          15.4059,
+          15.6047,
+          15.6559
+        ],
+        "proxy_down_bytes_median": 1004443586,
+        "proxy_up_bytes_median": 588120978,
+        "proxy_connections_median": 2,
+        "vs_cargo": 0.415,
+        "vs_cargo_ci": 0.497
+      },
+      "buck2": {
+        "n": 5,
+        "median": 14.357,
+        "min": 14.0058,
+        "max": 14.497,
+        "samples": [
+          14.0058,
+          14.159,
+          14.3568,
+          14.3973,
+          14.497
+        ],
+        "proxy_down_bytes_median": 578922940,
+        "proxy_up_bytes_median": 113964803,
+        "proxy_connections_median": 4,
+        "vs_cargo": 0.387,
+        "vs_cargo_ci": 0.463
+      },
+      "struo": {
+        "n": 5,
+        "median": 9.35,
+        "min": 9.3179,
+        "max": 9.4264,
+        "samples": [
+          9.3179,
+          9.326,
+          9.3499,
+          9.4246,
+          9.4264
+        ],
+        "proxy_down_bytes_median": 306753259,
+        "proxy_up_bytes_median": 89021168,
+        "proxy_connections_median": 64,
+        "vs_cargo": 0.252,
+        "vs_cargo_ci": 0.301
+      }
+    },
+    "worktree-fresh": {
+      "cargo": {
+        "n": 5,
+        "median": 36.964,
+        "min": 36.7823,
+        "max": 37.1851,
+        "samples": [
+          36.7823,
+          36.8286,
+          36.9639,
+          37.1187,
+          37.1851
+        ],
+        "vs_cargo": 1.0
+      },
+      "subrosa": {
+        "n": 5,
+        "median": 34.269,
+        "min": 33.8306,
+        "max": 34.5894,
+        "samples": [
+          33.8306,
+          34.078,
+          34.2686,
+          34.4075,
+          34.5894
+        ],
+        "vs_cargo": 0.927
+      },
+      "struo": {
+        "n": 5,
+        "median": 13.27,
+        "min": 13.194,
+        "max": 13.3215,
+        "samples": [
+          13.194,
+          13.2112,
+          13.2702,
+          13.3019,
+          13.3215
+        ],
+        "vs_cargo": 0.359
+      }
+    },
+    "worktree-leaf": {
+      "cargo": {
+        "n": 5,
+        "median": 37.15,
+        "min": 36.8321,
+        "max": 38.569,
+        "samples": [
+          36.8321,
+          36.8944,
+          37.1497,
+          37.2978,
+          38.569
+        ],
+        "vs_cargo": 1.0
+      },
+      "subrosa": {
+        "n": 5,
+        "median": 34.291,
+        "min": 34.2099,
+        "max": 34.372,
+        "samples": [
+          34.2099,
+          34.2855,
+          34.2914,
+          34.3503,
+          34.372
+        ],
+        "vs_cargo": 0.923
+      },
+      "struo": {
+        "n": 5,
+        "median": 13.075,
+        "min": 12.9995,
+        "max": 13.0866,
+        "samples": [
+          12.9995,
+          13.0548,
+          13.075,
+          13.0853,
+          13.0866
+        ],
+        "vs_cargo": 0.352
+      }
+    },
+    "incremental-leaf": {
+      "cargo": {
+        "n": 5,
+        "median": 2.372,
+        "min": 2.2278,
+        "max": 2.5137,
+        "samples": [
+          2.2278,
+          2.3614,
+          2.3716,
+          2.4013,
+          2.5137
+        ],
+        "vs_cargo": 1.0
+      },
+      "sccache": {
+        "n": 5,
+        "median": 6.247,
+        "min": 6.1739,
+        "max": 6.3487,
+        "samples": [
+          6.1739,
+          6.2241,
+          6.2471,
+          6.2992,
+          6.3487
+        ],
+        "vs_cargo": 2.634
+      },
+      "bazel": {
+        "n": 5,
+        "median": 9.411,
+        "min": 9.3248,
+        "max": 9.5459,
+        "samples": [
+          9.3248,
+          9.352,
+          9.4105,
+          9.5042,
+          9.5459
+        ],
+        "vs_cargo": 3.968
+      },
+      "buck2": {
+        "n": 5,
+        "median": 6.299,
+        "min": 6.2543,
+        "max": 6.6783,
+        "samples": [
+          6.2543,
+          6.2637,
+          6.2991,
+          6.3498,
+          6.6783
+        ],
+        "vs_cargo": 2.656
+      },
+      "subrosa": {
+        "n": 5,
+        "median": 10.837,
+        "min": 2.2699,
+        "max": 34.058,
+        "samples": [
+          2.2699,
+          6.8536,
+          10.8373,
+          26.694,
+          34.058
+        ],
+        "vs_cargo": 4.569
+      }
+    },
+    "incremental-core": {
+      "cargo": {
+        "n": 5,
+        "median": 8.571,
+        "min": 8.4186,
+        "max": 8.7151,
+        "samples": [
+          8.4186,
+          8.5315,
+          8.5711,
+          8.5861,
+          8.7151
+        ],
+        "vs_cargo": 1.0
+      },
+      "sccache": {
+        "n": 5,
+        "median": 28.155,
+        "min": 28.1326,
+        "max": 28.2743,
+        "samples": [
+          28.1326,
+          28.1408,
+          28.1554,
+          28.2316,
+          28.2743
+        ],
+        "vs_cargo": 3.285
+      },
+      "bazel": {
+        "n": 5,
+        "median": 36.939,
+        "min": 36.7409,
+        "max": 37.0391,
+        "samples": [
+          36.7409,
+          36.8643,
+          36.9393,
+          37.0105,
+          37.0391
+        ],
+        "vs_cargo": 4.31
+      },
+      "subrosa": {
+        "n": 4,
+        "median": 31.685,
+        "min": 17.4138,
+        "max": 34.1871,
+        "samples": [
+          17.4138,
+          31.1902,
+          32.1808,
+          34.1871
+        ],
+        "vs_cargo": 3.697
+      }
+    }
+  },
+  "ratio_method": "tool median / Cargo median for the same scenario; remote compares against Cargo's cold median (and cargo-ci cold median in vs_cargo_ci)",
+  "validation": {
+    "builds_checked": 181,
+    "parse_outputs": [
+      "86af4a7679ae53b4c6a775c0da7ac973e516991a6bd883273fdf69dea5398f16"
+    ],
+    "versions": [
+      "rust-analyzer 0.0.0",
+      "rust-analyzer 0.0.0 (271bcc0ad9 2026-12-11)"
+    ],
+    "parse_failures": 0
+  },
+  "remote_seed_seconds": {
+    "sccache": 34.1035,
+    "bazel": 68.2642,
+    "buck2": 50.7818,
+    "struo": 46.1743
+  },
+  "remote_seed_proxy_up_bytes": {
+    "sccache": 223518043,
+    "bazel": 1710633071,
+    "buck2": 753247444,
+    "struo": 383079959
+  },
+  "worktree_seed_seconds": {
+    "cargo": 36.5155,
+    "subrosa": 38.9354,
+    "struo": 43.1365
+  },
+  "incremental_initial_seconds": {
+    "cargo": 37.6744,
+    "sccache": 33.9302,
+    "bazel": 66.2259,
+    "buck2": 42.2838,
+    "subrosa": 38.208
+  }
+}

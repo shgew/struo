@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-13T00:26:15.501076+00:00",
+  "project": "ripgrep",
+  "project_repo": "https://github.com/BurntSushi/ripgrep",
+  "project_tag": "14.1.1",
+  "project_commit": "4649aa9700619f94cf9c66876e9549d83420e16c",
+  "target": "rg binary (dev profile)",
+  "rounds": 5,
+  "concurrency": 5,
+  "host": {
+    "platform": "Linux-6.1.155+-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpus": 16,
+    "kernel": "6.1.155+"
+  },
+  "tools": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "subrosa": "subrosa 0.2.0 (02146cb950750e4c58e775708b0b5304ec02d020)",
+    "struo": "struo 3.1.1",
+    "struo_source_revision": "6ec569352c0eb993935d5636613294aeb5b84f06",
+    "struo_build_origin": "GitHub release 3.1.1 (struo-x86_64-unknown-linux-gnu.tar.gz)"
+  }
+}
