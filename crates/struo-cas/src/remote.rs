@@ -179,8 +179,8 @@ pub trait RemoteStore: Send + Sync + fmt::Debug + 'static {
     }
 }
 
-/// Environment variable that makes the generic remote tier read only when
-/// set to `1` or `true`. This does not control the Tuist tier.
+/// Environment variable that makes every remote cache tier read only when set
+/// to `1` or `true`.
 pub const STRUO_CACHE_READ_ONLY_ENV: &str = "STRUO_CACHE_READ_ONLY";
 
 /// Whether a remote cache may publish.

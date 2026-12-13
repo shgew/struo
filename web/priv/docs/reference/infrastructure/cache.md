@@ -196,7 +196,9 @@ for credentials, TLS, disk budgets, and restart behavior.
 
 ## Existing REAPI Transport
 
-Tuist and generic `kind = "reapi"` services share this transport. A service
+Tuist and generic `kind = "reapi"` services with a `grpc://` or `grpcs://`
+URL share this transport. A `reapi` URL with `https://` or `http://` uses the
+[Bazel layout](#bazel-layout) of the HTTP cache instead. A service
 must implement the following gRPC REAPI v2 storage services in the
 `build.bazel.remote.execution.v2` package:
 

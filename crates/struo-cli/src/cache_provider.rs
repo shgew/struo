@@ -297,6 +297,7 @@ fn build_provider(xdg: &Xdg, config: ResolvedCacheProviderConfig) -> Result<Cach
                     execution_root: service.execution_root,
                     max_concurrency: service.max_concurrency.unwrap_or(DEFAULT_REAPI_CONCURRENCY),
                     provider_name: config.provider_name.clone(),
+                    read_only: service.read_only,
                 },
             )
             .with_context(context)
@@ -399,6 +400,12 @@ fn resolve_named_provider(
                 cache,
             },
         ),
+        UserCacheProvider::Reapi(service) => {
+            ResolvedCacheProviderConfig::Reapi(struo_frontend::ResolvedReapiProviderConfig {
+                provider_name: name,
+                service,
+            })
+        }
     }
 }
 
@@ -614,6 +621,20 @@ fn remote_from_user_provider(
             account: binding_account.or(account),
             project: binding_project.or(project),
         },
+        UserCacheProvider::Reapi(config) => {
+            let mut properties = properties;
+            if !config.platform.is_empty() {
+                properties.insert("platform".into(), serde_json::json!(config.platform));
+            }
+            RemoteExecution {
+                provider: name,
+                properties,
+                executor: Some("reapi".to_string()),
+                environment: None,
+                account: binding_account,
+                project: binding_project,
+            }
+        }
         UserCacheProvider::ObjectStore(_) | UserCacheProvider::HttpCache(_) => {
             bail!("infrastructure `{name}` provides shared caching but not execution")
         }
@@ -732,6 +753,7 @@ enum UserCacheProvider {
     ObjectStore(struo_frontend::ObjectStoreCacheProviderConfig),
     HttpCache(struo_frontend::HttpCacheProviderConfig),
     Sprites(struo_frontend::SpritesProviderConfig),
+    Reapi(struo_frontend::ReapiProviderConfig),
 }
 
 fn maybe_load_user_config(xdg: &Xdg) -> Result<Option<UserConfig>> {

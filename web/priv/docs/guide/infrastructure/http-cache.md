@@ -133,9 +133,11 @@ token_env = "BUILD_CACHE_TOKEN"
 
 Struo stores each value under its SHA-256 in `cas/`, and records which value
 belongs to a Struo key in an `ac/` entry, so Struo's entries sit beside
-Bazel's own without colliding. When the service also speaks gRPC, the
-[Bazel Remote APIs provider](/guide/infrastructure/reapi) uses the same
-service and can run actions on it.
+Bazel's own without colliding. The
+[Bazel Remote APIs provider](/guide/infrastructure/reapi#bazel-http-caches)
+reaches the same servers with an `https://` URL, as Bazel's `--remote_cache`
+does, and switches to gRPC, which can also run actions, when the service
+offers it.
 
 ### Use it from CI
 

@@ -322,6 +322,7 @@ async fn generic_reapi_requests_carry_configured_metadata_without_tuist_headers(
             execution_root: None,
             max_concurrency: 4,
             provider_name: "bazel".into(),
+            read_only: false,
         },
     )
     .unwrap();
@@ -356,6 +357,7 @@ fn generic_reapi_rejects_a_relative_execution_root() {
             execution_root: Some("work".into()),
             max_concurrency: 1,
             provider_name: "bazel".into(),
+            read_only: false,
         },
     )
     .unwrap_err();

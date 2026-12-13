@@ -44,6 +44,10 @@ pub struct ReapiConfig {
     pub max_concurrency: usize,
     /// Name reported in errors and logs for this provider instance.
     pub provider_name: String,
+    /// Read the cache without publishing local results to it.
+    /// [`STRUO_CACHE_READ_ONLY_ENV`](crate::STRUO_CACHE_READ_ONLY_ENV) also
+    /// sets it. Remote execution still uploads its inputs.
+    pub read_only: bool,
 }
 
 impl ReapiConfig {
@@ -92,6 +96,7 @@ impl std::fmt::Debug for ReapiConfig {
             .field("execution_root", &self.execution_root)
             .field("max_concurrency", &self.max_concurrency)
             .field("provider_name", &self.provider_name)
+            .field("read_only", &self.read_only)
             .finish()
     }
 }

@@ -52,6 +52,7 @@ pub(super) enum UserCacheProvider {
     ObjectStore(crate::ObjectStoreCacheProviderConfig),
     HttpCache(crate::HttpCacheProviderConfig),
     Sprites(crate::SpritesProviderConfig),
+    Reapi(crate::ReapiProviderConfig),
 }
 
 pub(super) fn take_named_user_provider(

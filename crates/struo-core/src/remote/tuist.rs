@@ -176,7 +176,7 @@ async fn connect(remote: &RemoteExecution, cache: &CacheProvider) -> Result<Tuis
     let generic = Executor::from_binding(remote)? == Executor::Reapi;
     let CacheProvider::Tuist(tuist) = cache else {
         return Err(config_error(if generic {
-            "REAPI remote execution reads inputs from the service's CAS; set infrastructure.cache to the same reapi infrastructure".into()
+            "REAPI remote execution needs a grpc:// or grpcs:// service, and reads inputs from its CAS; set infrastructure.cache to the same reapi infrastructure".into()
         } else {
             "Tuist remote execution reads inputs from the project's Tuist cache; set infrastructure.cache to the same Tuist infrastructure".into()
         }));
@@ -193,7 +193,7 @@ async fn connect(remote: &RemoteExecution, cache: &CacheProvider) -> Result<Tuis
         }
         (true, None) => {
             return Err(config_error(
-                "REAPI remote execution reads inputs from the service's CAS; set infrastructure.cache to the same reapi infrastructure".into(),
+                "REAPI remote execution needs a grpc:// or grpcs:// service, and reads inputs from its CAS; set infrastructure.cache to the same reapi infrastructure".into(),
             ));
         }
         (false, Some(_)) => {

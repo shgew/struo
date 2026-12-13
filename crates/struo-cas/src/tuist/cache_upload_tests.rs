@@ -737,3 +737,43 @@ async fn publishing_many_blobs_checks_the_remote_once_and_uploads_only_missing_o
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn read_only_access_keeps_results_local_and_publishes_nothing() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (mut cache, service, server) = fixture(&temp).await;
+    cache.access = crate::RemoteAccess::ReadOnly;
+    let blob = cache.put_blob(b"read-only blob").await.unwrap();
+    let output = cache.local.put_blob(b"read-only output").await.unwrap();
+    cache.publish_local_blob(&output).await;
+    cache.publish_local_blobs(&[output]).await;
+    let action = Digest::of_bytes(b"read-only action");
+    let result = ActionResult {
+        exit_code: 0,
+        stdout: None,
+        stderr: None,
+        outputs: BTreeMap::from([("out.txt".to_string(), output)]),
+    };
+    cache.put_action_result(&action, &result).await.unwrap();
+    {
+        let state = service.0.lock().await;
+        assert!(
+            state.heads.is_empty() && state.blobs.is_empty(),
+            "blob checks or uploads"
+        );
+        assert!(
+            state.writes.is_empty() && state.actions.is_empty(),
+            "streamed or action writes"
+        );
+    }
+    assert!(cache.local.has_blob(&blob).await.unwrap());
+    assert_eq!(
+        cache.local.get_action_result(&action).await.unwrap(),
+        Some(result.clone())
+    );
+
+    cache.access = crate::RemoteAccess::ReadWrite;
+    cache.put_action_result(&action, &result).await.unwrap();
+    server.abort();
+    assert!(!service.0.lock().await.actions.is_empty());
+}

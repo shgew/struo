@@ -106,6 +106,7 @@ impl Cache {
                         execution_root: service.execution_root,
                         max_concurrency: service.max_concurrency.unwrap_or(64),
                         provider_name: config.provider_name,
+                        read_only: service.read_only,
                     },
                 )?
             }

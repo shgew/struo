@@ -78,8 +78,30 @@ impl CacheProvider {
         )?))
     }
 
-    /// Open a local store backed by a generic REAPI service.
+    /// Open a local store backed by a generic REAPI service. Like Bazel's
+    /// `--remote_cache`, an `http://` or `https://` URL selects Bazel's HTTP
+    /// cache protocol instead of gRPC.
     pub fn reapi(local_root: impl Into<PathBuf>, config: crate::ReapiConfig) -> Result<Self> {
+        let url = config.url.trim();
+        if url.starts_with("http://") || url.starts_with("https://") {
+            if !config.instance_name.is_empty() {
+                return Err(crate::Error::InvalidConfig {
+                    provider: "reapi",
+                    message: "`instance_name` needs a grpc:// or grpcs:// URL; Bazel's HTTP cache protocol has no instance names".into(),
+                });
+            }
+            let auth = if config.headers.is_empty() {
+                crate::HttpCacheAuth::None
+            } else {
+                crate::HttpCacheAuth::Headers(config.headers)
+            };
+            let http = crate::HttpCacheRemote::new(url, None, auth)?;
+            return Ok(Self::remote(
+                local_root,
+                std::sync::Arc::new(crate::BazelHttpRemote::new(http)),
+                crate::RemoteAccess::from_config(config.read_only)?,
+            ));
+        }
         Ok(Self::Tuist(TuistCache::reapi(
             Cas::open(local_root),
             config,

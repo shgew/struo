@@ -71,7 +71,7 @@ Each guide covers prerequisites, configuration, usage, and limits.
 | Provider | Shared cache | Remote execution | Environment |
 | --- | --- | --- | --- |
 | [Tuist](/guide/infrastructure/tuist) | Yes | When enabled for your account | Single-use Linux workers and macOS sandboxes; also artifacts and live reporting |
-| [Bazel Remote Execution API](/guide/infrastructure/reapi) | Yes | Yes, on services that support it | Any REAPI service, such as bazel-remote, NativeLink, BuildBuddy, or EngFlow |
+| [Bazel Remote Execution API](/guide/infrastructure/reapi) | Yes | Yes, on gRPC services that support it | Any REAPI service, such as bazel-remote, NativeLink, Kura, BuildBuddy, or EngFlow, or a Bazel HTTP cache |
 | [HTTP cache](/guide/infrastructure/http-cache) | Yes | No | Any server with `GET`, `HEAD`, and `PUT`, including Bazel HTTP caches |
 | [Object storage](/guide/infrastructure/object-storage) | Yes | No | Your S3 or Azure bucket, or a shared directory |
 

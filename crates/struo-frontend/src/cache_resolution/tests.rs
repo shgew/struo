@@ -304,6 +304,40 @@ platform = { OSFamily = "linux" }
             "{invalid}"
         );
     }
+
+    std::fs::write(
+        tmp.path().join("struo.toml"),
+        "[cache_provider]\nkind = \"reapi\"\nurl = \"https://bazel-cache.example.com\"\nread_only = true\n",
+    )
+    .unwrap();
+    let ResolvedCacheProviderConfig::Reapi(direct) =
+        resolve_cache_provider(tmp.path(), &user_config_path(tmp.path()), None).unwrap()
+    else {
+        panic!("expected a direct reapi provider");
+    };
+    assert_eq!(
+        (direct.service.url.as_str(), direct.service.read_only),
+        ("https://bazel-cache.example.com", true)
+    );
+    std::fs::write(
+        tmp.path().join("struo.toml"),
+        "[cache_provider]\nkind = \"reapi\"\nurl = \"grpc://c\"\nmax_concurrency = 0\n",
+    )
+    .unwrap();
+    assert!(resolve_cache_provider(tmp.path(), &user_config_path(tmp.path()), None).is_err());
+
+    std::fs::remove_file(tmp.path().join("struo.toml")).unwrap();
+    let user_config = write_user_config(
+        tmp.path(),
+        "[infrastructure.cache]\nname = \"team\"\n\n[infrastructures.team]\nkind = \"reapi\"\nurl = \"grpcs://remote.example.com\"\n",
+    );
+    let ResolvedCacheProviderConfig::Reapi(user) =
+        resolve_cache_provider(tmp.path(), &user_config, None).unwrap()
+    else {
+        panic!("expected a personal reapi provider");
+    };
+    assert_eq!(user.provider_name, "team");
+    assert!(!user.service.read_only);
 }
 
 #[test]

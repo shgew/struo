@@ -46,6 +46,9 @@ pub enum HttpCacheAuth {
         /// Password or token.
         password: String,
     },
+    /// Headers holding credentials, such as `authorization` or an API key
+    /// header, already read from the environment.
+    Headers(Vec<(String, String)>),
 }
 
 impl HttpCacheAuth {
@@ -94,6 +97,7 @@ impl fmt::Debug for HttpCacheAuth {
             Self::None => "None",
             Self::Bearer(_) => "Bearer(<redacted>)",
             Self::Basic { .. } => "Basic(<redacted>)",
+            Self::Headers(_) => "Headers(<redacted>)",
         })
     }
 }
@@ -208,6 +212,21 @@ impl HttpCacheRemote {
             }
             HttpCacheAuth::Basic { username, password } => {
                 request.basic_auth(username, Some(password))
+            }
+            HttpCacheAuth::Headers(headers) => {
+                let mut request = request;
+                for (name, value) in headers {
+                    let name =
+                        reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+                            misconfigured(format!("`{name}` is not a valid header name"))
+                        })?;
+                    let mut value = HeaderValue::from_str(value).map_err(|_| {
+                        misconfigured(format!("the value of `{name}` is not a valid header value"))
+                    })?;
+                    value.set_sensitive(true);
+                    request = request.header(name, value);
+                }
+                request
             }
         })
     }

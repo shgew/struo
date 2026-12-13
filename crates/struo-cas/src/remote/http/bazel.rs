@@ -337,4 +337,60 @@ mod tests {
         second.copy_blob_to_file(&output, &restored).await.unwrap();
         assert_eq!(std::fs::read(restored).unwrap(), large);
     }
+
+    #[tokio::test]
+    async fn reapi_http_urls_use_bazel_layout_with_configured_headers() {
+        let objects: Objects = Arc::new(Mutex::new(HashMap::new()));
+        let app = axum::Router::new()
+            .fallback(|state: State<Objects>, request: Request| async move {
+                if request
+                    .headers()
+                    .get("x-api-key")
+                    .is_none_or(|key| key != "k3y")
+                {
+                    return Response::builder().status(401).body(Body::empty()).unwrap();
+                }
+                handle(state, request).await
+            })
+            .with_state(Arc::clone(&objects));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let config = |instance_name: &str| crate::ReapiConfig {
+            url: format!("http://{address}/cache"),
+            instance_name: instance_name.into(),
+            headers: vec![("x-api-key".into(), "k3y".into())],
+            execution_root: None,
+            max_concurrency: 1,
+            provider_name: "bazel".into(),
+            read_only: false,
+        };
+        let error =
+            CacheProvider::reapi(TempDir::new().unwrap().path(), config("main")).unwrap_err();
+        assert!(error.to_string().contains("instance_name"), "{error}");
+
+        let (first_root, second_root) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let first = CacheProvider::reapi(first_root.path(), config("")).unwrap();
+        let output = first.put_blob(b"bazel http output").await.unwrap();
+        let action = Digest::of_bytes(b"bazel http action");
+        let result = ActionResult {
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+            outputs: [("out".to_string(), output)].into_iter().collect(),
+        };
+        first.put_action_result(&action, &result).await.unwrap();
+        let paths: Vec<String> = objects.lock().unwrap().keys().cloned().collect();
+        assert!(!paths.is_empty());
+        assert!(
+            paths
+                .iter()
+                .all(|path| path.starts_with("/cache/ac/") || path.starts_with("/cache/cas/")),
+            "{paths:?}"
+        );
+
+        let second = CacheProvider::reapi(second_root.path(), config("")).unwrap();
+        let hit = second.lookup_action_result(&action).await.unwrap().unwrap();
+        assert_eq!(hit.result, result);
+    }
 }

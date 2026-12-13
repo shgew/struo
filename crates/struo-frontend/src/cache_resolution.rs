@@ -106,6 +106,12 @@ fn resolve_provider_config(
                 cache,
             },
         )),
+        CacheProviderConfig::Reapi(service) => Ok(ResolvedCacheProviderConfig::Reapi(
+            ResolvedReapiProviderConfig {
+                provider_name: "reapi".to_string(),
+                service,
+            },
+        )),
         CacheProviderConfig::Named(binding) => {
             if let Some(provider) = workspace_providers.get(&binding.name) {
                 return resolve_named_workspace_provider(binding, provider.clone());
@@ -181,6 +187,12 @@ fn resolve_named_provider(
             ResolvedCacheProviderConfig::HttpCache(ResolvedHttpCacheProviderConfig {
                 provider_name: name,
                 cache,
+            })
+        }
+        UserCacheProvider::Reapi(service) => {
+            ResolvedCacheProviderConfig::Reapi(ResolvedReapiProviderConfig {
+                provider_name: name,
+                service,
             })
         }
     }

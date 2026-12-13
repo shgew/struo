@@ -14,6 +14,7 @@ pub enum CacheProviderConfig {
     Tuist(TuistCacheProviderConfig),
     ObjectStore(ObjectStoreCacheProviderConfig),
     HttpCache(HttpCacheProviderConfig),
+    Reapi(ReapiProviderConfig),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -111,6 +112,8 @@ pub enum HttpCacheLayout {
 #[serde(deny_unknown_fields)]
 pub struct ReapiProviderConfig {
     /// gRPC endpoint: `grpcs://host[:port]` with TLS, `grpc://` without.
+    /// `https://` or `http://` selects Bazel's HTTP cache protocol instead,
+    /// which caches but cannot run actions.
     pub url: String,
     /// REAPI instance name the service partitions entries by.
     #[serde(default)]
@@ -133,6 +136,9 @@ pub struct ReapiProviderConfig {
     /// Remote actions submitted at once.
     #[serde(default)]
     pub max_concurrency: Option<usize>,
+    /// Read the cache without publishing local results to it.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,6 +320,7 @@ pub(crate) enum DirectCacheProviderToml {
     },
     ObjectStore(ObjectStoreCacheProviderConfig),
     HttpCache(HttpCacheProviderConfig),
+    Reapi(ReapiProviderConfig),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -408,6 +415,9 @@ impl CacheProviderToml {
             Self::Direct(DirectCacheProviderToml::HttpCache(config)) => {
                 Ok(CacheProviderConfig::HttpCache(config))
             }
+            Self::Direct(DirectCacheProviderToml::Reapi(config)) => Ok(CacheProviderConfig::Reapi(
+                validated_reapi(display_name, "cache_provider", config)?,
+            )),
         }
     }
 }
@@ -589,21 +599,30 @@ impl InfrastructureProviderToml {
             }),
             Self::ObjectStore(config) => InfrastructureProviderConfig::ObjectStore(config),
             Self::HttpCache(config) => InfrastructureProviderConfig::HttpCache(config),
-            Self::Reapi(mut config) => {
-                config.url =
-                    required_value(display_name, provider_name, "reapi", "url", &config.url)?;
-                if config.max_concurrency == Some(0) {
-                    return Err(Error::Eval {
-                        path: display_name.to_string(),
-                        message: format!(
-                            "reapi infrastructure `{provider_name}` max_concurrency must be at least 1"
-                        ),
-                    });
-                }
-                InfrastructureProviderConfig::Reapi(config)
-            }
+            Self::Reapi(config) => InfrastructureProviderConfig::Reapi(validated_reapi(
+                display_name,
+                provider_name,
+                config,
+            )?),
         })
     }
+}
+
+fn validated_reapi(
+    display_name: &str,
+    provider_name: &str,
+    mut config: ReapiProviderConfig,
+) -> Result<ReapiProviderConfig> {
+    config.url = required_value(display_name, provider_name, "reapi", "url", &config.url)?;
+    if config.max_concurrency == Some(0) {
+        return Err(Error::Eval {
+            path: display_name.to_string(),
+            message: format!(
+                "reapi infrastructure `{provider_name}` max_concurrency must be at least 1"
+            ),
+        });
+    }
+    Ok(config)
 }
 
 fn required_value(

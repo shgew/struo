@@ -127,6 +127,9 @@ pub struct TuistCache {
     /// Set for a generic REAPI service, which replaces Tuist's endpoint
     /// discovery, login, and execution capabilities with static configuration.
     generic: Option<Arc<ReapiConfig>>,
+    /// Whether local results are published. Execution inputs are uploaded
+    /// either way, since the service cannot run an action without them.
+    access: crate::RemoteAccess,
 }
 
 pub use execution::{Executed, TuistExecution, DEFAULT_EXECUTION_TIMEOUT};
@@ -188,6 +191,7 @@ impl TuistCache {
             execution_cache: Arc::default(),
             refreshed_token: Arc::default(),
             generic: None,
+            access: crate::RemoteAccess::from_config(false)?,
         })
     }
 
@@ -216,6 +220,7 @@ impl TuistCache {
             provider_name: config.provider_name.clone(),
         };
         let auth = TuistAuth::new(local.root(), &tuist);
+        let access = crate::RemoteAccess::from_config(config.read_only)?;
         Ok(Self {
             local,
             client: Arc::default(),
@@ -236,6 +241,7 @@ impl TuistCache {
             execution_cache: Arc::default(),
             refreshed_token: Arc::default(),
             generic: Some(Arc::new(config)),
+            access,
         })
     }
 
@@ -334,6 +340,9 @@ impl TuistCache {
     /// Mirror a blob the local tier already holds, streaming it. Best effort,
     /// like every remote write.
     pub(crate) async fn publish_local_blob(&self, digest: &Digest) {
+        if self.access == crate::RemoteAccess::ReadOnly {
+            return;
+        }
         if let Err(error) = self.upload_local_blob(Some(digest), "put blob").await {
             tracing::warn!(
                 blob_digest = %digest,
@@ -347,6 +356,9 @@ impl TuistCache {
     /// asks the remote which it lacks, instead of one per blob, and the
     /// mappings and uploads that follow run concurrently. Best effort.
     pub(crate) async fn publish_local_blobs(&self, digests: &[Digest]) {
+        if self.access == crate::RemoteAccess::ReadOnly {
+            return;
+        }
         let mut seen = std::collections::HashSet::new();
         let unique = digests
             .iter()
@@ -483,6 +495,9 @@ impl TuistCache {
 
     pub async fn put_blob(&self, bytes: &[u8]) -> Result<Digest> {
         let digest = self.local.put_blob(bytes).await?;
+        if self.access == crate::RemoteAccess::ReadOnly {
+            return Ok(digest);
+        }
         if let Err(error) = self.put_blob_remote(&digest, bytes).await {
             tracing::warn!(
                 blob_digest = %digest,
@@ -556,6 +571,9 @@ impl TuistCache {
 
     pub async fn put_action_result(&self, action: &Digest, result: &ActionResult) -> Result<()> {
         self.local.put_action_result(action, result).await?;
+        if self.access == crate::RemoteAccess::ReadOnly {
+            return Ok(());
+        }
         if let Err(error) = self.put_action_result_remote(action, result).await {
             tracing::warn!(
                 action_digest = %action,
