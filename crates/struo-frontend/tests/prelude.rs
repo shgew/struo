@@ -18237,7 +18237,7 @@ result = repr(_apple_framework_impl(ctx)["framework_files"])
         )));
         assert_eq!(catalog.outputs, [assets.clone(), partial.clone()]);
         assert_eq!(merge.inputs.iter().collect::<Vec<_>>(), [&base, &partial]);
-        assert_eq!(merge.outputs, [info.clone()]);
+        assert_eq!(merge.outputs, std::slice::from_ref(&info));
         assert!(sign.inputs.iter().any(|input| input == &info));
         assert!(sign.inputs.iter().any(|input| input == &assets));
         assert!(!sign.inputs.iter().any(|input| input == &partial));
