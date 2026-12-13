@@ -52,6 +52,10 @@ pub(crate) struct PreparedCommand<'a> {
     pub redirect: crate::local::Redirect<'a>,
     pub timeout_ms: Option<u64>,
     pub success_exit_codes: &'a [i32],
+    /// Directory for state that must outlive this action, such as the
+    /// cleanup journal for paid sandboxes and retained worker pools. `None`
+    /// keeps that state under the workspace root.
+    pub state_root: Option<&'a Path>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -63,6 +67,11 @@ pub(super) struct PhasePermit {
 impl PreparedCommand<'_> {
     pub fn accepts_exit_code(&self, exit_code: i32) -> bool {
         self.success_exit_codes.contains(&exit_code)
+    }
+
+    /// Where durable executor state lives when inputs stage in `workspace_root`.
+    pub fn state_root<'b>(&'b self, workspace_root: &'b Path) -> &'b Path {
+        self.state_root.unwrap_or(workspace_root)
     }
 }
 

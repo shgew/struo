@@ -46,7 +46,7 @@ pub(super) async fn execute_with_client(
             ),
         ))
         .await?;
-    let journal = Journal::new(workspace_root);
+    let journal = Journal::new(command.state_root(workspace_root));
     deadline
         .within(phase::run("boat", "reconcile", async {
             Ok(lifecycle::reconcile(&journal, &client, Budget::default()).await)

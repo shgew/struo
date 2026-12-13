@@ -179,6 +179,7 @@ pub(super) async fn run(
         .execute(
             "test",
             &PreparedCommand {
+                state_root: None,
                 argv: &argv,
                 env: &env,
                 inputs: &inputs,

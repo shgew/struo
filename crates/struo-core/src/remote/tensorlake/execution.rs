@@ -42,7 +42,7 @@ pub(super) async fn execute_with_client(
             command.lease.as_ref(),
         ))
         .await?;
-    let journal = Journal::new(workspace);
+    let journal = Journal::new(command.state_root(workspace));
     deadline
         .within(async { Ok(lifecycle::reconcile(&journal, &client, Budget::default()).await) })
         .await?;

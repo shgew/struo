@@ -66,6 +66,7 @@ async fn final_executable_receives_literal_arguments_and_selected_ifs_and_pwd() 
     ];
     argv.extend(literal_args.iter().map(|arg| (*arg).to_owned()));
     let command = PreparedCommand {
+        state_root: None,
         lease: None,
         argv: &argv,
         env: &env,

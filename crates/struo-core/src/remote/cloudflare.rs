@@ -77,7 +77,7 @@ async fn execute(
         }
         None => None,
     };
-    let journal = lifecycle::Journal::new(workspace);
+    let journal = lifecycle::Journal::new(command.state_root(workspace));
     deadline
         .within(async {
             lifecycle::reconcile(&journal, &client, lifecycle::Budget::default()).await;

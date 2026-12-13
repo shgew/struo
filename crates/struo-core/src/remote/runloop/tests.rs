@@ -59,6 +59,7 @@ async fn run(
     Box::pin(execute_with_client(
         &RemoteExecution::provider("runloop"),
         PreparedCommand {
+            state_root: None,
             lease,
             argv: &argv,
             env: &env,

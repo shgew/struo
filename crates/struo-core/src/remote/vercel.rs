@@ -66,7 +66,7 @@ async fn execute(
     if let Some(capture) = &capture_phase {
         deadline.within(capture.reserve_upfront()).await?;
     }
-    let journal = super::lifecycle::Journal::new(workspace);
+    let journal = super::lifecycle::Journal::new(command.state_root(workspace));
     deadline
         .within(async {
             super::lifecycle::reconcile(&journal, &client, super::lifecycle::Budget::default())

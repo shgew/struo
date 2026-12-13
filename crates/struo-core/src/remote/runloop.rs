@@ -72,7 +72,7 @@ async fn execute_with_client(
     } else {
         None
     };
-    let journal = super::lifecycle::Journal::new(workspace_root);
+    let journal = super::lifecycle::Journal::new(command.state_root(workspace_root));
     deadline
         .within(async {
             client.reconcile(&journal).await;

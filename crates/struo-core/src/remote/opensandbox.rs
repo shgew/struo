@@ -80,7 +80,7 @@ async fn execute_with_client(
             ),
         ))
         .await?;
-    let journal = super::lifecycle::Journal::new(workspace);
+    let journal = super::lifecycle::Journal::new(command.state_root(workspace));
     deadline
         .within(super::phase::run(PROVIDER, "reconcile", async {
             Ok(

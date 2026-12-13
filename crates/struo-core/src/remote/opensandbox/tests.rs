@@ -47,6 +47,7 @@ async fn run(
     Box::pin(execute_with_client(
         &binding(),
         PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,

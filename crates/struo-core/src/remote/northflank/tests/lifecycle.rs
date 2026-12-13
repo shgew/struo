@@ -22,6 +22,7 @@ async fn execute(
     let resources = ResourceRequest::default();
     let cache = CacheProvider::open_local(workspace.join("cache"));
     let command = PreparedCommand {
+        state_root: None,
         lease,
         argv: &argv,
         env: &env,

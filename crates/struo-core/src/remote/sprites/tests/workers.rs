@@ -37,6 +37,7 @@ async fn run(
         pool,
         spec,
         PreparedCommand {
+            state_root: None,
             argv: &["node".into(), "app.js".into()],
             env: &BTreeMap::new(),
             inputs: &[],
@@ -200,6 +201,7 @@ async fn cancellation_holds_worker_and_admission_until_checkpoint_restoration() 
         &pool,
         spec(),
         PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             inputs: &[],

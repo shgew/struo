@@ -772,6 +772,7 @@ async fn execute_command(
                 executor,
                 remote.as_deref().expect("remote executor has a binding"),
                 remote::PreparedCommand {
+                    state_root: None,
                     lease: lease.clone(),
                     argv,
                     env,

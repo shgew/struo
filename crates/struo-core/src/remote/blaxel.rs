@@ -78,7 +78,7 @@ async fn execute_with_client(
             }
         })
         .await?;
-    let journal = super::lifecycle::Journal::new(workspace_root);
+    let journal = super::lifecycle::Journal::new(command.state_root(workspace_root));
     deadline
         .within(super::phase::run("blaxel", "reconcile", async {
             Ok(client.reconcile(&journal).await)

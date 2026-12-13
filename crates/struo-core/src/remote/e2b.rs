@@ -83,7 +83,7 @@ async fn execute_budgeted(
             prepare(&command, workspace_root, client.limits),
         ))
         .await?;
-    let journal = super::lifecycle::Journal::new(workspace_root);
+    let journal = super::lifecycle::Journal::new(command.state_root(workspace_root));
     // Repairing earlier runs is part of this action's bounded work; a
     // cancelled pass leaves its durable records for the next run.
     deadline
@@ -410,6 +410,7 @@ mod lifecycle_tests {
         let outputs = vec![WorkspacePath::try_from("reports").unwrap()];
         let cwd = "reports/nested".parse().unwrap();
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: Some(&cwd),
@@ -480,6 +481,7 @@ mod lifecycle_tests {
         let env = BTreeMap::new();
         let resources = ResourceRequest::default();
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,
@@ -528,11 +530,22 @@ mod lifecycle_tests {
         lease: Option<ExecutionPermit>,
         timeout_ms: Option<u64>,
     ) -> Result<ActionResult> {
+        execute_true_with_state(url, workspace, None, lease, timeout_ms).await
+    }
+
+    async fn execute_true_with_state(
+        url: String,
+        workspace: &Path,
+        state_root: Option<&Path>,
+        lease: Option<ExecutionPermit>,
+        timeout_ms: Option<u64>,
+    ) -> Result<ActionResult> {
         let cache = CacheProvider::open_local(workspace.join("cache"));
         let argv = vec!["true".to_string()];
         let env = BTreeMap::new();
         let resources = ResourceRequest::default();
         let command = PreparedCommand {
+            state_root,
             argv: &argv,
             env: &env,
             cwd: None,
@@ -806,6 +819,43 @@ mod lifecycle_tests {
             requests.iter().all(|request| request.method == "GET"),
             "a sandbox was created after the budget was spent"
         );
+    }
+
+    #[tokio::test]
+    async fn reconciles_sandboxes_journaled_under_a_separate_state_root() {
+        let workspace = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let journal = super::super::lifecycle::Journal::new(state.path());
+        super::super::lifecycle::tests::intent(&journal);
+        let (listing, mut listing_hold) = Response::json("[]").held();
+        let (url, server) = test_server::spawn(vec![listing]).await;
+        let probe = Client::new(Config::for_test(url.clone(), url.clone())).unwrap();
+        super::super::lifecycle::tests::rescope(
+            state.path(),
+            "e2b",
+            &probe.scope(),
+            &probe.credential(),
+        );
+        let mut execution = Box::pin(execute_true_with_state(
+            url,
+            workspace.path(),
+            Some(state.path()),
+            None,
+            Some(testing::BUDGET_MS),
+        ));
+
+        reach(&mut execution, &mut listing_hold).await;
+        testing::spend_budget().await;
+        let result = test_server::assert_ready(execution).await;
+        drop(listing_hold.release);
+
+        assert!(matches!(result, Err(Error::Timeout(_))), "{result:?}");
+        let requests = test_server::assert_ready(server).await.unwrap();
+        assert!(
+            requests.iter().all(|request| request.method == "GET"),
+            "the journal under the state root was not reconciled first"
+        );
+        assert!(!workspace.path().join(".struo").exists());
     }
 
     fn process_response(exit_code: i32) -> Vec<u8> {

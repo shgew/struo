@@ -32,6 +32,7 @@ async fn uploads_declared_node_modules_and_restores_outputs_and_separate_capture
     let env = BTreeMap::from([("MODE".into(), "test".into())]);
     let resources = ResourceRequest::default();
     let command = PreparedCommand {
+        state_root: None,
         argv: &argv,
         env: &env,
         cwd: None,
@@ -111,6 +112,7 @@ async fn uncertain_provisioning_retains_durable_intent() {
     let env = BTreeMap::new();
     let resources = ResourceRequest::default();
     let command = PreparedCommand {
+        state_root: None,
         argv: &argv,
         env: &env,
         cwd: None,
@@ -235,6 +237,7 @@ async fn missing_exit_code_fails_instead_of_publishing_a_success() {
     let env = BTreeMap::new();
     let resources = ResourceRequest::default();
     let command = PreparedCommand {
+        state_root: None,
         argv: &argv,
         env: &env,
         cwd: None,
@@ -288,6 +291,7 @@ async fn capture_capacity_is_reserved_before_provisioning() {
         let env = BTreeMap::new();
         let request = ResourceRequest::default();
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,
@@ -369,6 +373,7 @@ async fn captures_use_their_own_budget_and_share_one_byte_limit() {
         let argv = vec!["true".into()];
         let env = BTreeMap::new();
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,

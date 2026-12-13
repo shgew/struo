@@ -79,7 +79,7 @@ pub(super) async fn execute_with_client(
     if let Some(capture) = &capture {
         deadline.within(capture.reserve_upfront()).await?;
     }
-    let journal = Journal::new(workspace_root);
+    let journal = Journal::new(command.state_root(workspace_root));
     deadline
         .within(async { Ok(lifecycle::reconcile(&journal, &client, Budget::default()).await) })
         .await?;

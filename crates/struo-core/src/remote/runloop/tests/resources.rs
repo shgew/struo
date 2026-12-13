@@ -100,6 +100,7 @@ async fn capture_uses_reserved_allowance_independently_of_archive_and_transfer_l
         let cache = CacheProvider::open_local(workspace.path().join("cache"));
         let request = ResourceRequest::default();
         let command = PreparedCommand {
+            state_root: None,
             lease: Some(lease),
             argv: &["true".into()],
             env: &BTreeMap::new(),

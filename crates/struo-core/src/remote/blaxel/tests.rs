@@ -60,6 +60,7 @@ async fn run(
     execute_with_client(
         &RemoteExecution::provider("blaxel"),
         PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: Some(&cwd),
@@ -257,7 +258,9 @@ async fn lost_create_response_recovers_only_exact_owned_names() {
 async fn uncertain_creation_is_not_retried_and_keeps_the_journal() {
     let (url, server) = server::spawn(vec![Response::empty(500)]).await;
     let workspace = workspace();
-    assert!(run(url, workspace.path(), None, None).await.is_err());
+    assert!(Box::pin(run(url, workspace.path(), None, None))
+        .await
+        .is_err());
     assert_eq!(test_server::assert_ready(server).await.unwrap().len(), 1);
     assert_eq!(records(workspace.path())[0]["phase"], "intent");
 }

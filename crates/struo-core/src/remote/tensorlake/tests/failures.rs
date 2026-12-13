@@ -120,6 +120,7 @@ async fn stdout_and_stderr_share_one_capture_limit() {
     let workspace = tempfile::tempdir().unwrap();
     let resources = ResourceRequest::default();
     let command = PreparedCommand {
+        state_root: None,
         lease: None,
         argv: &["true".into()],
         env: &BTreeMap::new(),

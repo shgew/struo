@@ -63,6 +63,7 @@ async fn final_executable_receives_literal_argv_environment_and_binary_capture()
             metadata: BTreeMap::new(),
         },
         &PreparedCommand {
+            state_root: None,
             lease: None,
             argv: &argv,
             env: &env,

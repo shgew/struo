@@ -40,7 +40,9 @@ async fn failed_deletion_keeps_the_owned_record_for_recovery() {
     ])
     .await;
     let workspace = workspace();
-    assert!(run(url, workspace.path(), None, None).await.is_err());
+    assert!(Box::pin(run(url, workspace.path(), None, None))
+        .await
+        .is_err());
     let requests = test_server::assert_ready(server).await.unwrap();
     assert_eq!(requests[2].method, "DELETE");
     assert_eq!(records(workspace.path())[0]["phase"], "created");
@@ -57,6 +59,7 @@ async fn captures_enforce_one_combined_limit() {
     let env = BTreeMap::new();
     let resources = ResourceRequest::default();
     let command = PreparedCommand {
+        state_root: None,
         argv: &argv,
         env: &env,
         cwd: None,

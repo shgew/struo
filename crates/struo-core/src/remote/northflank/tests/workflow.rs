@@ -147,6 +147,7 @@ async fn declared_dependencies_outputs_capture_and_cleanup_use_the_real_adapter(
     let quota = test_server::single_remote_quota();
     let lease = quota.acquire(Executor::Northflank, &resources).await;
     let command = PreparedCommand {
+        state_root: None,
         lease: Some(lease),
         argv: &argv,
         env: &env,

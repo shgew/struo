@@ -360,6 +360,7 @@ async fn transfers_declared_dependencies_and_outputs_and_preserves_streams_and_e
         let resources = ResourceRequest::default();
         let result = execute_with_client(
             PreparedCommand {
+                state_root: None,
                 argv: &argv,
                 env: &env,
                 inputs: &inputs,
@@ -470,6 +471,7 @@ async fn transfer_failure_and_missing_exit_still_delete_owned_sprite() {
         let resources = ResourceRequest::default();
         let error = execute_with_client(
             PreparedCommand {
+                state_root: None,
                 argv: &argv,
                 env: &BTreeMap::new(),
                 inputs: &[],
@@ -562,6 +564,7 @@ async fn cancelled_execution_holds_admission_until_delete_finishes() {
     let request = ResourceRequest::default();
     let mut execution = Box::pin(execute_with_client(
         PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             inputs: &[],

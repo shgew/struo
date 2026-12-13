@@ -25,11 +25,12 @@ pub(super) async fn execute(
         .lease
         .as_ref()
         .map_or_else(crate::RemoteIoLimits::default, ExecutionPermit::io_limits);
-    let canonical = workspace
+    let state_root = command.state_root(workspace);
+    let canonical = state_root
         .canonicalize()
         .map_err(|source| crate::Error::FileAction {
             action: "worker_pool_workspace",
-            path: workspace.display().to_string(),
+            path: state_root.display().to_string(),
             source,
         })?;
     let scope = serde_json::to_vec(&(client.scope(), client.credential(), canonical)).unwrap();

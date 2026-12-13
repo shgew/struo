@@ -97,6 +97,7 @@ async fn run(
         client,
         &RemoteExecution::provider("vercel"),
         PreparedCommand {
+            state_root: None,
             lease,
             argv: &argv,
             env: &env,

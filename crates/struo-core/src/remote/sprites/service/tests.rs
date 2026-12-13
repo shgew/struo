@@ -52,6 +52,7 @@ async fn adapter_transfers_real_blobs_and_reuses_an_isolated_native_worker() {
     let resources = ResourceRequest::new(1, 1024 * 1024);
     for _ in 0..2 {
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             inputs: &inputs,

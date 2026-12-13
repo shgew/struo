@@ -43,6 +43,7 @@ async fn execute(
     execute_with_client(
         &remote,
         PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: Some(&cwd),

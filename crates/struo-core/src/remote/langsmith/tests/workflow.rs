@@ -41,6 +41,7 @@ async fn run_argv(
     Box::pin(execute_with_client(
         &remote,
         PreparedCommand {
+            state_root: None,
             lease,
             argv,
             env: &env,

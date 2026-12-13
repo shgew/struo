@@ -88,7 +88,7 @@ async fn execute_budgeted(
             ),
         ))
         .await?;
-    let journal = super::lifecycle::Journal::new(workspace_root);
+    let journal = super::lifecycle::Journal::new(command.state_root(workspace_root));
     // Repairing earlier runs is part of this action's bounded work; a
     // cancelled pass leaves its durable records for the next run.
     deadline
@@ -343,6 +343,7 @@ mod lifecycle_tests {
         let resources = ResourceRequest::default();
         let outputs = vec![WorkspacePath::try_from("reports").unwrap()];
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,
@@ -394,6 +395,7 @@ mod lifecycle_tests {
         let env = BTreeMap::new();
         let resources = ResourceRequest::default();
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,
@@ -447,6 +449,7 @@ mod lifecycle_tests {
         let env = BTreeMap::new();
         let resources = ResourceRequest::default();
         let command = PreparedCommand {
+            state_root: None,
             argv: &argv,
             env: &env,
             cwd: None,

@@ -1,6 +1,6 @@
 //! Durable ownership of hosted sandboxes.
 //!
-//! Every create is journaled under the workspace's `.struo/executors` runtime
+//! Every create is journaled under the state root's `.struo/executors` runtime
 //! state before its request is sent and tagged with a unique operation marker
 //! in provider metadata. The provider id is journaled as soon as it is known,
 //! and the record is removed only after a confirmed deletion. Records left by

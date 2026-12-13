@@ -194,6 +194,7 @@ async fn binary_captures_share_one_download_budget() {
     let env = BTreeMap::new();
     let resources = ResourceRequest::default();
     let command = PreparedCommand {
+        state_root: None,
         lease: None,
         argv: &argv,
         env: &env,

@@ -48,6 +48,7 @@ async fn run(
     Box::pin(execute_with_client(
         &remote,
         PreparedCommand {
+            state_root: None,
             lease,
             argv: &argv,
             env: &env,
@@ -357,6 +358,7 @@ async fn replay_captured_action(
         &client(url),
         &sandbox,
         &PreparedCommand {
+            state_root: None,
             lease: None,
             argv,
             env,

@@ -13,6 +13,7 @@ async fn capture(
         client,
         &sandbox(),
         &PreparedCommand {
+            state_root: None,
             argv,
             env,
             cwd: None,

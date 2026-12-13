@@ -59,7 +59,7 @@ async fn execute_with_client(
         .as_deref()
         .ok_or_else(|| process::error("an explicit Docker image is required"))?;
     deadline.within(client.verify_image(image)).await?;
-    let journal = Journal::new(workspace);
+    let journal = Journal::new(command.state_root(workspace));
     deadline
         .within(async {
             reconcile(&journal, &client, Budget::default()).await;
