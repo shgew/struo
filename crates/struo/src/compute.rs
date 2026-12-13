@@ -343,6 +343,8 @@ impl Compute {
             path: scratch_parent.clone(),
             source,
         })?;
+        let stale = scratch_parent.clone();
+        let _ = tokio::task::spawn_blocking(move || remove_stale_scratch(&stale)).await;
         let scratch =
             tempfile::tempdir_in(&scratch_parent).map_err(|source| struo_cas::Error::Io {
                 path: scratch_parent.clone(),
@@ -377,12 +379,33 @@ impl Compute {
             }
             CachePolicy::Off => (runner.run_fresh(action, false).await?, false),
         };
+        tokio::task::spawn_blocking(move || drop(scratch));
         Ok(Run {
             action_digest,
             placement,
             cached,
             result,
         })
+    }
+}
+
+/// Scratch directories a crashed or cancelled run left behind. A day is far
+/// longer than any run, so a directory that old is not in use.
+fn remove_stale_scratch(parent: &Path) {
+    const STALE: Duration = Duration::from_hours(24);
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > STALE);
+        if old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 

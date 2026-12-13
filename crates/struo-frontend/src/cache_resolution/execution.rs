@@ -322,3 +322,69 @@ fn error(path: &Path, kind: CacheProviderError) -> Error {
         kind,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn user_config(root: &Path, body: &str) -> std::path::PathBuf {
+        let path = root.join("config.toml");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn explicit_beats_workspace_beats_user_beats_default() {
+        let tmp = TempDir::new().unwrap();
+        let workspace = tmp.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let user = user_config(
+            tmp.path(),
+            "[infrastructure.execution]\nprovider = \"e2b\"\n",
+        );
+        let missing_user = tmp.path().join("missing.toml");
+
+        assert_eq!(
+            resolve_execution_provider(&workspace, &missing_user, None).unwrap(),
+            RemoteExecution::provider(DEFAULT_EXECUTION_PROVIDER)
+        );
+        assert_eq!(
+            resolve_execution_provider(&workspace, &user, None)
+                .unwrap()
+                .provider,
+            "e2b"
+        );
+        std::fs::write(
+            workspace.join("struo.toml"),
+            "[infrastructure.execution]\nprovider = \"docker\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_execution_provider(&workspace, &user, None)
+                .unwrap()
+                .provider,
+            "docker"
+        );
+        assert_eq!(
+            resolve_execution_provider(&workspace, &user, Some(" daytona "))
+                .unwrap()
+                .provider,
+            "daytona"
+        );
+    }
+
+    #[test]
+    fn environment_fills_only_unset_fields() {
+        let mut binding = RemoteExecution::provider("vercel");
+        binding.project = Some("configured".into());
+        let bound = bind_execution_environment(binding, |name| match name {
+            "VERCEL_TEAM_ID" => Some("team".into()),
+            "VERCEL_PROJECT_ID" => Some("from-env".into()),
+            _ => None,
+        });
+        assert_eq!(bound.account.as_deref(), Some("team"));
+        assert_eq!(bound.project.as_deref(), Some("configured"));
+    }
+}

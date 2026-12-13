@@ -71,11 +71,8 @@ fn resolve_execution_unresolved(
     xdg: &Xdg,
     explicit_provider: Option<&str>,
 ) -> Result<RemoteExecution> {
-    Ok(struo_frontend::resolve_execution_provider(
-        workspace,
-        &user_config_path(xdg),
-        explicit_provider,
-    )?)
+    struo_frontend::resolve_execution_provider(workspace, &user_config_path(xdg), explicit_provider)
+        .context("resolving the execution provider")
 }
 
 pub(crate) fn resolve_auth_provider(

@@ -283,3 +283,57 @@ async fn never_places_a_sized_request_on_a_provider_of_unknown_size() {
         "{rejections:?}"
     );
 }
+
+#[tokio::test]
+async fn write_only_runs_again_and_refreshes_the_cache() {
+    let fixture = Fixture::new();
+    let compute = fixture.compute([provider("here", "local")]);
+    let write_only = |action: RemoteAction| action.cache_policy(CachePolicy::WriteOnly);
+
+    let first = compute
+        .run(
+            &fixture.cache,
+            write_only(fixture.uppercase("hello\n").await),
+        )
+        .await
+        .unwrap();
+    let again = compute
+        .run(
+            &fixture.cache,
+            write_only(fixture.uppercase("hello\n").await),
+        )
+        .await
+        .unwrap();
+    let read = compute
+        .run(&fixture.cache, fixture.uppercase("hello\n").await)
+        .await
+        .unwrap();
+
+    assert!(!first.cached);
+    assert!(!again.cached, "write-only read the cache");
+    assert!(read.cached, "write-only did not store its result");
+    assert_eq!(fixture.output(&read).await, "HELLO\n");
+}
+
+#[tokio::test]
+async fn removes_scratch_left_by_old_runs_and_keeps_recent_ones() {
+    let fixture = Fixture::new();
+    let scratch = fixture.root.path().join("state").join("scratch");
+    let old = scratch.join("old");
+    let recent = scratch.join("recent");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&recent).unwrap();
+    std::fs::File::open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_hours(48))
+        .unwrap();
+
+    fixture
+        .compute([provider("here", "local")])
+        .run(&fixture.cache, fixture.uppercase("hello\n").await)
+        .await
+        .unwrap();
+
+    assert!(!old.exists(), "a day-old scratch directory was kept");
+    assert!(recent.exists(), "a scratch directory in use was removed");
+}
