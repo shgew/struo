@@ -41,7 +41,7 @@ async fn tree_copy_rejects_internal_and_external_destination_parent_symlinks() {
             Err(crate::Error::InvalidCopyPath { .. })
         ));
         assert!(matches!(
-            super::copy_tree(&[], &destination, &workspace, None).await,
+            super::copy_tree(&[], &destination, &workspace, None, &[]).await,
             Err(crate::Error::InvalidCopyPath { .. })
         ));
     }
@@ -303,4 +303,54 @@ fn copy_tree_contents_preserves_symlinks() {
         std::fs::read_link(&copied).unwrap(),
         std::path::Path::new("target.txt")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_tree_excludes_matching_entry_names_at_every_depth() {
+    let source = tempfile::TempDir::new().unwrap();
+    let version = source.path().join("Versions/A");
+    let nested = version.join("Resources/Assets.bundle");
+    std::fs::create_dir_all(version.join("Omit")).unwrap();
+    std::fs::create_dir_all(nested.join("Omit")).unwrap();
+    std::fs::write(version.join("Omit/header.h"), b"header").unwrap();
+    std::fs::write(version.join("Omit-notes"), b"keep").unwrap();
+    std::fs::write(version.join("Interface.stub"), b"stub").unwrap();
+    std::fs::write(version.join("stub.keep"), b"keep").unwrap();
+    std::fs::write(nested.join("Omit/note.txt"), b"resource").unwrap();
+    std::fs::write(nested.join("Data.stub"), b"resource").unwrap();
+    std::os::unix::fs::symlink("A", source.path().join("Versions/Current")).unwrap();
+    std::os::unix::fs::symlink("Versions/Current/Omit", source.path().join("Omit")).unwrap();
+
+    let dest = tempfile::TempDir::new().unwrap();
+    super::fs::copy_tree_contents_except_blocking(
+        source.path(),
+        dest.path(),
+        &["Omit".into(), "*.stub".into()],
+    )
+    .unwrap();
+
+    assert!(std::fs::symlink_metadata(dest.path().join("Omit")).is_err());
+    assert!(!dest.path().join("Versions/A/Omit").exists());
+    assert!(!dest.path().join("Versions/A/Interface.stub").exists());
+    assert!(!dest
+        .path()
+        .join("Versions/A/Resources/Assets.bundle/Omit")
+        .exists());
+    assert!(!dest
+        .path()
+        .join("Versions/A/Resources/Assets.bundle/Data.stub")
+        .exists());
+    assert!(
+        std::fs::symlink_metadata(dest.path().join("Versions/Current"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read(dest.path().join("Versions/A/Omit-notes")).unwrap(),
+        b"keep"
+    );
+    assert!(dest.path().join("Versions/A/stub.keep").is_file());
+    assert!(source.path().join("Versions/A/Omit/header.h").is_file());
 }

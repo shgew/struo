@@ -406,6 +406,20 @@ The `macosx` platform alias uses the same application layout. Native Xcode
 application script settings describe these paths too. iOS application paths
 are unchanged. `app_files` retains the selected platform's paths, so consumers
 should use the provider rather than constructing an executable path.
+
+Native Xcode `apple_application` targets, including extension and system
+extension bundles lowered to that kind, may carry
+`_frameworks_without_embedded_headers`, a non-configurable, resolver-owned
+`list<string>` that defaults to `[]`. It contains dependency references or
+framework bundle basenames from matching Frameworks copy entries marked
+`RemoveHeadersOnCopy`. The effective native
+`REMOVE_HEADERS_FROM_EMBEDDED_BUNDLES=NO` setting disables the filtering even
+when an entry is marked; otherwise the marked copy omits every `Headers`,
+`PrivateHeaders`, `Modules`, and `*.tbd` entry at any depth of the framework,
+including inside nested bundles, before signing, as Xcode's copy does. This
+field does not select which frameworks to embed and does not change the
+original framework or its compile and link interfaces.
+
 An existing generated macOS application with a root `Info.plist` is removed
 before rebuilding, preventing legacy flat files from invalidating its signature.
 The `apple-application-macos` starter is available through target-kind example
@@ -3088,6 +3102,12 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   symlinks. Each source is automatically hashed as an input. Pass `[]` as the
   source to produce an empty directory. The destination cannot be the workspace root,
   and its parent path cannot traverse symlinks inside the workspace.
+  Optional `exclude_names` skips each entry below a source root, with
+  everything beneath it, whose name matches a pattern, at any depth. A pattern
+  is an entry name or a `*suffix` pattern and cannot contain `/`:
+  `["Headers", "*.tbd"]` skips `Headers`, `Resources/Headers`, and
+  `Versions/A/Stub.tbd`. A source passed directly is always copied. Symlinks are
+  copied as links, never followed.
 - `copy_path(sources, destination, kind = "files", strip_prefix = root)`
   copies a list of files into the `destination` directory as one action. Each
   file lands at its path below `strip_prefix`, and a source outside it fails

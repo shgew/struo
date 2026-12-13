@@ -3604,8 +3604,7 @@ def _apple_artifact_bundle_import_impl(ctx):
     return _apple_prebuilt_library_provider(ctx, _apple_native_deps(ctx), library, module_name, files, header_dirs, modulemaps, [library])
 
 def _apple_xcframework_files(path):
-    root = workspace_root() + "/"
-    return [file[len(root):] for file in host_command([host_which("find"), "-L", root + path, "-type", "f"]).split("\n") if file]
+    return [_apple_workspace_relative(file) for file in host_command([host_which("find"), "-L", _apple_workspace_absolute(path), "-type", "f"]).split("\n") if file]
 
 def _apple_xcframework_import_impl(ctx):
     attrs = _resolve_attrs(ctx, ctx["attr"], ctx["label"]["id"], ["bundle"])
@@ -5939,7 +5938,19 @@ def _apple_framework_impl(ctx):
         "transitive_plugin_resource_inputs": _collect_transitive(deps, "transitive_plugin_resource_inputs", []),
     }
 
+# Xcode's copy for `RemoveHeadersOnCopy` skips these entry names at every
+# depth of the copied framework, including inside nested bundles.
+_APPLE_FRAMEWORK_INTERFACE_NAMES = ["Headers", "PrivateHeaders", "Modules", "*.tbd"]
+
+def _apple_framework_interface_file(relative):
+    for part in relative.split("/"):
+        for pattern in _APPLE_FRAMEWORK_INTERFACE_NAMES:
+            if part.endswith(pattern[1:]) if pattern.startswith("*") else part == pattern:
+                return True
+    return False
+
 def _apple_embed_framework_bundles(ctx, bundles, bundle_dir, frameworks_dir, codesign, identifier_prefix):
+    stripped_frameworks = {(_resolve_dep_ref(ref, ctx["label"]["package"]) if ref.startswith("./") else ref): True for ref in ctx["attr"].get("_frameworks_without_embedded_headers") or []}
     embedded_paths = []
     embedded_stamps = []
     embedded_files = []
@@ -5953,6 +5964,7 @@ def _apple_embed_framework_bundles(ctx, bundles, bundle_dir, frameworks_dir, cod
         destination_sources[framework_basename] = framework_path
         source_files = bundle.get("files") or [framework_path]
         framework_prefix = framework_path + "/"
+        strip_interfaces = bundle.get("label_id") in stripped_frameworks or framework_basename in stripped_frameworks
         # An empty `bundle_dir` means "put the frameworks directory directly
         # in the build root" (the layout an `apple_executable` command-line
         # tool wants; `apple_application` always supplies a `.app` bundle
@@ -5965,7 +5977,8 @@ def _apple_embed_framework_bundles(ctx, bundles, bundle_dir, frameworks_dir, cod
                 continue
             if source.startswith(framework_prefix):
                 rel = source[len(framework_prefix):]
-                embed_outputs.append(declare_output(embedded_relative_path + "/" + rel))
+                if not strip_interfaces or not _apple_framework_interface_file(rel):
+                    embed_outputs.append(declare_output(embedded_relative_path + "/" + rel))
         embedded_stamp = declare_output(embedded_relative_path)
         if embedded_stamp not in embed_outputs:
             embed_outputs.append(embedded_stamp)
@@ -5976,6 +5989,7 @@ def _apple_embed_framework_bundles(ctx, bundles, bundle_dir, frameworks_dir, cod
             framework_path,
             embedded_framework_path,
             kind = "tree",
+            exclude_names = _APPLE_FRAMEWORK_INTERFACE_NAMES if strip_interfaces else [],
             inputs = source_files,
             identifier = identifier_prefix + "_copy_" + framework_basename,
             source_files = _action_source_files([framework_path]),
@@ -10288,6 +10302,7 @@ apple_application = target_kind(
         attr("system_extension", "bool", default = "false", docs = "Build a macOS .systemextension bundle with a normal executable entry point"),
         attr("system_extensions", "list<string>", default = "[]", docs = "Direct system extension dependencies to embed in Contents/Library/SystemExtensions before signing", configurable = False),
         attr("watch_applications", "list<string>", default = "[]", docs = "References to direct watchOS application dependencies to copy into this iOS application's Watch directory before signing", configurable = False),
+        attr("_frameworks_without_embedded_headers", "list<string>", default = "[]", docs = "Resolver-owned dependency references and bundle basenames whose embed copy omits the build interfaces.", configurable = False),
         attr("asset_catalogs", "list<string>", default = "[]", docs = "Asset catalogs (`.xcassets`) compiled into the bundle's `Assets.car` and used to generate type-safe `ImageResource`/`ColorResource` accessors"),
         attr("app_icon", "string", docs = "Asset catalog app-icon set name (`ASSETCATALOG_COMPILER_APPICON_NAME`) compiled into the app icon"),
         attr("accent_color", "string", docs = "Asset catalog color set name (`ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`) used as the app's global accent color"),
