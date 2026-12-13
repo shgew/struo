@@ -392,3 +392,32 @@ test("logout waits for refresh and revokes the replacement token at the provider
     assert.equal(check.status(), 401);
   } finally { resume(); await page.close(); }
 });
+
+test("Compute runs actions in a Web Worker executor over gRPC-web, then answers from its cache", async () => {
+  const page = await fixture.browser.newPage();
+  try {
+    await page.goto(`${fixture.origin}/examples/browser-compute/index.html`);
+    const status = page.locator("#status");
+    await page.click("#run");
+    await page.waitForFunction(() => document.querySelector("#result").dataset.state === "executed");
+    assert.equal(await page.textContent("#output"), "apples\ncherries\nfigs\npears\n");
+    await page.click("#run");
+    await page.waitForFunction(() => document.querySelector("#result").dataset.state === "cached");
+    assert.match(await status.textContent(), /did not run the command/);
+
+    await page.selectOption("#command", "upper");
+    await page.click("#run");
+    await page.click("#cancel");
+    await page.waitForFunction(() => document.querySelector("#result").dataset.state === "failed");
+    assert.equal(await status.textContent(), "Cancelled.");
+    await page.click("#run");
+    await page.waitForFunction(() => document.querySelector("#result").dataset.state === "executed");
+    assert.equal(await page.textContent("#output"), "PEARS\nAPPLES\nFIGS\nCHERRIES");
+    assert.deepEqual(
+      [await page.textContent("#executed"), await page.textContent("#cached")],
+      ["2", "1"],
+    );
+  } finally {
+    await page.close();
+  }
+});

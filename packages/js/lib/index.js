@@ -60,6 +60,24 @@ class Cache {
     });
   }
 
+  async putTree(treePath) {
+    validatePath(treePath, "treePath");
+    return decodeRequest(native.struo_cache_put_tree_json, {
+      ...this.selection,
+      path: treePath,
+    });
+  }
+
+  async getTree(digest, treePath) {
+    validateDigest(digest, "digest");
+    validatePath(treePath, "treePath");
+    return decodeRequest(native.struo_cache_get_tree_json, {
+      ...this.selection,
+      digest,
+      path: treePath,
+    });
+  }
+
   async getBlob(digest) {
     validateDigest(digest, "digest");
     const response = decodeRequest(native.struo_cache_get_blob_json, {
@@ -125,6 +143,112 @@ class Cache {
       actionBytes: stats.action_bytes,
     };
   }
+}
+
+const CACHE_POLICIES = {
+  readWrite: "read_write",
+  writeOnly: "write_only",
+  off: "off",
+};
+
+class Compute {
+  constructor(options = {}) {
+    if (options == null || typeof options !== "object" || Array.isArray(options)) {
+      throw new TypeError("Compute options must be an object");
+    }
+    const { provider, pool, stateRoot } = options;
+    if (provider != null && typeof provider !== "string") {
+      throw new TypeError("provider must be a string");
+    }
+    if (pool != null && !Array.isArray(pool)) {
+      throw new TypeError("pool must be an array of execution providers");
+    }
+    if (stateRoot != null && typeof stateRoot !== "string") {
+      throw new TypeError("stateRoot must be a string");
+    }
+    this.options = {
+      ...(provider == null ? {} : { provider }),
+      ...(pool == null ? {} : { pool }),
+      ...(stateRoot == null ? {} : { state_root: stateRoot }),
+    };
+  }
+
+  async run(cache, action, { signal } = {}) {
+    if (!(cache instanceof Cache)) {
+      throw new TypeError("Compute#run needs a Cache");
+    }
+    signal?.throwIfAborted();
+    const { operation } = decodeRequest(native.struo_compute_submit_json, {
+      ...cache.selection,
+      ...this.options,
+      action: actionToNative(action),
+    });
+    for (;;) {
+      const state = await waitAsync(operation);
+      if (state.state === "running") {
+        if (signal?.aborted) {
+          decodeRequest(native.struo_operation_cancel_json, { operation });
+          throw signal.reason;
+        }
+        continue;
+      }
+      if (state.state === "cancelled") {
+        throw new StruoError("remote action was cancelled");
+      }
+      return {
+        actionDigest: state.action_digest,
+        placement: state.placement,
+        cached: state.cached,
+        result: actionResultFromNative(state.result),
+      };
+    }
+  }
+}
+
+function waitAsync(operation) {
+  const request = JSON.stringify({ operation, timeout_ms: 250 });
+  return new Promise((resolve, reject) => {
+    native.struo_operation_wait_json.async(request, (error, pointer) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      try {
+        resolve(decodeResponse(pointer));
+      } catch (decodeError) {
+        reject(decodeError);
+      }
+    });
+  });
+}
+
+function actionToNative(action) {
+  if (action == null || typeof action !== "object") {
+    throw new TypeError("action must be an object");
+  }
+  const { argv, cachePolicy } = action;
+  if (!Array.isArray(argv) || argv.length === 0 || argv.some((arg) => typeof arg !== "string")) {
+    throw new TypeError("action.argv must be a non-empty array of strings");
+  }
+  if (cachePolicy != null && !(cachePolicy in CACHE_POLICIES)) {
+    throw new TypeError("action.cachePolicy must be readWrite, writeOnly, or off");
+  }
+  for (const [inputPath, inputDigest] of Object.entries(action.inputs ?? {})) {
+    validateDigest(inputDigest, `action.inputs[${JSON.stringify(inputPath)}]`);
+  }
+  return {
+    argv,
+    env: action.env ?? {},
+    cwd: action.cwd ?? null,
+    inputs: action.inputs ?? {},
+    outputs: action.outputs ?? [],
+    cpus: action.cpus ?? null,
+    memory_bytes: action.memoryBytes ?? null,
+    timeout_ms: action.timeoutMs ?? null,
+    platform: action.platform ?? null,
+    cache_policy: CACHE_POLICIES[cachePolicy ?? "readWrite"],
+    accept_undeclared_size: action.acceptUndeclaredSize ?? false,
+  };
 }
 
 class ActionKey {
@@ -295,6 +419,31 @@ function loadNative() {
     struo_cache_stats_json: library.func("struo_cache_stats_json", struoString, [
       "str",
     ]),
+    struo_cache_put_tree_json: library.func(
+      "struo_cache_put_tree_json",
+      struoString,
+      ["str"],
+    ),
+    struo_cache_get_tree_json: library.func(
+      "struo_cache_get_tree_json",
+      struoString,
+      ["str"],
+    ),
+    struo_compute_submit_json: library.func(
+      "struo_compute_submit_json",
+      struoString,
+      ["str"],
+    ),
+    struo_operation_wait_json: library.func(
+      "struo_operation_wait_json",
+      struoString,
+      ["str"],
+    ),
+    struo_operation_cancel_json: library.func(
+      "struo_operation_cancel_json",
+      struoString,
+      ["str"],
+    ),
   };
 }
 
@@ -334,6 +483,7 @@ function libraryName() {
 module.exports = {
   ActionKey,
   Cache,
+  Compute,
   StruoError,
   digest,
 };

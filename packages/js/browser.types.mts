@@ -1,3 +1,4 @@
+import { Compute, createExecutor, workerFetch, type Run } from "@tuist/struo/browser/compute";
 import { ActionKey, Cache, digest, init, type ActionResult } from "@tuist/struo/browser";
 import { Cache as BrowserCache } from "@tuist/struo";
 import { TabExecutor, serveTab, OAuth2Client, GitLabExecutor } from "@tuist/struo/browser/execution";
@@ -31,3 +32,12 @@ const auth = new OAuth2Client({
 });
 const remote = new GitLabExecutor({ project: "example/compiler", auth });
 await remote.get(123);
+
+const reapiExecutor = createExecutor({ commands: { echo: ({ argv }) => ({ stdout: argv.slice(1).join(" ") }) } });
+const reapi = new Compute({ url: "https://reapi.example.com", fetch: reapiExecutor.fetch, headers: { authorization: "Bearer token" } });
+const ran: Run = await reapi.run({ argv: ["echo", "hi"], inputs: { "a.txt": "a" }, outputs: ["b.txt"], platform: { OSFamily: "linux" } });
+const stdout: Uint8Array | undefined = ran.result.stdout ? await reapi.getBlob(ran.result.stdout) : undefined;
+new Compute({ url: "https://reapi.example.com", fetch: workerFetch(new Worker("worker.js")) });
+// @ts-expect-error A cache policy is one of three names.
+await reapi.run({ argv: ["echo"], cachePolicy: "sometimes" });
+void stdout;

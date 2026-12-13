@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Struo Compute in the browser</title>
+<style>
+  :root { color-scheme: light; --ink: #16181d; --muted: #5d6470; --line: #e3e6eb; --accent: #4b45d6; --ok: #1f7a4d; --warm: #a15c07; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #f6f7f9; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 680px; }
+  .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 12px; }
+  label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px; }
+  textarea { width: 100%; min-height: 120px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 10px; resize: vertical; }
+  .controls { display: flex; gap: 8px; align-items: end; margin-top: 12px; flex-wrap: wrap; }
+  select, button { font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 7px 12px; background: #fff; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #result { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+  #status { font-weight: 600; }
+  #result[data-state="cached"] #status { color: var(--ok); }
+  #result[data-state="executed"] #status { color: var(--warm); }
+  #result[data-state="failed"] #status { color: #b42318; }
+  #digest { color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
+  pre { background: #f3f4f7; border-radius: 8px; padding: 10px; min-height: 44px; white-space: pre-wrap; margin: 8px 0 0; font-size: 13px; }
+  .stats { display: flex; gap: 12px; margin-bottom: 12px; }
+  .stat { flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .stat b { font-size: 24px; display: block; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  #log { list-style: none; padding: 0; margin: 0; font-size: 13px; color: var(--muted); max-height: 180px; overflow: auto; }
+  #log li { padding: 5px 0; border-bottom: 1px dashed var(--line); }
+  .how { margin-top: 16px; font-size: 13px; color: var(--muted); }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Struo Compute in the browser</h1>
+  <p class="lede">This page sends an action over the Remote Execution API, using gRPC-web.
+    The remote executor is a Web Worker in this tab. Pointed at a real fleet, the same
+    <code>Compute</code> call runs on a remote machine. Run something, then run it again:
+    the second answer comes from the action cache.</p>
+  <div class="grid">
+    <section>
+      <h2>Client</h2>
+      <label for="input">input.txt</label>
+      <textarea id="input">pears
+apples
+figs
+cherries</textarea>
+      <div class="controls">
+        <div>
+          <label for="command">Command</label>
+          <select id="command">
+            <option value="sort">sort input.txt</option>
+            <option value="upper">upper input.txt</option>
+            <option value="wc">wc input.txt</option>
+          </select>
+        </div>
+        <button id="run" class="primary">Run remotely</button>
+        <button id="cancel" disabled>Cancel</button>
+      </div>
+      <div id="result" data-state="idle">
+        <div id="status">Nothing run yet.</div>
+        <div id="digest"></div>
+        <pre id="output"></pre>
+      </div>
+    </section>
+    <section>
+      <h2>Executor (Web Worker)</h2>
+      <div class="stats">
+        <div class="stat"><b id="executed">0</b><span>commands run</span></div>
+        <div class="stat"><b id="cached">0</b><span>cache hits</span></div>
+      </div>
+      <ul id="log"></ul>
+      <div class="controls"><button id="restart">Restart executor</button></div>
+    </section>
+  </div>
+  <p class="how">The call: <code>new Compute({ url, fetch: workerFetch(worker) }).run({ argv, inputs, outputs })</code>.
+    Drop the <code>fetch</code> option and give a gRPC-web URL to use a remote service instead.</p>
+</main>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

@@ -13,13 +13,14 @@ export async function browserFixture() {
       response.setHeader("Content-Type", "text/html");
       return response.end("<!doctype html><title>Browser execution tests</title>");
     }
-    if (!/^\/lib\/[a-zA-Z0-9_./-]+$/.test(pathname) || pathname.includes("..")) {
+    if (!/^\/(lib|examples)\/[a-zA-Z0-9_./-]+$/.test(pathname) || pathname.includes("..")) {
       response.writeHead(404).end();
       return;
     }
     try {
       const bytes = await readFile(new URL(`.${pathname}`, root));
-      response.setHeader("Content-Type", pathname.endsWith(".wasm") ? "application/wasm" : "text/javascript");
+      response.setHeader("Content-Type", pathname.endsWith(".wasm") ? "application/wasm"
+        : pathname.endsWith(".html") ? "text/html" : "text/javascript");
       response.end(bytes);
     } catch { response.writeHead(404).end(); }
   });

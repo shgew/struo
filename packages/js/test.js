@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const os = require("node:os");
 const fs = require("node:fs");
 const childProcess = require("node:child_process");
-const { ActionKey, Cache, StruoError, digest } = require("./lib");
+const { ActionKey, Cache, Compute, StruoError, digest } = require("./lib");
 
 async function assertRejectsOnceError(work) {
   await assert.rejects(work, StruoError);
@@ -89,6 +89,51 @@ async function main() {
 
   const stats = await cache.stats();
   assert.equal(typeof stats.blobCount, "number");
+
+  const computeCache = new Cache({ localCacheRoot: `${tmp}/compute-cache` });
+  const source = `${tmp}/source`;
+  fs.mkdirSync(source);
+  fs.writeFileSync(`${source}/input.txt`, "hello\n");
+  const sourceDigest = await computeCache.putTree(source);
+  const compute = new Compute({
+    pool: [{ provider: "here", executor: "local" }],
+    stateRoot: `${tmp}/compute-state`,
+  });
+  const uppercase = (cachePolicy) => ({
+    argv: ["/bin/sh", "-c", "tr a-z A-Z < src/input.txt > result.txt"],
+    env: { PATH: "/usr/bin:/bin" },
+    inputs: { src: sourceDigest },
+    outputs: ["result.txt"],
+    timeoutMs: 60_000,
+    cachePolicy,
+  });
+  const first = await compute.run(computeCache, uppercase());
+  assert.equal(first.result.exitCode, 0);
+  assert.equal(first.placement, "here");
+  assert.equal(first.cached, false);
+  const restored = `${tmp}/restored/result.txt`;
+  await computeCache.getTree(first.result.outputs["result.txt"], restored);
+  assert.equal(fs.readFileSync(restored, "utf8"), "HELLO\n");
+  const second = await compute.run(computeCache, uppercase());
+  assert.equal(second.cached, true);
+  assert.equal(second.actionDigest, first.actionDigest);
+  const uncached = await compute.run(computeCache, uppercase("off"));
+  assert.equal(uncached.cached, false);
+  await assert.rejects(
+    () => compute.run(computeCache, { ...uppercase(), cpus: 1_000_000 }),
+    (error) => error instanceof StruoError && /CPUs requested/.test(error.message),
+  );
+
+  const controller = new AbortController();
+  const started = Date.now();
+  const slow = compute.run(
+    computeCache,
+    { argv: ["/bin/sleep", "30"], cachePolicy: "off", timeoutMs: 60_000 },
+    { signal: controller.signal },
+  );
+  setTimeout(() => controller.abort(new Error("stopped")), 300);
+  await assert.rejects(slow, /stopped/);
+  assert(Date.now() - started < 5_000, "cancelling waited for the action");
 
   const missingLibrary = childProcess.spawnSync(
     process.execPath,

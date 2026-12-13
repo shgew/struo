@@ -1,6 +1,7 @@
 # Struo JavaScript Software Development Kit
 
-`@tuist/struo` exposes cache primitives to Node.js and browsers. Node.js loads
+`@tuist/struo` exposes cache primitives and remote execution to Node.js and
+browsers. Node.js loads
 the native Struo library. Browsers use Wasm for content digests and action keys,
 with IndexedDB for storage. Cache entry points do not execute scripts.
 The separate `@tuist/struo/browser/execution` entry point dispatches work to
@@ -25,7 +26,9 @@ Use `new Cache({ workspaceRoot })` to share the effective provider configured
 for a repository, or `new Cache({ localCacheRoot })` for isolation. Use
 `putFile` and `getBlobToFile` for large payloads so the host does not need to
 hold their complete contents in JavaScript memory. `ActionKey` builds a stable
-digest from ordered, labeled inputs.
+digest from ordered, labeled inputs. `Compute` runs an action on the
+workspace's execution provider, or a pool you pass, and caches its result;
+store inputs with `putTree` and restore outputs with `getTree`.
 
 ## Browsers
 
@@ -61,6 +64,14 @@ both blobs and actions in that database, including data used by other tabs.
 uncompressed payload bytes, plus JSON action-record bytes; they do not measure
 IndexedDB's disk overhead. Browsers may evict storage, and quota or permission
 failures reject with `StruoError`. Do not use a cache as the only copy of data.
+
+## Remote execution in browsers
+
+`@tuist/struo/browser/compute` runs actions on a Remote Execution API service
+over gRPC-web. `createExecutor` and `serveWorker` run a small executor in a Web
+Worker whose commands are JavaScript functions, and `workerFetch` connects a
+`Compute` to it. Open `examples/browser-compute/index.html` from a static
+server at this package's root to try it.
 
 ## Browser execution
 

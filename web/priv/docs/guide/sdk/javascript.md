@@ -1,10 +1,12 @@
 # JavaScript SDK
 
 Use the `@tuist/struo` npm package to store blobs and action results in a
-Struo cache from Node.js or the browser, and dispatch work to tabs or GitLab.
+Struo cache from Node.js or the browser, run actions remotely, and dispatch
+work to tabs or GitLab.
 
-The package exposes cache primitives for Node.js and an IndexedDB cache for
-browsers. Script execution belongs to the command line. See the
+The package exposes cache primitives and remote execution for Node.js, and an
+IndexedDB cache and a Remote Execution API client for browsers. Script
+execution belongs to the command line. See the
 [SDK overview](/guide/sdk/) to compare languages.
 
 ## Installation
@@ -94,6 +96,43 @@ const cached = await cache.getActionResult(actionDigest);
 | `getActionResult(actionDigest)` | Resolves to a cached result, or `null` when none exists. |
 | `forgetAction(actionDigest)` | Removes one cached action result and resolves to whether one existed. Referenced blobs are left intact. |
 | `stats()` | Resolves to local cache statistics. |
+
+## Run actions remotely
+
+`Compute` runs a command on an execution provider and caches the result, with
+the same placement as the [Rust SDK](/guide/sdk/rust#run-actions-remotely):
+
+```js
+const { Cache, Compute } = require("@tuist/struo");
+
+const cache = new Cache({ workspaceRoot: "." });
+const compute = new Compute();
+
+const run = await compute.run(cache, {
+  argv: ["make", "-j8", "kernel"],
+  env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
+  inputs: { src: await cache.putTree("src") },
+  outputs: ["out/vmlinux"],
+  cpus: 8,
+  memoryBytes: 16 * 1024 ** 3,
+  timeoutMs: 10 * 60 * 1000,
+});
+console.log(run.result.exitCode, run.placement, run.cached);
+await cache.getTree(run.result.outputs["out/vmlinux"], "vmlinux");
+```
+
+Without options, `Compute` uses the execution provider of the cache's
+workspace. `new Compute({ provider })` picks another infrastructure from it,
+and `new Compute({ pool })` takes provider bindings in order of preference.
+Waiting runs off the main thread, so the event loop stays free. Pass
+`{ signal }` to `run()` to cancel the action with an `AbortSignal`.
+
+| Option | Use |
+| --- | --- |
+| `cpus`, `memoryBytes`, `timeoutMs` | What the action needs. Providers that declare less are skipped. |
+| `platform` | Runs only on providers that declare this platform, such as `linux/aarch64`. |
+| `cachePolicy` | `readWrite` by default, `writeOnly` to always run and store, or `off` to always run and store no result. |
+| `acceptUndeclaredSize` | Also places a sized action on providers that do not declare their machine size. |
 
 ## Browser cache
 
@@ -318,6 +357,68 @@ does not transfer IndexedDB inputs, provision runners, or implement the native
 remote-execution protocol. Pipeline refs can move, so the SDK does not cache
 pipeline execution as a Struo action. Include compiler versions and immutable
 input identities when building action keys in your application.
+
+## Remote execution in the browser
+
+The `@tuist/struo/browser/compute` entry point runs actions on a
+[Bazel Remote APIs](/guide/infrastructure/reapi) service over gRPC-web, such
+as Buildbarn or BuildBuddy behind a gRPC-web proxy. It uploads the inputs the
+service lacks, returns a cached result when the service has one, and
+otherwise executes the action:
+
+```js
+import { Compute } from "@tuist/struo/browser/compute";
+
+const compute = new Compute({
+  url: "https://reapi.example.com",
+  headers: { authorization: `Bearer ${token}` },
+});
+const run = await compute.run({
+  argv: ["sort", "input.txt", "-o", "sorted.txt"],
+  inputs: { "input.txt": "pears\napples\n" },
+  outputs: ["sorted.txt"],
+  platform: { OSFamily: "linux" },
+});
+const sorted = await compute.getBlob(run.result.outputs["sorted.txt"]);
+```
+
+Digests use SHA-256 and look like `{ hash, sizeBytes }`, as the Remote
+Execution API defines them. Inputs are file contents or digests from
+`putBlob()`, by path. gRPC-web cannot stream uploads, so each input must fit in
+one batch call of 3 MiB. Output directories are listed by path, but their
+contents are not read yet.
+
+The executor can also run in the browser. `createExecutor` answers the same
+calls from memory and runs commands you write as JavaScript functions.
+`serveWorker` serves it from a Web Worker, and `workerFetch` connects a
+`Compute` to that worker:
+
+```js
+// worker.mjs
+import { createExecutor, serveWorker } from "@tuist/struo/browser/compute";
+
+serveWorker(createExecutor({
+  commands: {
+    upper: ({ argv: [, input, output], files }) => ({
+      files: { [output]: new TextDecoder().decode(files.get(input)).toUpperCase() },
+    }),
+  },
+}));
+```
+
+```js
+// page
+import { Compute, workerFetch } from "@tuist/struo/browser/compute";
+
+const worker = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+const compute = new Compute({ url: "https://executor.worker", fetch: workerFetch(worker) });
+await compute.run({ argv: ["upper", "a.txt", "b.txt"], inputs: { "a.txt": "hi" }, outputs: ["b.txt"] });
+```
+
+An application can then test against an executor in the page and point the
+same code at a remote fleet by changing the `url`. The
+[browser compute example](https://github.com/tuist/struo/tree/main/packages/js/examples/browser-compute)
+shows a full page, with cancellation and cache hits.
 
 ## Errors and types
 

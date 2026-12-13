@@ -1,12 +1,8 @@
 import initialize, * as wasm from "./wasm/struo_cache_core.js";
 import { openDatabase, transaction, measure } from "./indexeddb.mjs";
 
-export class StruoError extends Error {
-  constructor(message, options) {
-    super(message, options);
-    this.name = "StruoError";
-  }
-}
+import { StruoError } from "./error.mjs";
+export { StruoError };
 
 let ready = false;
 let initialization;
