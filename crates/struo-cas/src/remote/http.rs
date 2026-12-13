@@ -22,6 +22,10 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use super::{RemoteBody, RemoteStore};
 use crate::{Error, ErrorKind, Result};
 
+mod bazel;
+
+pub use bazel::BazelHttpRemote;
+
 const PROVIDER: &str = "http_cache";
 const NAMESPACE: &str = "v1.";
 const UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
@@ -167,7 +171,12 @@ impl HttpCacheRemote {
     }
 
     fn url(&self, key: &str) -> Result<Url> {
-        let path = format!("{}{NAMESPACE}{}", self.key_prefix, key.replace('/', "."));
+        self.path_url(&format!("{NAMESPACE}{}", key.replace('/', ".")))
+    }
+
+    /// `path` under the URL and key prefix.
+    fn path_url(&self, path: &str) -> Result<Url> {
+        let path = format!("{}{path}", self.key_prefix);
         let mut url = self.base.clone();
         url.path_segments_mut()
             .map_err(|()| misconfigured("HTTP cache URL cannot contain path segments"))?

@@ -38,8 +38,9 @@ pub use gc::{GcReport, AUTOMATIC_GC_GRACE};
 pub use model::{ActionResult, Stats};
 pub use provider::{ActionCacheHit, CacheProvider, LazyActionCacheHit};
 pub use remote::{
-    HttpCacheAuth, HttpCacheConnection, HttpCacheRemote, ObjectStoreRemote, PrefetchedFile,
-    RemoteAccess, RemoteCache, RemoteStore, SpritesCacheRemote, STRUO_CACHE_READ_ONLY_ENV,
+    BazelHttpRemote, HttpCacheAuth, HttpCacheConnection, HttpCacheRemote, ObjectStoreRemote,
+    PrefetchedFile, RemoteAccess, RemoteCache, RemoteStore, SpritesCacheRemote,
+    STRUO_CACHE_READ_ONLY_ENV,
 };
 pub use store::{Cas, StagedBlob, StagedBlobReader};
 pub use struo_cache_core::Digest;

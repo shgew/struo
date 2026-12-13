@@ -34,7 +34,7 @@ mod object_storage;
 mod sprites;
 
 pub use self::bundle::PrefetchedFile;
-pub use self::http::{HttpCacheAuth, HttpCacheConnection, HttpCacheRemote};
+pub use self::http::{BazelHttpRemote, HttpCacheAuth, HttpCacheConnection, HttpCacheRemote};
 pub use self::object_storage::ObjectStoreRemote;
 pub use self::sprites::SpritesCacheRemote;
 

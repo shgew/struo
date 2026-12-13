@@ -335,24 +335,26 @@ fn build_provider(xdg: &Xdg, config: ResolvedCacheProviderConfig) -> Result<Cach
                 ?access,
                 "using HTTP cache provider"
             );
-            Ok(CacheProvider::remote(
-                xdg.struo_cas(),
-                std::sync::Arc::new(store),
-                access,
-            ))
+            Ok(CacheProvider::remote(xdg.struo_cas(), store, access))
         }
     }
 }
 
 fn http_cache_remote(
     config: &struo_frontend::HttpCacheProviderConfig,
-) -> struo_cas::Result<struo_cas::HttpCacheRemote> {
+) -> struo_cas::Result<std::sync::Arc<dyn struo_cas::RemoteStore>> {
     let auth = struo_cas::HttpCacheAuth::from_env(
         config.token_env.as_deref(),
         config.username_env.as_deref(),
         config.password_env.as_deref(),
     )?;
-    struo_cas::HttpCacheRemote::new(&config.url, config.key_prefix.as_deref(), auth)
+    let http = struo_cas::HttpCacheRemote::new(&config.url, config.key_prefix.as_deref(), auth)?;
+    Ok(match config.layout {
+        struo_frontend::HttpCacheLayout::Struo => std::sync::Arc::new(http),
+        struo_frontend::HttpCacheLayout::Bazel => {
+            std::sync::Arc::new(struo_cas::BazelHttpRemote::new(http))
+        }
+    })
 }
 
 fn take_named_user_provider(config: &mut UserConfig, name: &str) -> Option<UserCacheProvider> {

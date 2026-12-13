@@ -101,9 +101,10 @@ The server must answer:
 - **`GET`:** `200` with the exact stored bytes and a `Content-Length`, or
   `404` when the key is absent.
 - **`HEAD`:** `200` with the stored length in `Content-Length`, or `404`.
-- **`PUT`:** any `2xx` once the whole body is stored. `409` is accepted as
-  "already stored", because content keys are immutable and a concurrent writer
-  publishes the same bytes. Never make a partial body readable.
+- **`PUT`:** any `2xx` once the whole body is stored. Never make a partial
+  body readable. On `409`, Struo sends a `HEAD`; an object of the same length
+  counts as stored, because content keys are immutable. Otherwise it creates
+  each folder of the key prefix with WebDAV `MKCOL` and retries the `PUT` once.
 
 Blob downloads advertise `Accept-Encoding: zstd`. Servers may return raw bytes
 as before, or a zstd stream with `Content-Encoding: zstd`. In an encoded
@@ -122,6 +123,31 @@ request zstd continue to receive raw responses.
 `401` and `403` are refusals. `408`, `429`, `5xx`, and connection failures are
 outages. Any other status is a protocol error. Ordering and verification match
 the object storage layout above.
+
+### Bazel layout
+
+With `layout = "bazel"`, Struo uses the paths of Bazel's HTTP remote cache
+protocol under the configured URL and key prefix instead:
+
+```text
+<url>/<key_prefix>cas/<sha256-hex>   value bytes, named by their SHA-256
+<url>/<key_prefix>ac/<sha256-hex>    REAPI ActionResult protobuf
+```
+
+Every Struo value, blob or action record, is stored at `cas/` under the
+SHA-256 of its bytes. The `ac/` path for a Struo key is the SHA-256 of
+`struo.http.v1`, a zero byte, and the key. Its `ActionResult` holds one
+output file named `value` whose digest is the value's SHA-256 and size. A
+lookup reads the `ac/` entry, then `GET`s the named `cas/` object and checks
+its length against the entry; the usual Struo digest checks follow. The server
+verifies SHA-256 names on upload. A missing `ac/`
+entry or `cas/` object is a miss.
+
+Uploads write the `cas/` object first and the `ac/` entry last, so a reader
+never sees an entry whose value is not yet stored. Status handling matches the
+Struo layout. Batched availability and zstd downloads are not used, and Struo
+does not send Bazel's own action keys, so its entries never answer Bazel
+builds.
 
 ### Optional batched availability
 

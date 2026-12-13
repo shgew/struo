@@ -72,7 +72,7 @@ Each guide covers prerequisites, configuration, usage, and limits.
 | --- | --- | --- | --- |
 | [Tuist](/guide/infrastructure/tuist) | Yes | When enabled for your account | Single-use Linux workers and macOS sandboxes; also artifacts and live reporting |
 | [Bazel Remote Execution API](/guide/infrastructure/reapi) | Yes | Yes, on services that support it | Any REAPI service, such as bazel-remote, NativeLink, BuildBuddy, or EngFlow |
-| [HTTP cache](/guide/infrastructure/http-cache) | Yes | No | Any server with `GET`, `HEAD`, and `PUT` |
+| [HTTP cache](/guide/infrastructure/http-cache) | Yes | No | Any server with `GET`, `HEAD`, and `PUT`, including Bazel HTTP caches |
 | [Object storage](/guide/infrastructure/object-storage) | Yes | No | Your S3 or Azure bucket, or a shared directory |
 
 [Buildkite](/guide/infrastructure/buildkite) is not a cache or execution
