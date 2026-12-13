@@ -79,14 +79,25 @@ def _bazel_kind_for_rule(rule_kind):
         return "bazel_binary"
     return "bazel_target"
 
+def _bazel_has_explicit_native_tool(ctx):
+    tool = ctx["attr"].get("native_tool") or {}
+    if any([bool(tool.get(k)) for k in ["install_base", "bridge", "driver", "python"]]):
+        return True
+    return any([bool(host_env(v)) for v in ["STRUO_BAZEL_INSTALL_BASE", "STRUO_BAZEL_BRIDGE_CLASSPATH", "STRUO_BAZEL_DRIVER", "STRUO_BAZEL_PYTHON"]])
+
 def _bazel_workspace_resolver(ctx):
-    if "MODULE.bazel" in ctx["files"]:
+    if _bazel_has_explicit_native_tool(ctx) and "MODULE.bazel" in ctx["files"]:
         return _bazel_graph_resolver(ctx)
-    markers = [marker for marker in ["WORKSPACE", "WORKSPACE.bazel"] if marker in ctx["files"]]
+    has_marker = any([m in ctx["files"] for m in ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]])
+    if not has_marker:
+        ws_abs = _bazel_workspace_absolute_dir(ctx)
+        has_marker = any([host_file_exists(ws_abs + "/" + m) for m in ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]])
+    if has_marker:
+        return _bazel_engine_graph_resolver(ctx)
     _diagnostic_fail(
         "bazel_workspace_resolution_unsupported", "resolver_inputs",
-        "Graph-owned WORKSPACE repository declaration and macro evaluation is not implemented: " + (", ".join(markers) if markers else "no supplied MODULE.bazel"),
-        "Migrate dependency declarations to MODULE.bazel and include it in resolver_inputs; native WORKSPACE resolution is not a fallback",
+        "No MODULE.bazel, WORKSPACE, or WORKSPACE.bazel marker found for bazel_workspace",
+        "Include MODULE.bazel, WORKSPACE, or WORKSPACE.bazel in the workspace",
     )
 
 def _bazel_workspace_impl(ctx):
@@ -744,6 +755,8 @@ def _bazel_own_execution_or_fallback(ctx, bazel, workspace_abs, capability):
 def _bazel_common_impl(ctx, providers):
     if not ctx["attr"].get("_bazel_resolved"):
         fail(ctx["label"]["id"] + ": " + providers[0] + " must be materialized by a bazel_workspace resolver")
+    if ctx["attr"].get("_engine_plan"):
+        return _bazel_engine_actions_impl(ctx, providers)
     if "_graph_actions" in ctx["attr"]:
         return _bazel_graph_actions_impl(ctx, providers)
     capability = ctx["capability"]
@@ -771,7 +784,7 @@ def _bazel_target_impl(ctx):
     return _bazel_common_impl(ctx, ["bazel_target"])
 
 def _bazel_test_impl(ctx):
-    if "_graph_actions" in ctx["attr"]:
+    if ctx["attr"].get("_engine_plan") or "_graph_actions" in ctx["attr"]:
         return _bazel_common_impl(ctx, ["bazel_test", "bazel_target"])
     if ctx["attr"].get("coverage_per_test"):
         return _bazel_coverage_impl(ctx)
@@ -784,6 +797,7 @@ def _bazel_binary_impl(ctx):
     return result
 
 _BAZEL_TARGET_ATTRS = [
+    attr("_engine_plan", "string", default = "\"\"", docs = "Resolver-owned pure-Starlark Bazel engine action and execution plan.", configurable = False),
     attr("_graph_actions", "string", docs = "Resolver-owned native JSON action graph from selected-graph analysis.", configurable = False),
     attr("_graph_outputs", "list<string>", default = "[]", docs = "Resolver-owned default, hidden and validation outputs selecting the required action closure.", configurable = False),
     attr("_graph_repositories", "map<string,string>", default = "{}", docs = "Resolver-owned immutable repository producer trees.", configurable = False),
@@ -851,7 +865,7 @@ bazel_workspace = target_kind(
 bazel_target = target_kind(
     docs = "Resolver-generated Bazel rule materialized as a Struo graph target. Exposes only the `build` capability; use bazel_test for test rules and bazel_binary for binary rules.",
     attrs = _BAZEL_TARGET_ATTRS,
-    deps = [dep("deps", ["bazel_module_metadata"])],
+    deps = [dep("deps", ["bazel_module_metadata", "bazel_target"])],
     providers = ["bazel_target"],
     capabilities = [capability("build", [])],
     tools = [_BAZEL_TOOL],
@@ -862,7 +876,7 @@ bazel_target = target_kind(
 bazel_test = target_kind(
     docs = "Resolver-generated Bazel test rule (rule class ending in `_test`) materialized as a Struo graph target. Exposes `build` and `test` capabilities.",
     attrs = _BAZEL_TARGET_ATTRS,
-    deps = [dep("deps", ["bazel_module_metadata"])],
+    deps = [dep("deps", ["bazel_module_metadata", "bazel_target"])],
     providers = ["bazel_test", "bazel_target", "struo_test_info"],
     capabilities = [capability("build", []), capability("test", []), capability("test-discovery", ["test_inventory"])],
     tools = [_BAZEL_TOOL],
@@ -873,7 +887,7 @@ bazel_test = target_kind(
 bazel_binary = target_kind(
     docs = "Resolver-generated Bazel binary rule (rule class ending in `_binary`) materialized as a Struo graph target. Exposes `build` and `run` capabilities.",
     attrs = _BAZEL_TARGET_ATTRS,
-    deps = [dep("deps", ["bazel_module_metadata"])],
+    deps = [dep("deps", ["bazel_module_metadata", "bazel_target"])],
     providers = ["bazel_binary", "bazel_target"],
     capabilities = [capability("build", []), capability("run", [])],
     tools = [_BAZEL_TOOL],
@@ -883,42 +897,42 @@ bazel_binary = target_kind(
 
 bazel = native_project(
     target_kind = "bazel_workspace",
-    docs = "Recognizes MODULE.bazel and exposes supported selected-graph action closures as Struo targets. Unsupported MODULE contracts fail without native dependency selection.",
+    docs = "Recognizes MODULE.bazel and loads, analyzes, builds, tests, and runs Bazel targets directly in Struo without invoking the bazel binary.",
     markers = ["MODULE.bazel"],
     target_name = "bazel",
-    inputs = ["WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel.lock", "**/MODULE.bazel", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
-    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "**/MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", ".bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    inputs = ["WORKSPACE", "WORKSPACE.bazel", "REPO.bazel", ".bazelignore", ".bazelrc", "**/*.bazelrc", "MODULE.bazel.lock", "**/MODULE.bazel", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "**/MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel", "REPO.bazel", ".bazelignore", ".bazelrc", "**/*.bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
     exclude = _native_project_generated_dirs() + ["bazel-bin", "bazel-out", "bazel-testlogs", "node_modules"],
     input_exclude = ["bazel-bin", "bazel-out", "bazel-testlogs", ".git", ".struo"],
     on_match = "stop",
-    requires_tools = ["bazel"],
+    requires_tools = [],
     owns_descendants = True,
 )
 
 bazel_workspace_file = native_project(
     target_kind = "bazel_workspace",
-    docs = "Recognizes WORKSPACE so unsupported graph-owned repository declaration and macro evaluation fails explicitly, before native dependency resolution. Migrate dependencies to MODULE.bazel.",
+    docs = "Recognizes WORKSPACE and loads, analyzes, builds, tests, and runs Bazel targets directly in Struo without invoking the bazel binary.",
     markers = ["WORKSPACE"],
     target_name = "bazel",
-    inputs = ["WORKSPACE.bazel", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
-    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", ".bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    inputs = ["WORKSPACE.bazel", "REPO.bazel", ".bazelignore", ".bazelrc", "**/*.bazelrc", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", "REPO.bazel", ".bazelignore", ".bazelrc", "**/*.bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
     exclude = _native_project_generated_dirs() + ["bazel-bin", "bazel-out", "bazel-testlogs", "node_modules"],
     input_exclude = ["bazel-bin", "bazel-out", "bazel-testlogs", ".git", ".struo"],
     on_match = "stop",
-    requires_tools = ["bazel"],
+    requires_tools = [],
     owns_descendants = True,
 )
 
 bazel_workspace_bazel_file = native_project(
     target_kind = "bazel_workspace",
-    docs = "Recognizes WORKSPACE.bazel so unsupported graph-owned repository declaration and macro evaluation fails explicitly, before native dependency resolution. Migrate dependencies to MODULE.bazel.",
+    docs = "Recognizes WORKSPACE.bazel and loads, analyzes, builds, tests, and runs Bazel targets directly in Struo without invoking the bazel binary.",
     markers = ["WORKSPACE.bazel"],
     target_name = "bazel",
-    inputs = ["WORKSPACE", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
-    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", ".bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    inputs = ["WORKSPACE", "REPO.bazel", ".bazelignore", ".bazelrc", "**/*.bazelrc", "MODULE.bazel.lock", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
+    manifests = ["MODULE.bazel", "MODULE.bazel.lock", "WORKSPACE", "WORKSPACE.bazel", "REPO.bazel", ".bazelignore", ".bazelrc", "**/*.bazelrc", ".bazelversion", "**/BUILD", "**/BUILD.bazel", "**/*.bzl"],
     exclude = _native_project_generated_dirs() + ["bazel-bin", "bazel-out", "bazel-testlogs", "node_modules"],
     input_exclude = ["bazel-bin", "bazel-out", "bazel-testlogs", ".git", ".struo"],
     on_match = "stop",
-    requires_tools = ["bazel"],
+    requires_tools = [],
     owns_descendants = True,
 )

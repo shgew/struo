@@ -250,6 +250,8 @@ def _bazel_module_resolution_resolver(ctx, graph = None):
 def _bazel_module_resolution_impl(ctx):
     attrs = ctx["attr"]
     phase = attrs.get("_phase", "root")
+    if phase == "engine_repo_fetch":
+        return _bazel_engine_fetch_repo_impl(ctx)
     if phase == "patch_module":
         patch = attrs["_module_patch"]
         tool = attrs["_native_tool"]
@@ -324,7 +326,8 @@ bazel_module_resolution = target_kind(
 bazel_module_metadata = target_kind(
     docs = "Resolver-generated metadata acquisition or settled-selection stage for bazel_module_resolution.",
     attrs = [
-        attr("_phase", "string", default = "\"metadata\"", allowed_values = ["metadata", "selection", "native", "native_result", "local_source", "patch_module"], docs = "Resolver-owned graph stage.", configurable = False),
+        attr("_phase", "string", default = "\"metadata\"", allowed_values = ["metadata", "selection", "native", "native_result", "local_source", "patch_module", "engine_repo_fetch"], docs = "Resolver-owned graph stage.", configurable = False),
+        attr("_engine_repo_spec", "string", default = "\"\"", docs = "Resolver-owned pure-Starlark external repository fetch specification.", configurable = False),
         attr("_module_patch", "map<string,any>", default = "{}", docs = "Resolver-owned verified module text and ordered root patch contents.", configurable = False),
         attr("_native_source", "string", default = "\"\"", docs = "Resolver-owned source tree path.", configurable = False),
         attr("_native_source_host", "bool", default = "false", docs = "Resolver-owned explicit host tool source.", configurable = False),

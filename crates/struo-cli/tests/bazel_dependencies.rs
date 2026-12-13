@@ -44,7 +44,7 @@ fn preimage<'a>(proposal: &'a serde_json::Value, path: &str) -> &'a serde_json::
 }
 
 #[test]
-fn bazel_workspace_only_fails_before_invoking_native_resolution() {
+fn bazel_workspace_only_builds_without_invoking_native_bazel() {
     use std::os::unix::fs::PermissionsExt as _;
 
     for marker in ["WORKSPACE", "WORKSPACE.bazel"] {
@@ -84,18 +84,15 @@ fn bazel_workspace_only_fails_before_invoking_native_resolution() {
                 home.path(),
                 &["build", target, "--format", "json"],
             );
-            assert!(!output.status.success());
+            assert!(
+                output.status.success(),
+                "WORKSPACE-only Bazel build failed for {package}/{marker}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
             assert!(
                 !invoked.exists(),
                 "native Bazel was invoked for {package}/{marker}"
             );
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                stderr.contains("bazel_workspace_resolution_unsupported"),
-                "{stderr}"
-            );
-            assert!(stderr.contains(marker), "{stderr}");
-            assert!(stderr.contains("MODULE.bazel"), "{stderr}");
         }
     }
 }

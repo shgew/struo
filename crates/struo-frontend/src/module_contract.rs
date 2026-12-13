@@ -456,6 +456,10 @@ pub fn module_authoring_contract() -> ModuleAuthoringContract {
                 "Decode structured JSON data for a resolver. toolchain_paths = True turns strings that start with a toolchain placeholder into toolchain_path values.",
             ),
             entry(
+                "json_encode(value)",
+                "Encode Starlark scalars, lists, and string-keyed dicts into compact deterministic JSON with sorted object keys.",
+            ),
+            entry(
                 "toml_decode(source)",
                 "Decode structured TOML data for a resolver.",
             ),

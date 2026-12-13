@@ -232,26 +232,39 @@ fn yaml_decode_reads_structured_values_without_echoing_invalid_input() {
 }
 
 #[test]
-fn bazel_workspace_only_rejects_native_selection_before_host_access() {
+fn bazel_workspace_only_resolves_without_native_bazel_binary() {
     for marker in ["WORKSPACE", "WORKSPACE.bazel"] {
         let source = format!(
             r#"{}
 def host_which_optional(name):
-    fail("NATIVE_TOOL_LOOKUP_MUST_NOT_RUN")
+    if name in ("bazel", "bazelisk"):
+        fail("NATIVE_BAZEL_LOOKUP_MUST_NOT_RUN")
+    return ""
 def host_command(*args, **kwargs):
     fail("NATIVE_SELECTION_MUST_NOT_RUN")
-result = repr(bazel_workspace["resolver"]({{"label": {{"id": "app/native", "name": "native", "package": "app"}}, "files": {{{marker:?}: "workspace(name='app')"}}, "attr": {{}}}}))
+def host_env(name):
+    return ""
+def host_platform():
+    return {{"os": "linux", "arch": "x86_64"}}
+def host_list_dir(path):
+    return []
+def host_read_file(path):
+    return ""
+def host_read_file_optional(path):
+    return None
+def host_path_exists(path):
+    return False
+def walk_workspace_files(*args, **kwargs):
+    return [{marker:?}, "BUILD.bazel"]
+result = _json_encode(bazel_workspace["resolver"]({{"label": {{"id": "app/native", "name": "native", "package": "app"}}, "files": {{{marker:?}: "workspace(name='app')", "BUILD.bazel": "genrule(name = 'hello', outs = ['out.txt'], cmd = 'echo hi > $@')"}}, "attr": {{}}}}))
 "#,
             all_prelude_source(),
         );
-        let error = eval_prelude_source_to_repr(source).unwrap_err();
+        let repr = eval_prelude_source_to_repr(source).unwrap();
         assert!(
-            error.contains("bazel_workspace_resolution_unsupported"),
-            "{error}"
+            repr.contains("bz_hello"),
+            "expected zero-Bazel target for {marker}: {repr}"
         );
-        assert!(error.contains(marker), "{error}");
-        assert!(error.contains("MODULE.bazel"), "{error}");
-        assert!(error.contains("struo.diagnostic.v1"), "{error}");
     }
 }
 

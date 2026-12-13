@@ -19,6 +19,8 @@ use super::with_store;
 
 // Starlark value derives register static types and tracing through generated unsafe impls.
 #[allow(unsafe_code)]
+mod api_values;
+#[allow(unsafe_code)]
 mod invocation_proxy;
 #[allow(unsafe_code)]
 mod opaque_lookup;
@@ -34,11 +36,89 @@ const HEAP_BYTES: usize = 16 * 1024 * 1024;
 const TICKS: u64 = 1_000_000;
 const RESERVATION_BYTES: u64 = 64 * 1024 * 1024;
 const ERROR_BYTES: usize = 16 * 1024;
+const API_MODULE: &str = "<api>";
+const JSON_NODE_BYTES: usize = 16;
+
+/// Per-invocation bounds. Callers may raise the defaults up to fixed ceilings;
+/// larger budgets reserve proportionally more of the analysis memory budget.
+#[derive(Clone, Copy)]
+struct Limits {
+    source_bytes: usize,
+    modules: usize,
+    heap_bytes: usize,
+    ticks: u64,
+    json_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            source_bytes: SOURCE_BYTES,
+            modules: MODULES,
+            heap_bytes: HEAP_BYTES,
+            ticks: TICKS,
+            json_bytes: JSON_BYTES,
+        }
+    }
+}
+
+impl Limits {
+    fn parse(value: Option<Value<'_>>) -> Result<Self> {
+        let mut limits = Self::default();
+        let Some(value) = value else {
+            return Ok(limits);
+        };
+        let dict = DictRef::from_value(value)
+            .context("evaluate_starlark: limits must be a dictionary of integers")?;
+        for (key, value) in dict.iter() {
+            let key = key
+                .unpack_str()
+                .context("evaluate_starlark: limit names must be strings")?;
+            let value = value
+                .unpack_i32()
+                .and_then(|value| u64::try_from(value).ok())
+                .or_else(|| {
+                    (value.get_type() == "int")
+                        .then(|| value.to_str().parse::<u64>().ok())
+                        .flatten()
+                })
+                .with_context(|| {
+                    format!("evaluate_starlark: limit `{key}` must be a non-negative integer")
+                })?;
+            let bounded = |maximum: u64| -> Result<u64> {
+                ensure!(
+                    value <= maximum,
+                    "evaluate_starlark: limit `{key}` exceeds {maximum}"
+                );
+                Ok(value)
+            };
+            match key {
+                "source_bytes" => limits.source_bytes = usize::try_from(bounded(64 << 20)?)?,
+                "modules" => limits.modules = usize::try_from(bounded(16_384)?)?,
+                "heap_bytes" => limits.heap_bytes = usize::try_from(bounded(4 << 30)?)?,
+                "ticks" => limits.ticks = bounded(100_000_000_000)?,
+                "json_bytes" => limits.json_bytes = usize::try_from(bounded(512 << 20)?)?,
+                _ => anyhow::bail!("evaluate_starlark: unknown limit `{key}`"),
+            }
+        }
+        Ok(limits)
+    }
+
+    fn reservation(self) -> u64 {
+        let requested = self
+            .heap_bytes
+            .saturating_add(self.json_bytes.saturating_mul(2))
+            .saturating_add(self.source_bytes.saturating_mul(2));
+        RESERVATION_BYTES.max(u64::try_from(requested).unwrap_or(u64::MAX))
+    }
+}
 
 #[starlark_module]
 pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
     fn starlark_loads<'v>(
         source: &str,
+        #[starlark(require = named, default = false)] keyword_only_arguments: bool,
+        #[starlark(require = named, default = false)] top_level_statements: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         ensure!(
@@ -52,7 +132,10 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
         let _permit = resources.try_reserve_memory(RESERVATION_BYTES).context(
             "starlark_loads: insufficient available analysis memory (64 mebibytes required)",
         )?;
-        let ast = AstModule::parse("<supplied>", source.to_owned(), &Dialect::Standard)
+        let mut dialect = Dialect::Standard;
+        dialect.enable_keyword_only_arguments = keyword_only_arguments;
+        dialect.enable_top_level_stmt = top_level_statements;
+        let ast = AstModule::parse("<supplied>", source.to_owned(), &dialect)
             .map_err(|error| anyhow!("starlark_loads: {error}"))?;
         let loads = ast.loads();
         ensure!(
@@ -82,17 +165,26 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = "")] module_preamble: &str,
         #[starlark(require = named, default = false)] capture_errors: bool,
         #[starlark(require = named, default = false)] recording: bool,
+        #[starlark(require = named, default = "")] api: &str,
+        #[starlark(require = named)] limits: Option<Value<'v>>,
+        #[starlark(require = named, default = false)] keyword_only_arguments: bool,
+        #[starlark(require = named, default = false)] top_level_statements: bool,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
+        let limits = Limits::parse(limits)?;
         let resources = with_store(|store| {
             store.map(|store| std::sync::Arc::clone(&store.host_cache.resources))
         })
         .unwrap_or_else(super::super::resources::analysis_resource_pool);
         // Never wait for admission while the enclosing analysis holds resources.
-        let _permit = resources.try_reserve_memory(RESERVATION_BYTES).context(
-            "evaluate_starlark: insufficient available analysis memory (64 mebibytes required)",
-        )?;
-        let mut input_budget = JsonBudget::default();
+        let reservation = limits.reservation();
+        let _permit = resources.try_reserve_memory(reservation).with_context(|| {
+            format!(
+                "evaluate_starlark: insufficient available analysis memory ({} mebibytes required)",
+                reservation >> 20
+            )
+        })?;
+        let mut input_budget = JsonBudget::new(limits.json_bytes);
         let bindings = input_budget.convert(bindings, 0)?;
         let bindings = bindings
             .as_object()
@@ -116,17 +208,20 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
         let modules = DictRef::from_value(modules)
             .context("evaluate_starlark: modules must be a dictionary of source strings")?;
         ensure!(
-            modules.len() <= MODULES,
-            "evaluate_starlark: module count exceeds {MODULES}"
+            modules.len() <= limits.modules,
+            "evaluate_starlark: module count exceeds {}",
+            limits.modules
         );
+        let source_limit = limits.source_bytes;
         let mut bytes = source
             .len()
             .checked_add(preamble.len())
+            .and_then(|bytes| bytes.checked_add(api.len()))
             .and_then(|bytes| bytes.checked_add(1))
             .context("evaluate_starlark: source size overflow")?;
         ensure!(
-            bytes <= SOURCE_BYTES && module_preamble.len() <= SOURCE_BYTES,
-            "evaluate_starlark: source bytes exceed {SOURCE_BYTES}"
+            bytes <= source_limit && module_preamble.len() <= source_limit,
+            "evaluate_starlark: source bytes exceed {source_limit}"
         );
         let mut sources = BTreeMap::new();
         for (name, text) in modules.iter() {
@@ -147,8 +242,8 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
                 .and_then(|bytes| bytes.checked_add(1))
                 .context("evaluate_starlark: source size overflow")?;
             ensure!(
-                bytes <= SOURCE_BYTES,
-                "evaluate_starlark: source bytes exceed {SOURCE_BYTES}"
+                bytes <= source_limit,
+                "evaluate_starlark: source bytes exceed {source_limit}"
             );
             sources.insert(name.to_owned(), format!("{module_preamble}\n{text}"));
         }
@@ -159,8 +254,9 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
                 "evaluate_starlark: load_aliases must be a dictionary of string dictionaries",
             )?;
             ensure!(
-                mapping.len() <= MODULES + 1,
-                "evaluate_starlark: load_aliases source count exceeds 65"
+                mapping.len() <= limits.modules + 1,
+                "evaluate_starlark: load_aliases source count exceeds {}",
+                limits.modules + 1
             );
             let mut count = 0usize;
             for (source_id, edges) in mapping.iter() {
@@ -175,9 +271,10 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
                 let edges = DictRef::from_value(edges)
                     .context("evaluate_starlark: load_aliases entries must be dictionaries")?;
                 count = count.saturating_add(edges.len());
+                let alias_limit = LOAD_ALIASES.max(limits.modules.saturating_mul(64));
                 ensure!(
-                    count <= LOAD_ALIASES,
-                    "evaluate_starlark: load_aliases count exceeds {LOAD_ALIASES}"
+                    count <= alias_limit,
+                    "evaluate_starlark: load_aliases count exceeds {alias_limit}"
                 );
                 let mut resolved = BTreeMap::new();
                 for (literal, destination) in edges.iter() {
@@ -198,25 +295,55 @@ pub(super) fn evaluation_globals(builder: &mut GlobalsBuilder) {
                 aliases.insert(source_id.to_owned(), resolved);
             }
         }
-        let mut globals = GlobalsBuilder::extended_by(&[LibraryExtension::StructType])
+        let base_globals = || {
+            let mut globals = GlobalsBuilder::extended_by(&[
+                LibraryExtension::StructType,
+                LibraryExtension::Json,
+                LibraryExtension::SetType,
+            ])
             .with(invocation_proxy::globals)
             .with(opaque_lookup::globals)
-            .with(opaque_record::globals);
-        if recording {
-            globals = globals.with(recording_globals);
-        }
+            .with(opaque_record::globals)
+            .with(api_values::globals)
+            .with(session_globals);
+            if recording {
+                globals = globals.with(recording_globals);
+            }
+            globals
+        };
+        let mut dialect = Dialect::Standard;
+        dialect.enable_keyword_only_arguments = keyword_only_arguments;
+        dialect.enable_top_level_stmt = top_level_statements;
         let mut session = Session {
             sources,
             aliases,
             loaded: BTreeMap::new(),
             stack: Vec::new(),
-            globals: globals.build(),
-            ticks: TICKS,
-            heap: HEAP_BYTES,
+            globals: base_globals().build(),
+            dialect,
+            ticks: limits.ticks,
+            heap: limits.heap_bytes,
             capture_errors,
             recording,
-            intents: Recording::default(),
+            intents: Recording::new(limits.json_bytes),
         };
+        if !api.is_empty() {
+            let frozen = session.evaluate_api(api, bindings)?;
+            let mut globals = base_globals();
+            for name in frozen.names() {
+                let name = name.as_str();
+                if name.starts_with('_') {
+                    continue;
+                }
+                let value = frozen.get(name)?;
+                let value = value
+                    .owned_value(globals.frozen_heap())
+                    .unpack_frozen()
+                    .context("evaluate_starlark: api value is not frozen")?;
+                globals.set(name, value);
+            }
+            session.globals = globals.build();
+        }
         let output = match session.evaluate("<source>", bindings, &exports) {
             Ok(output) => output,
             Err(error) => {
@@ -252,6 +379,7 @@ struct Session {
     loaded: BTreeMap<String, FrozenModule>,
     stack: Vec<String>,
     globals: Globals,
+    dialect: Dialect,
     ticks: u64,
     heap: usize,
     capture_errors: bool,
@@ -299,7 +427,7 @@ impl Session {
             .sources
             .get(name)
             .with_context(|| format!("evaluate_starlark: undeclared module `{name}`"))?;
-        let ast = AstModule::parse(name, source.clone(), &Dialect::Standard)
+        let ast = AstModule::parse(name, source.clone(), &self.dialect)
             .map_err(|error| anyhow!("evaluate_starlark: parse `{name}`: {error}"))?;
         let dependencies = ast
             .loads()
@@ -310,9 +438,77 @@ impl Session {
         for dependency in dependencies {
             self.evaluate(&dependency, bindings, &[])?;
         }
-        let output = self.evaluate_module(name, bindings, exports, ast)?;
+        self.intents.0.borrow_mut().modules.push(name.to_owned());
+        let output = self.evaluate_module(name, bindings, exports, ast);
+        let mut state = self.intents.0.borrow_mut();
+        state.modules.pop();
+        if let Some(frozen) = self.loaded.get(name) {
+            state.loaded.insert(name.to_owned(), frozen.clone());
+        }
+        drop(state);
+        let output = output?;
         self.stack.pop();
         Ok(output)
+    }
+
+    /// Evaluates the shared API module once with the root bindings. Its public
+    /// bindings become globals of every other module, so values keep one
+    /// identity.
+    fn evaluate_api(
+        &mut self,
+        source: &str,
+        bindings: &serde_json::Map<String, Json>,
+    ) -> Result<FrozenModule> {
+        let ast = AstModule::parse(API_MODULE, source.to_owned(), &self.dialect)
+            .map_err(|error| anyhow!("evaluate_starlark: parse `{API_MODULE}`: {error}"))?;
+        ensure!(
+            ast.loads().is_empty(),
+            "evaluate_starlark: the api module cannot load other modules"
+        );
+        self.intents
+            .0
+            .borrow_mut()
+            .modules
+            .push(API_MODULE.to_owned());
+        let frozen = Module::with_temp_heap(|module| -> Result<_> {
+            for (key, value) in bindings {
+                module.set(key, json_to_value(module.heap(), value));
+            }
+            let mut evaluator = Evaluator::new(&module);
+            evaluator.extra = Some(&self.intents);
+            evaluator.set_max_callstack_size(64)?;
+            evaluator.set_max_heap_size(self.heap)?;
+            evaluator.set_max_tick_count(self.ticks)?;
+            let evaluated = evaluator.eval_module(ast, &self.globals);
+            let ticks = evaluator.get_total_tick_count();
+            drop(evaluator);
+            let heap =
+                module.heap().peak_allocated_bytes() + module.frozen_heap().allocated_bytes();
+            ensure!(
+                ticks <= self.ticks,
+                "evaluate_starlark: tick budget exhausted"
+            );
+            ensure!(
+                heap <= self.heap,
+                "evaluate_starlark: heap budget exhausted"
+            );
+            evaluated.map_err(|error| {
+                anyhow!("evaluate_starlark: evaluation `{API_MODULE}`: {error}")
+            })?;
+            let frozen = module
+                .freeze()
+                .map_err(|error| anyhow!("evaluate_starlark: freeze `{API_MODULE}`: {error:?}"))?;
+            let retained = frozen.frozen_heap().allocated_bytes();
+            ensure!(
+                retained <= self.heap,
+                "evaluate_starlark: heap budget exhausted"
+            );
+            self.ticks -= ticks;
+            self.heap -= retained;
+            Ok(frozen)
+        });
+        self.intents.0.borrow_mut().modules.pop();
+        frozen
     }
 
     fn evaluate_module(
@@ -399,20 +595,15 @@ impl Session {
                         anyhow!("evaluate_starlark: freeze `{name}`: {error:?}")
                     })?)
                 };
-            let output = if capture || records.is_some() {
-                let mut envelope = serde_json::Map::new();
-                envelope.insert("exports".to_owned(), Json::Object(output));
-                if capture {
-                    envelope.insert("error".to_owned(), error.map_or(Json::Null, Json::String));
-                }
-                if let Some(records) = records {
-                    envelope.insert("records".to_owned(), Json::Array(records));
-                }
-                Json::Object(envelope)
-            } else {
-                Json::Object(output)
-            };
-            Ok((frozen, output, ticks, heap))
+            let retained = frozen
+                .as_ref()
+                .map_or(0, |module| module.frozen_heap().allocated_bytes());
+            ensure!(
+                retained <= self.heap,
+                "evaluate_starlark: heap budget exhausted"
+            );
+            let output = wrap_module_output(output, capture, error, records);
+            Ok((frozen, output, ticks, retained))
         })?;
         self.ticks -= ticks;
         self.heap -= heap;
@@ -421,6 +612,26 @@ impl Session {
         }
         Ok(output)
     }
+}
+
+fn wrap_module_output(
+    output: serde_json::Map<String, Json>,
+    capture: bool,
+    error: Option<String>,
+    records: Option<Vec<Json>>,
+) -> Json {
+    if !capture && records.is_none() {
+        return Json::Object(output);
+    }
+    let mut envelope = serde_json::Map::new();
+    envelope.insert("exports".to_owned(), Json::Object(output));
+    if capture {
+        envelope.insert("error".to_owned(), error.map_or(Json::Null, Json::String));
+    }
+    if let Some(records) = records {
+        envelope.insert("records".to_owned(), Json::Array(records));
+    }
+    Json::Object(envelope)
 }
 
 fn evaluation_error(
@@ -461,17 +672,92 @@ use recording_context::Recording;
 // The derive emits the unsafe static-type registration required by Starlark.
 #[allow(unsafe_code)]
 mod recording_context {
-    #[derive(Default, starlark::any::ProvidesStaticType)]
+    #[derive(starlark::any::ProvidesStaticType)]
     pub(super) struct Recording(pub(super) super::RefCell<super::RecordingState>);
 }
 
-#[derive(Default)]
+impl Recording {
+    fn new(json_bytes: usize) -> Self {
+        Self(RefCell::new(RecordingState {
+            budget: JsonBudget::new(json_bytes),
+            records: Vec::new(),
+            record_bytes: 0,
+            record_nodes: 0,
+            failed: false,
+            sequence: 0,
+            modules: Vec::new(),
+            loaded: BTreeMap::new(),
+        }))
+    }
+}
+
 struct RecordingState {
     budget: JsonBudget,
     records: Vec<Json>,
     record_bytes: usize,
     record_nodes: usize,
     failed: bool,
+    sequence: u32,
+    modules: Vec<String>,
+    loaded: BTreeMap<String, FrozenModule>,
+}
+
+#[starlark_module]
+fn session_globals(builder: &mut GlobalsBuilder) {
+    /// A top-level binding of a supplied module this invocation already
+    /// evaluated, including underscore-prefixed names, or `None` when the
+    /// module does not define it. Unevaluated modules fail.
+    fn loaded_symbol<'v>(
+        module: &str,
+        name: &str,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
+        let recording = eval
+            .extra
+            .and_then(|extra| extra.downcast_ref::<Recording>())
+            .context("loaded_symbol requires an isolated evaluation")?;
+        let frozen = recording
+            .0
+            .borrow()
+            .loaded
+            .get(module)
+            .cloned()
+            .with_context(|| format!("loaded_symbol: module `{module}` has not been evaluated"))?;
+        Ok(match frozen.get_any_visibility(name) {
+            Ok((value, _)) => eval.heap().access_owned_frozen_value(&value),
+            Err(_) => Value::new_none(),
+        })
+    }
+
+    /// The module being evaluated and the source IDs of the active call
+    /// frames, outermost first.
+    fn evaluation_stack<'v>(eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+        let recording = eval
+            .extra
+            .and_then(|extra| extra.downcast_ref::<Recording>())
+            .context("evaluation_stack requires an isolated evaluation")?;
+        let module = recording
+            .0
+            .borrow()
+            .modules
+            .last()
+            .cloned()
+            .unwrap_or_default();
+        let frames = eval
+            .call_stack()
+            .frames
+            .into_iter()
+            .filter_map(|frame| {
+                frame
+                    .location
+                    .map(|location| location.filename().to_owned())
+            })
+            .collect::<Vec<_>>();
+        Ok(json_to_value(
+            eval.heap(),
+            &serde_json::json!({"module": module, "frames": frames}),
+        ))
+    }
 }
 
 #[starlark_module]
@@ -501,12 +787,59 @@ fn recording_globals(builder: &mut GlobalsBuilder) {
         }
     }
 
-    fn recorded_intents<'v>(eval: &mut Evaluator<'v, '_, '_>) -> anyhow::Result<Value<'v>> {
+    fn recorded_intents<'v>(
+        #[starlark(require = named)] match_fields: Option<Value<'v>>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<Value<'v>> {
         let recording = eval
             .extra
             .and_then(|extra| extra.downcast_ref::<Recording>())
             .context("evaluate_starlark: recording unavailable")?;
+        let filter: Option<Vec<(String, Json)>> = match match_fields {
+            None => None,
+            Some(v) if v.is_none() => None,
+            Some(v) => {
+                let dict = starlark::values::dict::DictRef::from_value(v)
+                    .context("recorded_intents: match_fields must be a dictionary or None")?;
+                let mut pairs = Vec::with_capacity(dict.len());
+                for (k, val) in dict.iter() {
+                    let key = k
+                        .unpack_str()
+                        .context("recorded_intents: match_fields keys must be strings")?
+                        .to_string();
+                    let mut budget = JsonBudget {
+                        bytes: 0,
+                        nodes: 0,
+                        max_bytes: 1 << 20,
+                    };
+                    let json = budget.convert(val, 0)?;
+                    pairs.push((key, json));
+                }
+                Some(pairs)
+            }
+        };
         let mut state = recording.0.borrow_mut();
+        if let Some(pairs) = filter {
+            let mut matched = Vec::new();
+            let mut bytes = 8usize;
+            for record in &state.records {
+                let Some(obj) = record.as_object() else {
+                    continue;
+                };
+                if pairs
+                    .iter()
+                    .all(|(k, expected)| obj.get(k) == Some(expected))
+                {
+                    bytes = bytes.saturating_add(record.to_string().len());
+                    matched.push(record.clone());
+                }
+            }
+            if let Err(error) = state.budget.charge(bytes) {
+                state.failed = true;
+                return Err(error);
+            }
+            return Ok(json_to_value(eval.heap(), &Json::Array(matched)));
+        }
         let bytes = state.record_bytes;
         let nodes = state.record_nodes;
         state.budget.nodes = state.budget.nodes.saturating_add(nodes);
@@ -542,18 +875,32 @@ impl std::fmt::Write for BoundedError {
     }
 }
 
-#[derive(Default)]
 struct JsonBudget {
     bytes: usize,
     nodes: usize,
+    max_bytes: usize,
+}
+
+impl Default for JsonBudget {
+    fn default() -> Self {
+        Self::new(JSON_BYTES)
+    }
 }
 
 impl JsonBudget {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            bytes: 0,
+            nodes: 0,
+            max_bytes,
+        }
+    }
+
     fn charge(&mut self, bytes: usize) -> Result<()> {
         self.bytes = self.bytes.saturating_add(bytes);
         self.nodes += 1;
         ensure!(
-            self.bytes <= JSON_BYTES && self.nodes <= 65_536,
+            self.bytes <= self.max_bytes && self.nodes <= self.max_bytes / JSON_NODE_BYTES,
             "evaluate_starlark: JSON size exceeds limit"
         );
         Ok(())

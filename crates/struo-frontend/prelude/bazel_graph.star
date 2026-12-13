@@ -447,11 +447,11 @@ def _bazel_workspace_example(entrypoint = None):
     return example(
         "bazel-workspace-native-project",
         name = "Bazel native integration seed",
-        use_when = "With the pinned Bazel 9.3.3 analysis bridge configured, build `bazel` to discover rules and execute their build actions.",
+        use_when = "Load and execute a Bazel workspace natively without invoking the bazel binary.",
         entrypoint = entrypoint,
     )
 
-_BAZEL_GENERATED_EXAMPLES = [_bazel_workspace_example("bazel_workspace")]
+_BAZEL_GENERATED_EXAMPLES = [_bazel_workspace_example()]
 
 bazel_resolved_graph = target_kind(
     docs = "Graph-resolved Bazel workspace build roots. Native tools do not select its module versions.",

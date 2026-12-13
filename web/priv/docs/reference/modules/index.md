@@ -3408,6 +3408,10 @@ Built-in history currently covers Rust compilation/build scripts/test-runner com
   Resource-limit failures always fail evaluation, even with `capture_errors = True`,
   so a resolver cannot mistake exhausted analysis resources for an invalid candidate.
   YAML scalar mapping keys become strings; keys that collide after conversion fail.
+- `json_encode(value)` encodes Starlark scalars (`None`, `bool`, `int`,
+  `string`), lists, and string-keyed dicts into compact deterministic JSON with
+  sorted object keys. Non-JSON values and nesting deeper than 128 levels fail
+  evaluation.
 - `xml_decode(text, preserve_comments = False)` decodes UTF-8 XML 1.0 into a record with qualified
   `name`, an `attributes` dictionary, immediate `text`, and ordered `children`.
   Child text is not included in its parent's text, and mixed-content positions
@@ -3494,7 +3498,8 @@ layout.
 
 ### Isolated supplied-source evaluation
 
-`starlark_loads(source)` parses supplied source and returns its literal load
+`starlark_loads(source, keyword_only_arguments = False, top_level_statements = False)`
+parses supplied source and returns its literal load
 identifiers in source order, preserving duplicate occurrences. Escapes in string
 literals are decoded by the parser. Comments and strings resembling load
 statements are ignored. This function does not evaluate code, load modules, or
@@ -3502,7 +3507,8 @@ access files. Invalid syntax fails. Limits are 1 MiB of source and 16,384 load
 occurrences; parsing reserves 64 MiB from the analysis memory budget.
 
 `evaluate_starlark(source, bindings = {...}, exports = [...], modules = {...}, load_aliases = {...},
-preamble = "", module_preamble = "", capture_errors = False, recording = False)`
+preamble = "", module_preamble = "", capture_errors = False, recording = False, api = "",
+limits = {...}, keyword_only_arguments = False, top_level_statements = False)`
 evaluates supplied Starlark text without ambient file, process, network or action
 capabilities. Bindings and exported values must be JSON-compatible. Every load
 must be supplied explicitly in `modules`, keyed by its load identifier. Root
@@ -3517,7 +3523,10 @@ charged to the shared input-conversion budget.
 
 By default, the result maps requested export names to their values. With
 `recording = True`, source code can call `record_intent(value)` and
-`recorded_intents()`; the result becomes `{exports: {...}, records: [...]}`.
+`recorded_intents(match_fields = None)`; the result becomes `{exports: {...}, records: [...]}`.
+Passing a string-keyed dict to `match_fields` filters recorded dict entries in
+Rust by exact top-level field equality without copying non-matching records into
+the Starlark heap.
 The recording sink belongs to one invocation, including calls from frozen loaded
 functions. With `capture_errors = True`, the result also contains `error`, either
 `None` or a bounded runtime-error string, and retains only exports and records
@@ -3551,6 +3560,49 @@ Three capabilities are available only inside the isolated evaluator:
   isolated evaluation. The caller owns source identity and canonical-name policy;
   this notification does not infer either. Export names have the same 1,024-byte
   bound, and notifications consume the shared invocation budget.
+
+`api` is source for a shared API module. It is evaluated once, before any other
+module, with the root bindings. Its public top-level names become globals of the
+root and of every supplied module, so a value such as a provider keeps one
+identity everywhere. It cannot load other modules.
+
+`limits` raises the default budgets for one invocation, up to fixed ceilings:
+`source_bytes` (default 1 MiB, at most 64 MiB), `modules` (64, at most 16,384),
+`heap_bytes` (16 MiB, at most 4 GiB), `ticks` (1,000,000, at most 100 billion)
+and `json_bytes` (1 MiB, at most 512 MiB). Unknown names fail. The memory
+reservation grows with the requested budgets. `keyword_only_arguments = True`
+accepts `def f(*, name)` parameters in every supplied module, and
+`top_level_statements = True` accepts top-level `if` and `for` statements.
+Supplied modules also have `json` (`encode`, `decode`) and `set(...)`.
+
+These capabilities are also available inside the isolated evaluator:
+
+- `api_callable(handler, data = None, on_export = None)` returns a callable value.
+  Calls run the source-defined `handler(args, kwargs)`. Module-level assignment
+  calls `on_export(binding_name)`. Values compare equal only to themselves and
+  stay hashable after freezing.
+- `api_record(fields = {...}, items = None, data = None, identity = None, text = None,
+  operators = False, truthy = True, structural_equality = False)` returns a
+  readonly record. `fields` supplies attributes, `items` supplies indexing and
+  membership, `identity` defines equality, hashing and ordering, `text` defines
+  `str` and `repr`, `truthy` controls boolean conversion, and
+  `structural_equality` compares records without identity by their data and
+  fields. Records without identity or structural equality compare equal only to
+  themselves and are not hashable. With `operators`, `+` and `|` return a record
+  whose data is `{"operator", "operands"}` instead of combining values.
+- `api_data(value)` returns the hidden data of an `api_callable` or `api_record`,
+  and `None` for any other value.
+- `api_callable_parameters(value)` inspects a Starlark callable and returns
+  `{"names": [...], "has_kwargs": bool}` listing its named parameters and
+  whether it accepts `**kwargs`, or `None` when `value` is not inspectable as a
+  callable.
+- `evaluation_stack()` returns `{module, frames}`: the source ID being evaluated
+  and the source IDs of the active call frames, outermost first. The shared API
+  module's ID is `<api>`.
+- `loaded_symbol(module, name)` returns a top-level binding of a supplied module
+  that this invocation already evaluated, including underscore-prefixed names, or
+  `None` when the module does not define it. Modules that have not been evaluated
+  fail.
 
 Records, lookups, proxies and bound members cannot be exported or recorded as JSON.
 Extract their JSON-compatible fields or results explicitly. Allocation and calls

@@ -793,6 +793,7 @@ mod observation_completeness_tests {
         "hcl_decode",
         "host_with_lock",
         "json_decode",
+        "json_encode",
         "link_path",
         "local_execution_state",
         "local_execution_state_enabled",

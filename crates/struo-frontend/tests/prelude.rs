@@ -95,6 +95,9 @@ mod bazel_coverage;
 #[path = "prelude/bazel_dependencies.rs"]
 mod bazel_dependencies;
 
+#[path = "prelude/bazel_engine.rs"]
+mod bazel_engine;
+
 #[path = "prelude/shellspec_coverage.rs"]
 mod shellspec_coverage;
 

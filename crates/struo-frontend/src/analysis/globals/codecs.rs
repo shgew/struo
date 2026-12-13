@@ -315,6 +315,73 @@ pub(super) fn codec_globals(builder: &mut GlobalsBuilder) {
         }
         Ok(json_to_value(eval.heap(), &value))
     }
+
+    /// Deterministically encode Starlark scalars, lists, and string-keyed dicts
+    /// into compact canonical JSON with sorted object keys.
+    fn json_encode<'v>(value: Value<'v>) -> anyhow::Result<String> {
+        let mut out = String::new();
+        write_canonical_json(value, &mut out, 0)?;
+        Ok(out)
+    }
+}
+
+fn write_canonical_json(value: Value<'_>, out: &mut String, depth: usize) -> anyhow::Result<()> {
+    const MAX_DEPTH: usize = 128;
+    anyhow::ensure!(depth <= MAX_DEPTH, "JSON encoding nesting depth exceeded");
+    if value.is_none() {
+        out.push_str("null");
+        return Ok(());
+    }
+    if let Some(b) = value.unpack_bool() {
+        out.push_str(if b { "true" } else { "false" });
+        return Ok(());
+    }
+    if let Some(i) = value.unpack_i32() {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{i}");
+        return Ok(());
+    }
+    if value.get_type() == "int" {
+        out.push_str(&value.to_str());
+        return Ok(());
+    }
+    if let Some(s) = value.unpack_str() {
+        out.push_str(&serde_json::to_string(s)?);
+        return Ok(());
+    }
+    if let Some(list) = starlark::values::list::ListRef::from_value(value) {
+        out.push('[');
+        for (idx, item) in list.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            write_canonical_json(item, out, depth + 1)?;
+        }
+        out.push(']');
+        return Ok(());
+    }
+    if let Some(dict) = starlark::values::dict::DictRef::from_value(value) {
+        let mut entries: Vec<(&str, Value<'_>)> = Vec::with_capacity(dict.len());
+        for (k, v) in dict.iter() {
+            let ks = k.unpack_str().ok_or_else(|| {
+                anyhow::anyhow!("JSON object keys must be strings, got {}", k.get_type())
+            })?;
+            entries.push((ks, v));
+        }
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        out.push('{');
+        for (idx, (k, v)) in entries.into_iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str(&serde_json::to_string(k)?);
+            out.push(':');
+            write_canonical_json(v, out, depth + 1)?;
+        }
+        out.push('}');
+        return Ok(());
+    }
+    anyhow::bail!("cannot encode {} as JSON", value.get_type())
 }
 
 fn yaml_to_json(src: &str, mapping_entries: bool) -> anyhow::Result<JsonValue> {

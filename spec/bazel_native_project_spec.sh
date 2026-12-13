@@ -225,15 +225,16 @@ BZL
     The stdout should include 'support_answer'
   End
 
-  It 'rejects WORKSPACE.bazel-only resolution without native solving'
+  It 'loads WORKSPACE.bazel-only workspaces without invoking native Bazel'
     setup_bazel_seed
-    mv "$WORKSPACE/MODULE.bazel" "$WORKSPACE/WORKSPACE.bazel"
+    rm -f "$WORKSPACE/MODULE.bazel"
+    printf 'workspace(name = "rules_rust_shape")\n' > "$WORKSPACE/WORKSPACE.bazel"
 
     When call struo_bazel --format json query targets
-    The status should be failure
-    The stderr should include '"code":"bazel_workspace_resolution_unsupported"'
+    The status should be success
+    The stdout should include '"id":"bz_support"'
+    The stdout should include '"id":"bz_support_test"'
     The stderr should not include 'LEGACY_BAZEL_MUST_NOT_RUN'
-    The stdout should be blank
     The path "$WORKSPACE/struo.toml" should not be exist
   End
 

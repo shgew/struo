@@ -726,22 +726,7 @@ def native_entry_point(ctx, kind, attribute, preferences):
     return None
 
 def _json_encode(value):
-    if value == None:
-        return "null"
-    if type(value) == type(True):
-        return "true" if value else "false"
-    if type(value) == type(0):
-        return str(value)
-    if type(value) == type(""):
-        return _json_string(value)
-    if type(value) == type([]):
-        return "[" + ",".join([_json_encode(item) for item in value]) + "]"
-    if type(value) == type({}):
-        return "{" + ",".join([
-            _json_string(key) + ":" + _json_encode(value[key])
-            for key in sorted(value.keys())
-        ]) + "}"
-    fail("cannot encode " + type(value) + " as JSON")
+    return json_encode(value)
 
 def _run_result_json(target_id):
     return "{\"schema\":\"struo.run_result.v1\",\"target\":" + _json_string(target_id) + ",\"exit_code\":0}\n"
