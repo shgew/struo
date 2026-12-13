@@ -182,10 +182,13 @@ impl HttpCacheRemote {
         } else {
             "identity"
         };
-        let request = self
-            .client
-            .request(method, self.url(key)?)
-            .header(ACCEPT_ENCODING, encoding);
+        Ok(self
+            .authorized(method, self.url(key)?)?
+            .header(ACCEPT_ENCODING, encoding))
+    }
+
+    fn authorized(&self, method: Method, url: Url) -> Result<reqwest::RequestBuilder> {
+        let request = self.client.request(method, url);
         Ok(match &self.auth {
             HttpCacheAuth::None => request,
             HttpCacheAuth::Bearer(token) => {
@@ -227,12 +230,63 @@ impl HttpCacheRemote {
 
     fn finish_put(response: &reqwest::Response) -> Result<()> {
         let status = response.status();
-        // An existing or in-flight entry for the same content-addressed key
-        // already holds (or will hold) the same bytes.
-        if status.is_success() || status == StatusCode::CONFLICT {
+        if status.is_success() {
             return Ok(());
         }
+        if status == StatusCode::CONFLICT {
+            return Err(Error::remote(
+                PROVIDER,
+                "put",
+                ErrorKind::Protocol,
+                "HTTP 409; the server refused the key path, such as a WebDAV collection under key_prefix that it could not create",
+            ));
+        }
         Err(status_error("put", status))
+    }
+
+    /// Publish `size` bytes at `key`. A `WebDAV` server answers `409 Conflict`
+    /// when a collection above the key is missing, so on a conflict the key is
+    /// checked for the same content, the `key_prefix` collections are created,
+    /// and the upload is sent once more.
+    async fn put_with<F, Fut>(&self, key: &str, size: u64, request: F) -> Result<()>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<reqwest::RequestBuilder>>,
+    {
+        let response = self.send("put", request().await?).await?;
+        if response.status() != StatusCode::CONFLICT {
+            return Self::finish_put(&response);
+        }
+        if self.head(key).await? == Some(size) {
+            return Ok(());
+        }
+        self.create_collections().await?;
+        let response = self.send("put", request().await?).await?;
+        Self::finish_put(&response)
+    }
+
+    /// `MKCOL` each directory of the key prefix, outermost first. A server
+    /// without `WebDAV` refuses the method; the retried upload reports that.
+    async fn create_collections(&self) -> Result<()> {
+        let mkcol = Method::from_bytes(b"MKCOL").expect("MKCOL is a valid method");
+        let mut path = String::new();
+        for segment in self.key_prefix.split('/').filter(|part| !part.is_empty()) {
+            path.push_str(segment);
+            path.push('/');
+            let mut url = self.base.clone();
+            url.path_segments_mut()
+                .map_err(|()| misconfigured("HTTP cache URL cannot contain path segments"))?
+                .pop_if_empty()
+                .extend(path.split('/'));
+            let response = self
+                .send("create collection", self.authorized(mkcol.clone(), url)?)
+                .await?;
+            tracing::debug!(
+                status = response.status().as_u16(),
+                "created HTTP cache collection"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -386,31 +440,36 @@ impl RemoteStore for HttpCacheRemote {
     }
 
     async fn put_bytes(&self, key: &str, bytes: Bytes) -> Result<()> {
-        let request = self
-            .request(Method::PUT, key)?
-            .header(CONTENT_LENGTH, bytes.len())
-            .body(bytes);
-        let response = self.send("put", request).await?;
-        Self::finish_put(&response)
+        self.put_with(key, bytes.len() as u64, || {
+            let bytes = bytes.clone();
+            async move {
+                Ok(self
+                    .request(Method::PUT, key)?
+                    .header(CONTENT_LENGTH, bytes.len())
+                    .body(bytes))
+            }
+        })
+        .await
     }
 
     async fn put_file(&self, key: &str, path: &Path, size: u64) -> Result<()> {
-        let file = tokio::fs::File::open(path)
-            .await
-            .map_err(|source| Error::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
-        let body = reqwest::Body::wrap_stream(ReaderStream::with_capacity(
-            tokio::io::AsyncReadExt::take(file, size),
-            UPLOAD_CHUNK_BYTES,
-        ));
-        let request = self
-            .request(Method::PUT, key)?
-            .header(CONTENT_LENGTH, size)
-            .body(body);
-        let response = self.send("put", request).await?;
-        Self::finish_put(&response)
+        self.put_with(key, size, || async move {
+            let file = tokio::fs::File::open(path)
+                .await
+                .map_err(|source| Error::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+            let body = reqwest::Body::wrap_stream(ReaderStream::with_capacity(
+                tokio::io::AsyncReadExt::take(file, size),
+                UPLOAD_CHUNK_BYTES,
+            ));
+            Ok(self
+                .request(Method::PUT, key)?
+                .header(CONTENT_LENGTH, size)
+                .body(body))
+        })
+        .await
     }
 
     fn upload_memory(&self, size: u64) -> u64 {
@@ -534,6 +593,10 @@ mod tests {
         authorizations: Vec<Option<String>>,
         requests: Vec<(axum::http::Method, String)>,
         forced: Option<u16>,
+        /// Refuse a `PUT` whose parent collection was never created, as
+        /// `WebDAV` servers do.
+        webdav: bool,
+        collections: std::collections::HashSet<String>,
     }
 
     type Shared = Arc<Mutex<Server>>;
@@ -554,7 +617,22 @@ mod tests {
         if let Some(code) = forced {
             return status(code);
         }
+        if method.as_str() == "MKCOL" {
+            let collection = path.trim_end_matches('/').to_string();
+            state.lock().unwrap().collections.insert(collection);
+            return status(201);
+        }
         if method == axum::http::Method::PUT {
+            let parent = path
+                .rsplit_once('/')
+                .map_or("", |(parent, _)| parent)
+                .to_string();
+            {
+                let server = state.lock().unwrap();
+                if server.webdav && parent != "/cache" && !server.collections.contains(&parent) {
+                    return status(409);
+                }
+            }
             let body = axum::body::to_bytes(request.into_body(), usize::MAX)
                 .await
                 .unwrap();
@@ -694,10 +772,37 @@ mod tests {
             );
         }
         state.lock().unwrap().forced = Some(409);
+        assert!(store
+            .put_bytes(&key, Bytes::from_static(b"x"))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn webdav_collections_under_the_key_prefix_are_created_before_publishing() {
+        let (url, state) = serve().await;
+        state.lock().unwrap().webdav = true;
+        let store = remote(&url);
+        let key = blob_key(&Digest::of_bytes(b"x"));
         store
             .put_bytes(&key, Bytes::from_static(b"x"))
             .await
             .unwrap();
+        assert_eq!(store.head(&key).await.unwrap(), Some(1));
+        assert!(state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .any(|(method, path)| method.as_str() == "MKCOL" && path == "/cache/team/"));
+
+        let file = TempDir::new().unwrap();
+        let path = file.path().join("blob");
+        std::fs::write(&path, b"file body").unwrap();
+        let file_key = blob_key(&Digest::of_bytes(b"file body"));
+        state.lock().unwrap().collections.clear();
+        store.put_file(&file_key, &path, 9).await.unwrap();
+        assert_eq!(store.head(&file_key).await.unwrap(), Some(9));
     }
 
     #[tokio::test]

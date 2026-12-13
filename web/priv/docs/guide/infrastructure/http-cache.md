@@ -50,7 +50,9 @@ provider = "build_cache"
 | `username_env`, `password_env` | Names of environment variables holding basic authentication credentials. Set both, and not `token_env`. |
 | `read_only` | Read the shared cache without publishing to it. |
 
-`key_prefix` must be a relative path without `.` or `..` segments. Struo does
+`key_prefix` must be a relative path without `.` or `..` segments. On a WebDAV
+server, Struo creates the prefix's folders with `MKCOL` the first time an
+upload reports that they are missing. Struo does
 not follow redirects, so configure the server's final endpoint.
 
 The same `kind = "http_cache"` table works in `~/.config/struo/config.toml`
