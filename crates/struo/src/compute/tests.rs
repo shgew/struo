@@ -115,6 +115,56 @@ async fn skips_providers_whose_limits_are_too_small() {
 }
 
 #[tokio::test]
+async fn places_a_platform_request_only_on_a_provider_that_runs_it() {
+    let fixture = Fixture::new();
+    let host = Platform::host();
+    let other = Platform::new(
+        "linux",
+        if host.arch == "riscv64" {
+            "s390x"
+        } else {
+            "riscv64"
+        },
+    );
+    let mut tuist = provider("ci", "tuist");
+    tuist.environment = Some("sha-0123456".into());
+    let compute = fixture.compute([provider("here", "local"), tuist]);
+
+    let native = compute
+        .run(
+            &fixture.cache,
+            fixture.uppercase("hello\n").await.platform(host.clone()),
+        )
+        .await
+        .unwrap();
+    let unplatformed = compute
+        .run(&fixture.cache, fixture.uppercase("hello\n").await)
+        .await
+        .unwrap();
+    let refused = compute
+        .run(
+            &fixture.cache,
+            fixture.uppercase("hello\n").await.platform(other),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(native.placement, "here");
+    assert_eq!(fixture.output(&native).await, "HELLO\n");
+    assert_ne!(
+        unplatformed.action_digest, native.action_digest,
+        "a platform request shared a key with an unplatformed action"
+    );
+    let Error::Unplaceable { rejections } = refused else {
+        panic!("expected no placement, got {refused}");
+    };
+    assert_eq!(rejections.len(), 2, "{rejections:?}");
+    assert!(rejections
+        .iter()
+        .all(|(_, reason)| reason.contains("riscv64") || reason.contains("s390x")));
+}
+
+#[tokio::test]
 async fn uncached_runs_neither_read_nor_write_the_cache() {
     let fixture = Fixture::new();
     let compute = fixture.compute([provider("here", "local")]);

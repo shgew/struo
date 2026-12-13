@@ -8,8 +8,8 @@ use std::time::Duration;
 use struo_cas::{ActionResult, CacheProvider, Digest};
 use struo_core::{
     Action, CacheState, ExecutorResources, InputDigestBuilder, NetworkPolicy, OutputSymlinkMode,
-    RemoteExecution, ResourceLimits, ResourcePool, ResourceRequest, RunOpts, Runner, SandboxMode,
-    WorkspacePath,
+    Platform, RemoteExecution, ResourceLimits, ResourcePool, ResourceRequest, RunOpts, Runner,
+    SandboxMode, WorkspacePath,
 };
 
 use crate::{Cache, Error, Result};
@@ -39,6 +39,7 @@ pub struct RemoteAction {
     outputs: Vec<String>,
     resources: ResourceRequest,
     timeout: Option<Duration>,
+    platform: Option<Platform>,
     cache_policy: CachePolicy,
 }
 
@@ -57,6 +58,7 @@ impl RemoteAction {
             outputs: Vec::new(),
             resources: ResourceRequest::default(),
             timeout: None,
+            platform: None,
             cache_policy: CachePolicy::default(),
         }
     }
@@ -108,6 +110,14 @@ impl RemoteAction {
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
+        self
+    }
+
+    /// Run only on providers that declare this platform, such as
+    /// `Platform::new("linux", "aarch64")`. Without one, any provider fits.
+    #[must_use]
+    pub fn platform(mut self, platform: Platform) -> Self {
+        self.platform = Some(platform);
         self
     }
 
@@ -202,7 +212,9 @@ impl Compute {
                     continue;
                 }
             };
-            if let Some(reason) = limits.rejection(&request.resources, timeout_ms) {
+            if let Some(reason) =
+                limits.rejection(&request.resources, timeout_ms, request.platform.as_ref())
+            {
                 rejections.push((remote.provider.clone(), reason));
                 continue;
             }
@@ -237,7 +249,9 @@ impl Compute {
                     continue;
                 }
             };
-            if let Some(reason) = limits.rejection(&request.resources, timeout_ms) {
+            if let Some(reason) =
+                limits.rejection(&request.resources, timeout_ms, request.platform.as_ref())
+            {
                 rejections.push((remote.provider.clone(), reason));
                 continue;
             }
@@ -314,9 +328,14 @@ fn shared_resources() -> &'static ExecutorResources {
 
 fn build_action(
     request: &RemoteAction,
-    remote: RemoteExecution,
+    mut remote: RemoteExecution,
     timeout_ms: Option<u64>,
 ) -> Result<Action> {
+    if let Some(platform) = &request.platform {
+        remote
+            .properties
+            .insert("requested_platform".into(), platform.to_string().into());
+    }
     let mut digest = InputDigestBuilder::new(INPUT_DIGEST_DOMAIN);
     for (path, content) in &request.inputs {
         digest.push_keyed(path.as_bytes(), content);

@@ -15,6 +15,10 @@ struct Capacity {
     cpus: usize,
     #[serde(rename = "MemTotal")]
     memory: u64,
+    #[serde(rename = "OSType", default)]
+    os: String,
+    #[serde(rename = "Architecture", default)]
+    arch: String,
 }
 
 impl Capacity {
@@ -72,15 +76,21 @@ async fn read(client: &Client) -> Result<Capacity> {
         .control(&[
             "info".into(),
             "--format".into(),
-            "{\"ID\":{{json .ID}},\"NCPU\":{{json .NCPU}},\"MemTotal\":{{json .MemTotal}}}".into(),
+            "{\"ID\":{{json .ID}},\"NCPU\":{{json .NCPU}},\"MemTotal\":{{json .MemTotal}},\"OSType\":{{json .OSType}},\"Architecture\":{{json .Architecture}}}".into(),
         ])
         .await?;
     Capacity::parse(&bytes)
 }
 
-/// The budget the daemon's pool admits against: its CPUs and two thirds of its memory.
-pub(super) async fn limits(client: &Client) -> Result<ResourceLimits> {
-    Ok(read(client).await?.limits())
+/// The budget the daemon's pool admits against, its CPUs and two thirds of
+/// its memory, and the platform its containers run natively when it says.
+pub(super) async fn limits(
+    client: &Client,
+) -> Result<(ResourceLimits, Option<crate::remote::Platform>)> {
+    let capacity = read(client).await?;
+    let platform = (!capacity.os.is_empty() && !capacity.arch.is_empty())
+        .then(|| crate::remote::Platform::new(&capacity.os, &capacity.arch));
+    Ok((capacity.limits(), platform))
 }
 
 pub(super) async fn identity(client: &Client) -> Result<String> {
@@ -133,6 +143,8 @@ mod tests {
             id: "same-daemon-through-different-contexts".into(),
             cpus: 8,
             memory: 8_319_410_176,
+            os: String::new(),
+            arch: String::new(),
         };
         let first_alias = pools.get(&capacity).unwrap();
         let second_alias = pools.get(&capacity).unwrap();
@@ -181,6 +193,8 @@ mod tests {
                 id: "cpu-test".into(),
                 cpus: 2,
                 memory: 3000,
+                os: String::new(),
+                arch: String::new(),
             })
             .unwrap();
         let first = workers.acquire(ResourceRequest::new(2, 1)).await;

@@ -60,7 +60,7 @@ pub use remote::toolchain::{
 };
 pub use remote::{
     bind_execution_image, executor_limits, static_executor_limits, with_operation_supervision,
-    with_state_root, ExecutorLimits,
+    with_state_root, ExecutorLimits, Platform,
 };
 mod reproducibility;
 mod resource_scope;

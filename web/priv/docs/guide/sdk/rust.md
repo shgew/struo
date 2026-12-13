@@ -252,8 +252,17 @@ skipped with its error as the reason.
 | `cache.get_tree(digest, path)` | Restores a stored file or directory, such as an action output, at a path. |
 | `RemoteAction::input(path, digest)` | Places stored content at a path relative to the action root. |
 | `RemoteAction::output(path)` | Declares a file or directory the command produces. |
+| `RemoteAction::platform(platform)` | Runs only on providers that declare this operating system and architecture, such as `Platform::new("linux", "aarch64")`. |
 | `RemoteAction::cache_policy(policy)` | `ReadWrite` by default; `WriteOnly` always runs and stores the result; `Off` neither reads nor stores, for commands that are not reproducible. |
 | `Compute::with_state_root(path)` | Keeps cleanup records for remote sandboxes under `path` instead of the user data directory. |
+
+Platforms use one spelling for every provider: `linux/aarch64`,
+`linux/x86_64`, `macos/aarch64`. `arm64`, `amd64`, and `darwin` are accepted as
+aliases. A Bazel Remote APIs infrastructure declares its platform through the
+`OSFamily` and `Arch` entries of its `platform` table, Tuist workers run
+`linux/x86_64`, and Docker reports the platform of its daemon. An action that
+names a platform is never placed on a provider that declares none, and its
+result is cached separately from the same action without one.
 
 Only successful results are stored. Every `Compute` in a process shares one
 local memory budget, and each `run()` call has its own retry budget for
@@ -277,6 +286,7 @@ The crate root re-exports the types an embedder needs:
 | `Result<T>` | Result alias for every fallible SDK operation. |
 | `Compute`, `RemoteAction`, `Run`, `CachePolicy` | Run an action remotely and read its outcome. |
 | `RemoteExecution` | Names an execution provider for `Compute::new`. |
+| `Platform` | Names an operating system and architecture an action runs on. |
 | `Error` | Reports invalid digests and paths, cache and execution failures, and actions no provider can run. |
 
 Use `digest_from_hex(hex)` when a digest crosses a string boundary, such as

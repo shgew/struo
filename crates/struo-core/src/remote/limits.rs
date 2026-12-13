@@ -11,19 +11,94 @@ use crate::{Executor, RemoteExecution, ResourceRequest, Result};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
-/// Largest action an execution provider runs. `None` means the provider
-/// declares no limit on that axis.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// An operating system and architecture, in one spelling for every
+/// provider: `linux/aarch64`, `linux/x86_64`, `macos/aarch64`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Platform {
+    pub os: String,
+    pub arch: String,
+}
+
+impl Platform {
+    /// Accept the common aliases: `darwin` is `macos`, `arm64` is
+    /// `aarch64`, and `amd64` is `x86_64`.
+    pub fn new(os: &str, arch: &str) -> Self {
+        let os = os.trim().to_ascii_lowercase();
+        let arch = arch.trim().to_ascii_lowercase();
+        Self {
+            os: match os.as_str() {
+                "darwin" | "osx" => "macos".into(),
+                _ => os,
+            },
+            arch: match arch.as_str() {
+                "arm64" => "aarch64".into(),
+                "amd64" | "x64" => "x86_64".into(),
+                _ => arch,
+            },
+        }
+    }
+
+    /// Parse `os/arch`.
+    pub fn parse(value: &str) -> Option<Self> {
+        let (os, arch) = value.split_once('/')?;
+        (!os.trim().is_empty() && !arch.trim().is_empty()).then(|| Self::new(os, arch))
+    }
+
+    /// The platform this process runs on.
+    pub fn host() -> Self {
+        Self::new(std::env::consts::OS, std::env::consts::ARCH)
+    }
+}
+
+impl std::fmt::Display for Platform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.os, self.arch)
+    }
+}
+
+/// Largest action an execution provider runs, and where. `None` means the
+/// provider declares nothing on that axis.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutorLimits {
     pub max_cpu_slots: Option<usize>,
     pub max_memory_bytes: Option<u64>,
     pub max_timeout_ms: Option<u64>,
+    /// Platforms the provider runs natively or through emulation it
+    /// declared. An action that names a platform is never placed on a
+    /// provider that declares none.
+    pub platforms: Option<Vec<Platform>>,
 }
 
 impl ExecutorLimits {
-    /// Why `request` with `timeout_ms` does not fit, or `None` when it does.
-    pub fn rejection(&self, request: &ResourceRequest, timeout_ms: Option<u64>) -> Option<String> {
+    /// Why `request` with `timeout_ms` on `platform` does not fit, or `None`
+    /// when it does.
+    pub fn rejection(
+        &self,
+        request: &ResourceRequest,
+        timeout_ms: Option<u64>,
+        platform: Option<&Platform>,
+    ) -> Option<String> {
         let mut reasons = Vec::new();
+        if let Some(platform) = platform {
+            match &self.platforms {
+                None => reasons.push(format!("{platform} requested, no platform declared")),
+                Some(platforms) if !platforms.contains(platform) => {
+                    let offered = platforms
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>();
+                    reasons.push(format!(
+                        "{platform} requested, runs {}",
+                        if offered.is_empty() {
+                            "none".into()
+                        } else {
+                            offered.join(", ")
+                        }
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
         if let Some(max) = self.max_cpu_slots.filter(|max| request.cpu_slots > *max) {
             reasons.push(format!(
                 "{} CPUs requested, at most {max}",
@@ -56,12 +131,34 @@ impl ExecutorLimits {
 /// before connecting to it.
 pub fn static_executor_limits(remote: &RemoteExecution) -> Result<ExecutorLimits> {
     Ok(match Executor::from_binding(remote)? {
+        Executor::Local => ExecutorLimits {
+            platforms: Some(vec![Platform::host()]),
+            ..ExecutorLimits::default()
+        },
         Executor::Tuist => ExecutorLimits {
             max_timeout_ms: Some(tuist_limits::MAX_TIMEOUT_MS),
+            platforms: Some(vec![Platform::new("linux", "x86_64")]),
+            ..ExecutorLimits::default()
+        },
+        Executor::Reapi => ExecutorLimits {
+            platforms: reapi_platform(remote).map(|platform| vec![platform]),
             ..ExecutorLimits::default()
         },
         _ => ExecutorLimits::default(),
     })
+}
+
+/// The platform a REAPI infrastructure's `OSFamily` and `Arch` properties
+/// request, the property names REAPI defines for this.
+fn reapi_platform(remote: &RemoteExecution) -> Option<Platform> {
+    let properties = remote.properties.get("platform")?.as_object()?;
+    let lookup = |name: &str| {
+        properties
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value.as_str())
+    };
+    Some(Platform::new(lookup("OSFamily")?, lookup("Arch")?))
 }
 
 /// Everything the provider reports, including limits read from its service.
@@ -84,10 +181,11 @@ pub async fn executor_limits(
             }
         }
         Executor::Docker => {
-            let host = super::docker::daemon_limits().await?;
+            let (host, platform) = super::docker::daemon_limits().await?;
             ExecutorLimits {
                 max_cpu_slots: Some(host.cpu_slots),
                 max_memory_bytes: Some(host.memory_bytes),
+                platforms: platform.map(|platform| vec![platform]),
                 ..limits
             }
         }
@@ -131,17 +229,21 @@ mod tests {
             max_cpu_slots: Some(8),
             max_memory_bytes: Some(16 * GIB),
             max_timeout_ms: Some(600_000),
+            platforms: None,
         };
-        assert_eq!(limits.rejection(&request(8, 16 * GIB), Some(600_000)), None);
+        assert_eq!(
+            limits.rejection(&request(8, 16 * GIB), Some(600_000), None),
+            None
+        );
         let reason = limits
-            .rejection(&request(9, 16 * GIB + 1), Some(600_001))
+            .rejection(&request(9, 16 * GIB + 1), Some(600_001), None)
             .unwrap();
         assert!(reason.contains("9 CPUs"), "{reason}");
         assert!(reason.contains("memory"), "{reason}");
         assert!(reason.contains("600001 ms"), "{reason}");
-        assert!(limits.rejection(&request(1, 0), None).is_some());
+        assert!(limits.rejection(&request(1, 0), None, None).is_some());
         assert_eq!(
-            ExecutorLimits::default().rejection(&request(512, u64::MAX), None),
+            ExecutorLimits::default().rejection(&request(512, u64::MAX), None, None),
             None
         );
     }
@@ -153,7 +255,7 @@ mod tests {
         remote.environment = Some("sha-0123456".into());
         let limits = static_executor_limits(&remote).unwrap();
         assert!(limits
-            .rejection(&request(1, 0), Some(20 * 60_000))
+            .rejection(&request(1, 0), Some(20 * 60_000), None)
             .is_some());
         let mut generic = RemoteExecution::provider("fleet");
         generic.executor = Some("reapi".into());

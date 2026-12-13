@@ -21,7 +21,7 @@ pub use struo_cache_core::ActionKeyBuilder;
 pub use struo_cas::{
     ActionResult, CacheProvider, Digest, StagedBlob, StagedBlobReader, Stats, TuistCacheConfig,
 };
-pub use struo_core::RemoteExecution;
+pub use struo_core::{Platform, RemoteExecution};
 
 mod cache;
 mod compute;

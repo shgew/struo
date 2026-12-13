@@ -20,7 +20,7 @@ pub use infrastructure::{with_operation_supervision, with_state_root};
 mod langsmith;
 mod lifecycle;
 mod limits;
-pub use limits::{executor_limits, static_executor_limits, ExecutorLimits};
+pub use limits::{executor_limits, static_executor_limits, ExecutorLimits, Platform};
 mod microsandbox;
 mod northflank;
 mod opensandbox;
