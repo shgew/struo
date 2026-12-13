@@ -213,3 +213,90 @@ fn cache_calls_can_initialize_runtime_concurrently() {
 
     std::env::remove_var("XDG_CACHE_HOME");
 }
+
+fn call(
+    function: extern "C" fn(*const c_char) -> *mut c_char,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    let request = CString::new(request.to_string()).unwrap();
+    response_json(function(request.as_ptr()))
+}
+
+#[test]
+fn compute_runs_an_action_through_submit_and_wait() {
+    let root = tempfile::tempdir().unwrap();
+    let cache_root = root.path().join("cas");
+    let input = root.path().join("input.txt");
+    std::fs::write(&input, "hello\n").unwrap();
+    let put = call(
+        struo_cache_put_tree_json,
+        &serde_json::json!({"local_cache_root": cache_root, "path": input}),
+    );
+    let digest = digest_from_hex(put["value"].as_str().unwrap()).unwrap();
+    let submit = |command: &str, policy: &str| {
+        call(
+            struo_compute_submit_json,
+            &serde_json::json!({
+                "local_cache_root": cache_root,
+                "state_root": root.path().join("state"),
+                "pool": [{"provider": "here", "executor": "local"}],
+                "action": {
+                    "argv": ["/bin/sh", "-c", command],
+                    "env": {"PATH": "/usr/bin:/bin"},
+                    "inputs": {"input.txt": digest.to_hex()},
+                    "outputs": ["result.txt"],
+                    "timeout_ms": 60_000,
+                    "cache_policy": policy,
+                },
+            }),
+        )
+    };
+
+    let submitted = submit("tr a-z A-Z < input.txt > result.txt", "read_write");
+    assert_eq!(submitted["status"], "ok", "{submitted}");
+    let operation = submitted["value"]["operation"].clone();
+    let done = loop {
+        let state = call(
+            struo_operation_wait_json,
+            &serde_json::json!({"operation": operation, "timeout_ms": 1_000}),
+        );
+        assert_eq!(state["status"], "ok", "{state}");
+        if state["value"]["state"] != "running" {
+            break state["value"].clone();
+        }
+    };
+    let forgotten = call(
+        struo_operation_wait_json,
+        &serde_json::json!({"operation": operation}),
+    );
+
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["placement"], "here");
+    assert_eq!(done["result"]["exit_code"], 0);
+    let output =
+        digest_from_hex(done["result"]["outputs"]["result.txt"].as_str().unwrap()).unwrap();
+    let restored = root.path().join("restored.txt");
+    let got = call(
+        struo_cache_get_tree_json,
+        &serde_json::json!({"local_cache_root": cache_root, "digest": output.to_hex(), "path": restored}),
+    );
+    assert_eq!(got["status"], "ok", "{got}");
+    assert_eq!(std::fs::read_to_string(restored).unwrap(), "HELLO\n");
+    assert_eq!(forgotten["status"], "error");
+
+    let slow = submit("sleep 30", "off");
+    let operation = slow["value"]["operation"].clone();
+    let cancelled = call(
+        struo_operation_cancel_json,
+        &serde_json::json!({"operation": operation}),
+    );
+    assert_eq!(cancelled["value"]["state"], "cancelled", "{cancelled}");
+    let after = call(
+        struo_operation_wait_json,
+        &serde_json::json!({"operation": operation}),
+    );
+    assert_eq!(
+        after["status"], "error",
+        "a cancelled operation was still waitable"
+    );
+}

@@ -1,4 +1,5 @@
-//! C foreign-function boundary for the embeddable Struo cache interface.
+//! C foreign-function boundary for the embeddable Struo cache and compute
+//! interfaces.
 //!
 //! The exported functions are safe to call from any host thread. Strings
 //! returned from this module are owned by Rust and must be released with
@@ -17,6 +18,7 @@ use tokio::runtime::Runtime;
 
 use crate::{digest_from_hex, ActionKeyBuilder, Cache};
 
+mod compute;
 mod protocol;
 
 use protocol::{
@@ -194,6 +196,49 @@ pub extern "C" fn struo_cache_stats_json(request_json: *const c_char) -> *mut c_
     })
 }
 
+/// Store a file or directory as an action input and return its digest.
+#[no_mangle]
+pub extern "C" fn struo_cache_put_tree_json(request_json: *const c_char) -> *mut c_char {
+    run_json::<FilePutRequest, _>(request_json, |request| {
+        let cache = cache_from_selection(request.cache)?;
+        block_on(async {
+            cache
+                .put_tree(request.path)
+                .await
+                .map(|digest| digest.to_hex())
+        })
+    })
+}
+
+/// Restore a stored file or directory, such as an action output, at a path.
+#[no_mangle]
+pub extern "C" fn struo_cache_get_tree_json(request_json: *const c_char) -> *mut c_char {
+    run_json::<BlobFileRequest, _>(request_json, |request| {
+        let digest = digest_from_hex(&request.digest)?;
+        let cache = cache_from_selection(request.cache)?;
+        block_on(async { cache.get_tree(digest, request.path).await.map(|()| true) })
+    })
+}
+
+/// Start running an action remotely and return its operation number.
+#[no_mangle]
+pub extern "C" fn struo_compute_submit_json(request_json: *const c_char) -> *mut c_char {
+    run_json::<compute::SubmitRequest, _>(request_json, compute::submit)
+}
+
+/// Wait up to `timeout_ms` for an operation, returning `running`, its
+/// outcome, or its error. Zero checks without waiting.
+#[no_mangle]
+pub extern "C" fn struo_operation_wait_json(request_json: *const c_char) -> *mut c_char {
+    run_json::<compute::OperationRequest, _>(request_json, |request| compute::wait(&request))
+}
+
+/// Stop an operation. Sandboxes it created are still deleted.
+#[no_mangle]
+pub extern "C" fn struo_operation_cancel_json(request_json: *const c_char) -> *mut c_char {
+    run_json::<compute::OperationRequest, _>(request_json, |request| compute::cancel(&request))
+}
+
 fn cache_from_selection(selection: CacheSelection) -> crate::Result<Cache> {
     match (selection.local_cache_root, selection.workspace_root) {
         (None, None) => Ok(Cache::new()),
@@ -230,7 +275,11 @@ where
 }
 
 fn block_on<T>(work: impl std::future::Future<Output = crate::Result<T>>) -> crate::Result<T> {
-    let runtime = if let Some(runtime) = RUNTIME.get() {
+    runtime()?.block_on(work)
+}
+
+fn runtime() -> crate::Result<&'static Runtime> {
+    Ok(if let Some(runtime) = RUNTIME.get() {
         runtime
     } else {
         let _guard = RUNTIME_INIT
@@ -259,8 +308,7 @@ fn block_on<T>(work: impl std::future::Future<Output = crate::Result<T>>) -> cra
                 message: "runtime initialization completed without caching a runtime".to_string(),
             })?
         }
-    };
-    runtime.block_on(work)
+    })
 }
 
 fn response_ok<T: Serialize>(value: T) -> *mut c_char {

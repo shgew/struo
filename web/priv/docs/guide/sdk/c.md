@@ -102,6 +102,46 @@ Pass the returned digest as `action_digest` to the action-result functions:
 | `struo_cache_forget_action_json` | Removes action metadata without deleting referenced blobs and returns whether it existed. |
 | `struo_cache_stats_json` | Reports statistics for the local cache tier. |
 
+## Run actions remotely
+
+The C library runs actions through the same `Compute` placement as the
+[Rust SDK](/guide/sdk/rust#run-actions-remotely). Store inputs with
+`struo_cache_put_tree_json`, submit the action, then wait for it:
+
+```c
+char *submitted = struo_compute_submit_json(
+    "{\"workspace_root\":\".\",\"action\":{"
+    "\"argv\":[\"make\",\"kernel\"],"
+    "\"inputs\":{\"src\":\"<digest from struo_cache_put_tree_json>\"},"
+    "\"outputs\":[\"out/vmlinux\"],\"timeout_ms\":600000}}");
+/* {"status":"ok","value":{"operation":1}} */
+struo_string_free(submitted);
+
+char *state = struo_operation_wait_json("{\"operation\":1,\"timeout_ms\":250}");
+/* "state" is "running", "done", or "cancelled" */
+struo_string_free(state);
+```
+
+| Function | Use |
+| --- | --- |
+| `struo_cache_put_tree_json` | Stores the file or directory at `path` and returns the digest an input takes. |
+| `struo_cache_get_tree_json` | Restores the file or directory stored under `digest` at `path`, such as an action output. |
+| `struo_compute_submit_json` | Starts an action and returns its `operation` number. |
+| `struo_operation_wait_json` | Waits up to `timeout_ms` and returns `running`, `done` with `action_digest`, `placement`, `cached`, and `result`, or `cancelled`. A failed action returns an error response. |
+| `struo_operation_cancel_json` | Stops an operation. |
+
+The `action` object takes `argv`, `env`, `cwd`, `inputs` (paths to digests),
+`outputs`, `cpus`, `memory_bytes`, `timeout_ms`, `platform` (such as
+`linux/aarch64`), `cache_policy` (`read_write`, `write_only`, or `off`), and
+`accept_undeclared_size`. Without a `pool` array of providers, the request
+uses the execution provider of `workspace_root`, or the infrastructure named
+by `provider`. `state_root` keeps cleanup records for remote sandboxes under
+a directory of your choice.
+
+Waiting does not block other calls, so an event loop can poll with a short
+timeout. An operation is forgotten once a wait returns its outcome or it is
+cancelled, and only one wait per operation may run at a time.
+
 ## Errors and types
 
 Failures, including invalid JSON, invalid digests, and cache errors, return the

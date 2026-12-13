@@ -14,6 +14,9 @@
 //! ```
 
 #![deny(missing_docs)]
+// Proving that a remote run is `Send`, so the C boundary can spawn it,
+// walks every execution adapter's future and exceeds the default depth.
+#![recursion_limit = "256"]
 
 pub use cache::{digest_from_hex, Cache, Error, Result};
 pub use compute::{CachePolicy, Compute, RemoteAction, Run};
