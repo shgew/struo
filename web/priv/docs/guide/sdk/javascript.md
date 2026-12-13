@@ -384,9 +384,11 @@ const sorted = await compute.getBlob(run.result.outputs["sorted.txt"]);
 
 Digests use SHA-256 and look like `{ hash, sizeBytes }`, as the Remote
 Execution API defines them. Inputs are file contents or digests from
-`putBlob()`, by path. gRPC-web cannot stream uploads, so each input must fit in
-one batch call of 3 MiB. Output directories are listed by path, but their
-contents are not read yet.
+`putBlob()`, by path. `outputs` lists every output file by path, including the
+files inside a declared output directory. Small blobs travel in batch calls
+sized to the limit the service reports, and larger ones through ByteStream.
+gRPC-web cannot stream a request body as it is produced, so a large upload is
+held in memory and sent as one request with every chunk.
 
 The executor can also run in the browser. `createExecutor` answers the same
 calls from memory and runs commands you write as JavaScript functions.

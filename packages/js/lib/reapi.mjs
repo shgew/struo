@@ -111,7 +111,10 @@ export function decodeActionResult(bytes) {
     const file = decode(entry);
     outputs[text(first(file, 1))] = decodeDigest(first(file, 2));
   }
-  const directories = all(fields, 3).map((entry) => text(first(decode(entry), 1)));
+  const directories = all(fields, 3).map((entry) => {
+    const directory = decode(entry);
+    return { path: text(first(directory, 1)), treeDigest: decodeDigest(first(directory, 3)) };
+  });
   const digest = (field) => (first(fields, field) ? decodeDigest(first(fields, field)) : null);
   return {
     exitCode: first(fields, 4) ?? 0,
@@ -124,10 +127,12 @@ export function decodeActionResult(bytes) {
   };
 }
 
-export function encodeActionResult({ exitCode, stdout, stderr, outputs }) {
+export function encodeActionResult({ exitCode, stdout, stderr, outputs, outputDirectories = {} }) {
   return encode([
     ...Object.entries(outputs).sort(byName)
       .map(([path, digest]) => [2, encode([[1, path], [2, encodeDigest(digest)]])]),
+    ...Object.entries(outputDirectories).sort(byName)
+      .map(([path, digest]) => [3, encode([[1, path], [3, encodeDigest(digest)]])]),
     [4, exitCode],
     [6, stdout ? encodeDigest(stdout) : null],
     [8, stderr ? encodeDigest(stderr) : null],
@@ -144,4 +149,54 @@ export const encodeStatus = ({ code, message }) => encode([[1, code], [2, messag
 
 export function statusError(status, what) {
   return new StruoError(`${what} failed with gRPC status ${status.code}${status.message ? `: ${status.message}` : ""}`);
+}
+
+/**
+ * A Tree message for files under one output directory, by path relative to
+ * it, with every subdirectory as a child.
+ */
+export async function encodeTree(files) {
+  const children = [];
+  const build = async (entries) => {
+    const here = [];
+    const below = new Map();
+    for (const [path, digest] of entries) {
+      const split = path.indexOf("/");
+      if (split < 0) {
+        here.push({ name: path, digest });
+      } else {
+        const name = path.slice(0, split);
+        if (!below.has(name)) below.set(name, []);
+        below.get(name).push([path.slice(split + 1), digest]);
+      }
+    }
+    const directories = [];
+    for (const [name, nested] of below) {
+      const bytes = await build(nested);
+      children.push(bytes);
+      directories.push({ name, digest: await digestOf(bytes) });
+    }
+    return encodeDirectory({ files: here, directories });
+  };
+  const root = await build([...files]);
+  return encode([[1, root], ...children.map((child) => [2, child])]);
+}
+
+/** The files a Tree holds, by path relative to its root. */
+export async function decodeTree(bytes) {
+  const fields = decode(bytes);
+  const children = new Map();
+  for (const child of all(fields, 2)) children.set((await digestOf(child)).hash, child);
+  const files = {};
+  const walk = (directory, prefix) => {
+    const { files: nodes, directories } = decodeDirectory(directory);
+    for (const file of nodes) files[prefix + file.name] = file.digest;
+    for (const dir of directories) {
+      const child = children.get(dir.digest.hash);
+      if (!child) throw new StruoError(`Tree is missing directory ${dir.digest.hash}`);
+      walk(child, `${prefix}${dir.name}/`);
+    }
+  };
+  walk(first(fields, 1) ?? new Uint8Array(), "");
+  return files;
 }

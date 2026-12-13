@@ -1,16 +1,18 @@
 // Run actions on a Remote Execution API service from a browser, over gRPC-web.
 import { StruoError } from "./error.mjs";
-import { GRPC_WEB_HEADERS, all, decode, encode, first, frame, unframe } from "./protobuf.mjs";
+import { GRPC_WEB_HEADERS, all, concat, decode, encode, first, frame, unframe } from "./protobuf.mjs";
 import {
-  SERVICE, decodeActionResult, decodeDigest, decodeStatus, digestOf, encodeAction,
+  SERVICE, decodeActionResult, decodeDigest, decodeStatus, decodeTree, digestOf, encodeAction,
   encodeCommand, encodeDigest, encodeDirectory, statusError, validDigest,
 } from "./reapi.mjs";
 
 const NOT_FOUND = 5;
 const CACHE_POLICIES = new Set(["readWrite", "writeOnly", "off"]);
-// gRPC-web has no client streaming, so ByteStream uploads are out of reach
-// and every blob travels in a batch call. Servers accept at least 4 MiB.
-const BATCH_BYTES = 3 * 1024 * 1024;
+// The batch size a server that does not report one accepts, and room left
+// in each batch for the message around the blobs.
+const DEFAULT_BATCH_BYTES = 4 * 1024 * 1024;
+const BATCH_OVERHEAD_BYTES = 64 * 1024;
+const WRITE_CHUNK_BYTES = 1024 * 1024;
 
 /**
  * Runs actions on one Remote Execution API instance reached over gRPC-web,
@@ -23,6 +25,7 @@ export class Compute {
   #headers;
   #fetch;
   #inline = new Map();
+  #limits;
 
   constructor({ url, instanceName = "", headers = {}, fetch = globalThis.fetch.bind(globalThis) } = {}) {
     if (typeof url !== "string" || url.length === 0) throw new TypeError("url must be the gRPC-web endpoint");
@@ -47,6 +50,14 @@ export class Compute {
     const inline = this.#inline.get(digest.hash);
     if (inline) return inline;
     if (digest.sizeBytes === 0) return new Uint8Array();
+    if (digest.sizeBytes > (await this.#limitsOnce(signal)).batchBytes) {
+      // ByteStream.Read streams from the server, which gRPC-web supports.
+      const prefix = this.#instanceName ? `${this.#instanceName}/` : "";
+      const messages = await this.#call("google.bytestream.ByteStream", "Read", encode([
+        [1, `${prefix}blobs/${digest.hash}/${digest.sizeBytes}`],
+      ]), signal);
+      return concat(messages.flatMap((message) => all(decode(message), 10)));
+    }
     const [response] = await this.#call("ContentAddressableStorage", "BatchReadBlobs", encode([
       [1, this.#instanceName],
       [2, encodeDigest(digest)],
@@ -102,8 +113,25 @@ export class Compute {
     return {
       actionDigest,
       cached: first(response, 2) === 1,
-      result: await this.#keepInline(decodeActionResult(first(response, 1) ?? new Uint8Array())),
+      result: await this.#finish(decodeActionResult(first(response, 1) ?? new Uint8Array()), signal),
     };
+  }
+
+  /** The server's batch limit, asked once. */
+  #limitsOnce(signal) {
+    this.#limits ??= this.#call("Capabilities", "GetCapabilities", encode([[1, this.#instanceName]]), signal)
+      .then(([response]) => {
+        const cache = decode(first(decode(response ?? new Uint8Array()), 1) ?? new Uint8Array());
+        const reported = first(cache, 4) ?? 0;
+        const total = reported > 0 ? reported : DEFAULT_BATCH_BYTES;
+        return { batchBytes: total - Math.min(BATCH_OVERHEAD_BYTES, Math.floor(total / 8)) };
+      })
+      .catch((error) => {
+        this.#limits = undefined;
+        if (error.grpcStatus == null) throw error;
+        return { batchBytes: DEFAULT_BATCH_BYTES - BATCH_OVERHEAD_BYTES };
+      });
+    return this.#limits;
   }
 
   async #inputRoot(inputs, store) {
@@ -132,12 +160,49 @@ export class Compute {
 
   async #upload(blobs, signal) {
     if (blobs.size === 0) return;
-    const digests = await Promise.all([...blobs.values()].map(digestOf));
+    const { batchBytes } = await this.#limitsOnce(signal);
+    const missing = await this.#missing([...blobs.values()], signal);
+    const small = new Map();
+    for (const digest of missing) {
+      const bytes = blobs.get(digest.hash);
+      if (!bytes) continue;
+      if (digest.sizeBytes <= batchBytes) {
+        small.set(digest.hash, bytes);
+        continue;
+      }
+      // ByteStream.Write is a client stream. gRPC-web cannot stream a request
+      // body as it is produced, but one body can carry every chunk.
+      const prefix = this.#instanceName ? `${this.#instanceName}/` : "";
+      const resource = `${prefix}uploads/${crypto.randomUUID()}/blobs/${digest.hash}/${digest.sizeBytes}`;
+      const chunks = [];
+      for (let offset = 0; offset < bytes.length; offset += WRITE_CHUNK_BYTES) {
+        const end = Math.min(offset + WRITE_CHUNK_BYTES, bytes.length);
+        chunks.push(encode([
+          [1, offset === 0 ? resource : null],
+          [2, offset],
+          [3, end === bytes.length],
+          [10, bytes.subarray(offset, end)],
+        ]));
+      }
+      const [reply] = await this.#call("google.bytestream.ByteStream", "Write", chunks, signal);
+      const committed = first(decode(reply ?? new Uint8Array()), 1) ?? 0;
+      if (committed !== digest.sizeBytes) {
+        throw new StruoError(`Uploading ${digest.hash} committed ${committed} of ${digest.sizeBytes} bytes`);
+      }
+    }
+    await this.#batchUpload(small, [...small.keys()].map((hash) => ({ hash, sizeBytes: small.get(hash).length })), batchBytes, signal);
+  }
+
+  async #missing(contents, signal) {
+    const digests = await Promise.all(contents.map(digestOf));
     const [response] = await this.#call("ContentAddressableStorage", "FindMissingBlobs", encode([
       [1, this.#instanceName],
       ...digests.map((digest) => [2, encodeDigest(digest)]),
     ]), signal);
-    const missing = all(decode(response ?? new Uint8Array()), 2).map(decodeDigest);
+    return all(decode(response ?? new Uint8Array()), 2).map(decodeDigest);
+  }
+
+  async #batchUpload(blobs, digests, batchBytes, signal) {
     let batch = [];
     let size = 0;
     const flush = async () => {
@@ -153,12 +218,9 @@ export class Compute {
       batch = [];
       size = 0;
     };
-    for (const digest of missing) {
+    for (const digest of digests) {
       if (!blobs.has(digest.hash)) continue;
-      if (digest.sizeBytes > BATCH_BYTES) {
-        throw new StruoError(`Blob ${digest.hash} is ${digest.sizeBytes} bytes; gRPC-web uploads take at most ${BATCH_BYTES}`);
-      }
-      if (size + digest.sizeBytes > BATCH_BYTES) await flush();
+      if (size + digest.sizeBytes > batchBytes) await flush();
       batch.push(digest);
       size += digest.sizeBytes;
     }
@@ -171,29 +233,36 @@ export class Compute {
         [1, this.#instanceName],
         [2, encodeDigest(actionDigest)],
       ]), signal);
-      return this.#keepInline(decodeActionResult(response ?? new Uint8Array()));
+      return this.#finish(decodeActionResult(response ?? new Uint8Array()), signal);
     } catch (error) {
       if (error.grpcStatus === NOT_FOUND) return null;
       throw error;
     }
   }
 
-  // Keep streams the server returned inline so getBlob reads them locally.
-  async #keepInline({ stdoutRaw, stderrRaw, ...result }) {
+  // Keep streams the server returned inline so getBlob reads them locally,
+  // and list the files inside output directories next to output files.
+  async #finish({ stdoutRaw, stderrRaw, outputDirectories, ...result }, signal) {
     for (const [name, raw] of [["stdout", stdoutRaw], ["stderr", stderrRaw]]) {
       if (raw && !result[name]) {
         result[name] = await digestOf(raw);
         this.#inline.set(result[name].hash, raw);
       }
     }
+    for (const { path, treeDigest } of outputDirectories) {
+      const files = await decodeTree(await this.getBlob(treeDigest, { signal }));
+      for (const [relative, digest] of Object.entries(files)) result.outputs[`${path}/${relative}`] = digest;
+    }
+    result.outputDirectories = outputDirectories.map(({ path }) => path);
     return result;
   }
 
-  async #call(service, method, message, signal) {
-    const response = await this.#fetch(`${this.#url}/${SERVICE}.${service}/${method}`, {
+  async #call(service, method, requests, signal) {
+    const qualified = service.includes(".") ? service : `${SERVICE}.${service}`;
+    const response = await this.#fetch(`${this.#url}/${qualified}/${method}`, {
       method: "POST",
       headers: { ...this.#headers, ...GRPC_WEB_HEADERS },
-      body: frame([message]),
+      body: frame(Array.isArray(requests) ? requests : [requests]),
       signal,
     });
     signal?.throwIfAborted();

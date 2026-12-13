@@ -23,9 +23,9 @@ export interface RemoteResult {
   exitCode: number;
   stdout: Digest | null;
   stderr: Digest | null;
-  /** Output files by path. */
+  /** Output files by path, including the files inside output directories. */
   outputs: Record<string, Digest>;
-  /** Output directories by path. Their contents are not read yet. */
+  /** Declared outputs that the command produced as directories. */
   outputDirectories: string[];
 }
 
@@ -66,7 +66,7 @@ export interface CommandResult {
   exitCode?: number;
   stdout?: string | Uint8Array;
   stderr?: string | Uint8Array;
-  /** Produced files by path; only declared outputs are kept. */
+  /** Produced files by path. Only declared outputs, and files under declared output directories, are kept. */
   files?: Record<string, string | Uint8Array>;
 }
 
@@ -78,6 +78,8 @@ export interface Executor {
 /** A Remote Execution API executor with in-memory storage, whose commands are JavaScript functions. */
 export function createExecutor(options: {
   commands: Record<string, (context: CommandContext) => CommandResult | Promise<CommandResult>>;
+  /** Largest batch call the executor accepts. Defaults to 4 MiB. */
+  maxBatchBytes?: number;
 }): Executor;
 /** Answer gRPC-web requests that workerFetch posts, from inside a Web Worker. */
 export function serveWorker(executor: Executor, scope?: { addEventListener: Worker["addEventListener"]; postMessage: Worker["postMessage"] }): void;

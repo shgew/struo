@@ -83,3 +83,34 @@ test("reports gRPC errors from an unknown service", async () => {
   await assert.rejects(other.run({ argv: ["upper"] }), /status 16: token expired/);
   assert.ok(compute);
 });
+
+test("large blobs go up and come back over ByteStream", async () => {
+  const executor = createExecutor({
+    maxBatchBytes: 200_000,
+    commands: {
+      split: ({ files }) => {
+        const input = files.get("big.bin");
+        return {
+          files: {
+            "out/copy.bin": input,
+            "out/parts/head.bin": input.subarray(0, 10),
+            "out/parts/deep/tail.bin": input.subarray(-10),
+          },
+        };
+      },
+    },
+  });
+  const compute = new Compute({ url: "https://executor.test", fetch: executor.fetch });
+  const big = new Uint8Array(500_000).map((_, index) => (index * 7) % 251);
+
+  const run = await compute.run({ argv: ["split"], inputs: { "big.bin": big }, outputs: ["out"] });
+
+  assert.equal(run.result.exitCode, 0);
+  assert.deepEqual(Object.keys(run.result.outputs).sort(), ["out/copy.bin", "out/parts/deep/tail.bin", "out/parts/head.bin"]);
+  assert.deepEqual(run.result.outputDirectories, ["out"]);
+  assert.deepEqual(await compute.getBlob(run.result.outputs["out/copy.bin"]), big);
+  assert.deepEqual(await compute.getBlob(run.result.outputs["out/parts/deep/tail.bin"]), big.subarray(-10));
+  const cached = await compute.run({ argv: ["split"], inputs: { "big.bin": big }, outputs: ["out"] });
+  assert.equal(cached.cached, true);
+  assert.deepEqual(Object.keys(cached.result.outputs).sort(), Object.keys(run.result.outputs).sort());
+});
