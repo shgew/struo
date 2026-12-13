@@ -1,8 +1,7 @@
 # HTTP Build Cache
 
 Share Struo cache results across machines and CI through any HTTP or WebDAV
-server that supports `GET`, `HEAD`, and `PUT`, such as `struo cache serve`, or
-through a Bazel HTTP remote cache such as bazel-remote.
+server that supports `GET`, `HEAD`, and `PUT`, such as `struo cache serve`.
 
 Every machine keeps its local cache, consults the server on a local miss, and
 publishes new results to it. Run Struo's own cache server, or point it at a
@@ -18,8 +17,8 @@ WebDAV server you already run.
 | Project setup | Manual [configuration](#configuration) |
 | Authentication | [Bearer or basic credentials](#authentication) |
 
-Cross-machine reuse is verified with `struo cache serve`, an rclone WebDAV
-server, and bazel-remote's HTTP port. Hosted caches are unverified.
+Cross-machine reuse is verified with `struo cache serve` and an rclone WebDAV
+server. Hosted caches are unverified.
 
 ## Prerequisites
 
@@ -50,7 +49,6 @@ provider = "build_cache"
 | `token_env` | Name of an environment variable holding a bearer token. |
 | `username_env`, `password_env` | Names of environment variables holding basic authentication credentials. Set both, and not `token_env`. |
 | `read_only` | Read the shared cache without publishing to it. |
-| `layout` | `struo` (default) for Struo's own key layout, or `bazel` for a [Bazel HTTP remote cache](#use-a-bazel-http-cache). |
 
 `key_prefix` must be a relative path without `.` or `..` segments. On a WebDAV
 server, Struo creates the prefix's folders with `MKCOL` the first time an
@@ -117,27 +115,13 @@ including idle connections. Network idle timeouts are ten seconds.
 
 This command does not provision infrastructure.
 
-### Use a Bazel HTTP cache
+### Use a Bazel cache instead
 
-Bazel's HTTP remote cache servers, such as bazel-remote, accept only Bazel's
-`ac/` and `cas/` paths and check every upload, so they reject Struo's own
-layout. Set `layout = "bazel"` to use one:
-
-```toml
-[infrastructures.build_cache]
-kind = "http_cache"
-url = "https://bazel-cache.example.com"
-layout = "bazel"
-token_env = "BUILD_CACHE_TOKEN"
-```
-
-Struo stores each value under its SHA-256 in `cas/`, and records which value
-belongs to a Struo key in an `ac/` entry, so Struo's entries sit beside
-Bazel's own without colliding. The
-[Bazel Remote APIs provider](/guide/infrastructure/reapi#bazel-http-caches)
-reaches the same servers with an `https://` URL, as Bazel's `--remote_cache`
-does, and switches to gRPC, which can also run actions, when the service
-offers it.
+Bazel's remote cache servers, such as bazel-remote, accept only Bazel's `ac/`
+and `cas/` paths and check every upload, so they reject this provider's
+layout. Use the [Bazel Remote APIs provider](/guide/infrastructure/reapi)
+for them, with a `grpcs://` URL or, for an HTTP-only server, an `https://`
+one.
 
 ### Use it from CI
 

@@ -349,13 +349,11 @@ fn http_cache_remote(
         config.username_env.as_deref(),
         config.password_env.as_deref(),
     )?;
-    let http = struo_cas::HttpCacheRemote::new(&config.url, config.key_prefix.as_deref(), auth)?;
-    Ok(match config.layout {
-        struo_frontend::HttpCacheLayout::Struo => std::sync::Arc::new(http),
-        struo_frontend::HttpCacheLayout::Bazel => {
-            std::sync::Arc::new(struo_cas::BazelHttpRemote::new(http))
-        }
-    })
+    Ok(std::sync::Arc::new(struo_cas::HttpCacheRemote::new(
+        &config.url,
+        config.key_prefix.as_deref(),
+        auth,
+    )?))
 }
 
 fn take_named_user_provider(config: &mut UserConfig, name: &str) -> Option<UserCacheProvider> {

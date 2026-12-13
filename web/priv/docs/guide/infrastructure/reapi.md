@@ -115,8 +115,8 @@ Struo stores its entries in the server's `ac/` and `cas/` paths, as described
 in the [HTTP cache contract](/reference/infrastructure/cache#bazel-layout).
 HTTP caches cannot run actions, so bind execution only to a `grpc://` or
 `grpcs://` service. Credentials travel only over HTTPS, or plain HTTP to
-`localhost`. The [HTTP cache provider](/guide/infrastructure/http-cache#use-a-bazel-http-cache)
-reaches the same servers with a key prefix or basic authentication.
+`localhost`. To keep Struo's entries under a path, such as one per team,
+include it in the URL.
 
 ### Restrict untrusted jobs
 

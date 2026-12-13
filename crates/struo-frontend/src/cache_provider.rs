@@ -89,21 +89,6 @@ pub struct HttpCacheProviderConfig {
     /// Read the shared cache without publishing to it.
     #[serde(default)]
     pub read_only: bool,
-    /// How keys map to paths on the server.
-    #[serde(default)]
-    pub layout: HttpCacheLayout,
-}
-
-/// The path layout an HTTP cache server expects.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HttpCacheLayout {
-    /// Struo's own flat layout, for any server that stores opaque values.
-    #[default]
-    Struo,
-    /// Bazel's HTTP remote cache layout, `ac/<sha256>` and `cas/<sha256>`,
-    /// for servers such as bazel-remote that validate entries.
-    Bazel,
 }
 
 /// A service that speaks the Remote Execution API, such as a Bazel remote

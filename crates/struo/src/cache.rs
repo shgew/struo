@@ -119,15 +119,9 @@ impl Cache {
                 )?;
                 let http =
                     struo_cas::HttpCacheRemote::new(&cache.url, cache.key_prefix.as_deref(), auth)?;
-                let store: std::sync::Arc<dyn struo_cas::RemoteStore> = match cache.layout {
-                    struo_frontend::HttpCacheLayout::Struo => std::sync::Arc::new(http),
-                    struo_frontend::HttpCacheLayout::Bazel => {
-                        std::sync::Arc::new(struo_cas::BazelHttpRemote::new(http))
-                    }
-                };
                 CacheProvider::remote(
                     xdg.struo_cas(),
-                    store,
+                    std::sync::Arc::new(http),
                     struo_cas::RemoteAccess::from_config(cache.read_only)?,
                 )
             }

@@ -372,7 +372,6 @@ read_only = true
                 username_env: Some("DEPOT_ORG_ID".to_string()),
                 password_env: Some("DEPOT_CACHE_TOKEN".to_string()),
                 read_only: true,
-                layout: crate::HttpCacheLayout::Struo,
             },
         })
     );

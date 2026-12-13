@@ -126,12 +126,13 @@ the object storage layout above.
 
 ### Bazel layout
 
-With `layout = "bazel"`, Struo uses the paths of Bazel's HTTP remote cache
-protocol under the configured URL and key prefix instead:
+A [`reapi` provider](/guide/infrastructure/reapi#bazel-http-caches) with an
+`http://` or `https://` URL uses the paths of Bazel's HTTP remote cache
+protocol under that URL instead:
 
 ```text
-<url>/<key_prefix>cas/<sha256-hex>   value bytes, named by their SHA-256
-<url>/<key_prefix>ac/<sha256-hex>    REAPI ActionResult protobuf
+<url>/cas/<sha256-hex>   value bytes, named by their SHA-256
+<url>/ac/<sha256-hex>    REAPI ActionResult protobuf
 ```
 
 Every Struo value, blob or action record, is stored at `cas/` under the
@@ -145,7 +146,8 @@ entry or `cas/` object is a miss.
 
 Uploads write the `cas/` object first and the `ac/` entry last, so a reader
 never sees an entry whose value is not yet stored. Status handling matches the
-Struo layout. Batched availability and zstd downloads are not used, and Struo
+Struo layout, and credentials come from the provider's `token_env` and
+`headers_env`. Batched availability and zstd downloads are not used, and Struo
 does not send Bazel's own action keys, so its entries never answer Bazel
 builds.
 

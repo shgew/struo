@@ -48,7 +48,7 @@ pub use cache_provider::{
     BlaxelExecutionProviderConfig, BoatExecutionProviderConfig, CacheProviderConfig,
     CloudflareExecutionProviderConfig, DaytonaExecutionProviderConfig,
     DockerExecutionProviderConfig, E2bExecutionProviderConfig, ExecutionProviderConfig,
-    HttpCacheLayout, HttpCacheProviderConfig, InfrastructureConfig, InfrastructureProviderConfig,
+    HttpCacheProviderConfig, InfrastructureConfig, InfrastructureProviderConfig,
     LangSmithExecutionProviderConfig, MicrosandboxExecutionProviderConfig,
     NamedCacheProviderConfig, NorthflankExecutionProviderConfig, ObjectStoreCacheProviderConfig,
     OpenSandboxExecutionProviderConfig, ReapiProviderConfig, RunloopExecutionProviderConfig,
