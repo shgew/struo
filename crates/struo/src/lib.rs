@@ -1,7 +1,7 @@
 //! Embed Struo in Rust, Swift, Objective-C, or C.
 //!
 //! The Rust programming interface gives embedders a small, stable entry point
-//! for cache access.
+//! for cache access and for running actions on remote execution providers.
 //!
 //! ```no_run
 //! # async fn example() -> struo::Result<()> {
@@ -16,12 +16,15 @@
 #![deny(missing_docs)]
 
 pub use cache::{digest_from_hex, Cache, Error, Result};
+pub use compute::{CachePolicy, Compute, RemoteAction, Run};
 pub use struo_cache_core::ActionKeyBuilder;
 pub use struo_cas::{
     ActionResult, CacheProvider, Digest, StagedBlob, StagedBlobReader, Stats, TuistCacheConfig,
 };
+pub use struo_core::RemoteExecution;
 
 mod cache;
+mod compute;
 
 // The C ABI entry points are the workspace's only sanctioned use of
 // `unsafe`: they dereference caller-supplied pointers and hand back

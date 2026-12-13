@@ -3,8 +3,10 @@
 Use the `struo` crate to store blobs and action results in a local or shared
 Struo cache from Rust applications and tools, with async, bounded-memory APIs.
 
-The crate exposes cache primitives only; script execution belongs to the
-command line. See the [SDK overview](/guide/sdk/) to compare languages.
+The crate also [runs actions remotely](#run-actions-remotely) on a configured
+execution provider and caches their results. Script execution and graph
+builds belong to the command line. See the [SDK overview](/guide/sdk/) to
+compare languages.
 
 ## Installation
 
@@ -196,6 +198,68 @@ If your integration already owns capacity for two workers, use
 encoding. Its guard must cover both workers. When that extra capacity is not
 available, use `put_produced` instead.
 
+## Run actions remotely
+
+`Compute` runs one command on an execution provider, such as a
+[Bazel Remote APIs](/guide/infrastructure/reapi) service or
+[Tuist](/guide/infrastructure/tuist), and stores the result in the cache. The
+command receives only the inputs you pass by digest and returns only the
+outputs you declare:
+
+```rust
+use std::time::Duration;
+use struo::{Cache, Compute, RemoteAction};
+
+#[tokio::main]
+async fn main() -> struo::Result<()> {
+    let cache = Cache::from_workspace(".")?;
+    let compute = Compute::from_workspace(".", None)?;
+
+    let action = RemoteAction::new(["make", "-j8", "kernel"])
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .input("src", cache.put_tree("src").await?)
+        .output("out/vmlinux")
+        .cpus(8)
+        .memory_bytes(16 << 30)
+        .timeout(Duration::from_secs(20 * 60));
+
+    let run = compute.run(&cache, action).await?;
+    println!("exit {} on {} (cached: {})", run.result.exit_code, run.placement, run.cached);
+    if let Some(kernel) = run.result.outputs.get("out/vmlinux") {
+        cache.get_tree(*kernel, "vmlinux").await?;
+    }
+    Ok(())
+}
+```
+
+`Compute::from_workspace(workspace, provider)` selects the execution provider
+the command line would use for that workspace, or the infrastructure named
+`provider`. `Compute::new(pool)` takes an ordered list of `RemoteExecution`
+bindings instead. Results are cached per provider, so two providers never
+share a result.
+
+`run()` returns a cached result without starting a machine when one exists.
+Otherwise it sends the action to the first provider in the pool whose CPUs,
+memory, and timeout limits fit the request, and never asks a provider to run
+it on less than it requested. When no provider fits, it returns
+`Error::Unplaceable` with each provider's reason. A provider whose
+configuration is incomplete, or whose service cannot report its limits, is
+skipped with its error as the reason.
+
+| API | Use |
+| --- | --- |
+| `cache.put_tree(path)` | Stores a file or directory, with executable modes and safe symbolic links, and returns the digest an input takes. |
+| `cache.get_tree(digest, path)` | Restores a stored file or directory, such as an action output, at a path. |
+| `RemoteAction::input(path, digest)` | Places stored content at a path relative to the action root. |
+| `RemoteAction::output(path)` | Declares a file or directory the command produces. |
+| `RemoteAction::cache_policy(policy)` | `ReadWrite` by default; `WriteOnly` always runs and stores the result; `Off` neither reads nor stores, for commands that are not reproducible. |
+| `Compute::with_state_root(path)` | Keeps cleanup records for remote sandboxes under `path` instead of the user data directory. |
+
+Only successful results are stored. Every `Compute` in a process shares one
+local memory budget, and each `run()` call has its own retry budget for
+infrastructure failures. Output is returned when the action finishes; it is
+not streamed while the command runs.
+
 ## Errors and types
 
 The crate root re-exports the types an embedder needs:
@@ -211,7 +275,9 @@ The crate root re-exports the types an embedder needs:
 | `TuistCacheConfig` | Configures a manually constructed Tuist cache provider. |
 | `ActionKeyBuilder` | Builds a versioned action digest from ordered, labeled inputs. |
 | `Result<T>` | Result alias for every fallible SDK operation. |
-| `Error` | Reports invalid digest strings and cache failures. |
+| `Compute`, `RemoteAction`, `Run`, `CachePolicy` | Run an action remotely and read its outcome. |
+| `RemoteExecution` | Names an execution provider for `Compute::new`. |
+| `Error` | Reports invalid digests and paths, cache and execution failures, and actions no provider can run. |
 
 Use `digest_from_hex(hex)` when a digest crosses a string boundary, such as
 structured data, configuration, or another process. It accepts 64-character

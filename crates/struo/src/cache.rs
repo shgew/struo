@@ -14,6 +14,39 @@ pub enum Error {
     /// The underlying local or remote cache failed.
     #[error(transparent)]
     Cache(#[from] struo_cas::Error),
+    /// Struo could not stage, run, or capture an action.
+    #[error(transparent)]
+    Execution(#[from] struo_core::Error),
+    /// The workspace or user configuration could not be resolved.
+    #[error(transparent)]
+    Configuration(#[from] struo_frontend::Error),
+    /// A path was absolute, escaped its root, or was otherwise not a
+    /// relative path inside the action root.
+    #[error("invalid action path `{path}`: {message}")]
+    InvalidPath {
+        /// The path as given.
+        path: String,
+        /// Why it was rejected.
+        message: String,
+    },
+    /// No provider in the pool can run the action; each entry names a
+    /// provider and why it was skipped.
+    #[error("no execution provider can run this action: {}", describe_rejections(.rejections))]
+    Unplaceable {
+        /// Provider names and their reasons, in pool order.
+        rejections: Vec<(String, String)>,
+    },
+}
+
+fn describe_rejections(rejections: &[(String, String)]) -> String {
+    if rejections.is_empty() {
+        return "the pool is empty".into();
+    }
+    rejections
+        .iter()
+        .map(|(provider, reason)| format!("`{provider}`: {reason}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Embeddable Struo cache client.
@@ -169,6 +202,73 @@ impl Cache {
                 source,
             })?;
         self.put_stream(file).await
+    }
+
+    /// Store a file or a whole directory, with executable modes and safe
+    /// symbolic links, and return the digest an action input takes.
+    pub async fn put_tree(&self, path: impl AsRef<Path>) -> Result<Digest> {
+        let path = path.as_ref();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| Error::InvalidPath {
+                path: path.display().to_string(),
+                message: "must name a file or directory".into(),
+            })?;
+        let parent = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let output =
+            struo_core::WorkspacePath::try_from(name).map_err(|error| Error::InvalidPath {
+                path: path.display().to_string(),
+                message: error.to_string(),
+            })?;
+        let captured = struo_core::capture_outputs_admitted(
+            std::slice::from_ref(&output),
+            parent,
+            &self.cache,
+            struo_core::OutputSymlinkMode::default(),
+            None,
+        )
+        .await?;
+        captured
+            .get(output.as_str())
+            .copied()
+            .ok_or_else(|| Error::InvalidPath {
+                path: path.display().to_string(),
+                message: "does not exist".into(),
+            })
+    }
+
+    /// Restore a file or directory stored by [`Cache::put_tree`] or
+    /// produced as an action output at `path`.
+    pub async fn get_tree(&self, digest: Digest, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| Error::InvalidPath {
+                path: path.display().to_string(),
+                message: "must name a file or directory".into(),
+            })?;
+        let parent = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|source| struo_cas::Error::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        let tree = ActionResult {
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+            outputs: [(name.to_string(), digest)].into(),
+        };
+        Ok(struo_core::materialize_outputs(&tree, parent, &self.cache).await?)
     }
 
     /// Read a blob by digest.

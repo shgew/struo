@@ -5,7 +5,9 @@ action results in a local or shared Struo cache from your own application.
 
 Use the [command line](/reference/cli/) instead when the goal is to execute
 scripts, build targets, run tests, or manage runtime sessions. The cache entry
-points do not execute commands or load the repository graph. JavaScript also
+points do not execute commands or load the repository graph. The Rust SDK can
+also [run single actions remotely](/guide/sdk/rust#run-actions-remotely) on a
+configured execution provider. JavaScript also
 offers a separate [browser execution entry point](/guide/sdk/javascript#browser-execution)
 for same-origin tab handlers and OAuth2-authenticated GitLab pipelines.
 
