@@ -22,14 +22,51 @@ impl fmt::Debug for JobserverSlot {
             Self::Disabled => formatter.write_str("Disabled"),
             Self::Active(jobserver) => formatter
                 .debug_tuple("Active")
-                .field(&jobserver.auth())
+                .field(&jobserver.fifo_path())
                 .finish(),
         }
     }
 }
 
+/// What one child process needs to join the jobserver: the `MAKEFLAGS`
+/// fragment and, where children receive the jobserver as inherited
+/// descriptors, the descriptor to inherit. The descriptor is close-on-exec
+/// here and must stay open until the child is spawned.
+pub(crate) struct JobserverClient {
+    pub(crate) makeflags: String,
+    #[cfg(target_os = "linux")]
+    pub(crate) descriptor: std::fs::File,
+}
+
+#[cfg(target_os = "linux")]
+impl JobserverClient {
+    pub(crate) fn raw_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.descriptor.as_raw_fd()
+    }
+
+    /// Keep the descriptor open across `exec` in the forked child only.
+    pub(crate) fn inherit_on_exec(&self, command: &mut tokio::process::Command) {
+        let fd = self.raw_fd();
+        // SAFETY: fcntl is async-signal-safe, and the caller keeps `self`
+        // alive until the spawn returns.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
 impl JobserverSlot {
-    pub(super) fn auth(&mut self, capacity: usize, used_cpu_slots: usize) -> Option<String> {
+    pub(super) fn client(
+        &mut self,
+        capacity: usize,
+        used_cpu_slots: usize,
+    ) -> Option<JobserverClient> {
         if matches!(self, Self::Uninitialized) {
             *self = match Jobserver::create(capacity, used_cpu_slots) {
                 Some(jobserver) => Self::Active(jobserver),
@@ -39,7 +76,7 @@ impl JobserverSlot {
         match self {
             Self::Active(jobserver) => {
                 jobserver.sync(used_cpu_slots);
-                Some(jobserver.auth().to_owned())
+                jobserver.client()
             }
             Self::Uninitialized | Self::Disabled => None,
         }
@@ -59,11 +96,20 @@ impl JobserverSlot {
 /// sits in the FIFO so cooperating tools (`rustc`, `make`, `cc`, etc.) can fan
 /// out across idle cores without oversubscribing when the scheduler already
 /// saturates the machine.
+///
+/// GNU Make before 4.4 rejects the `fifo:` auth form and stops with
+/// "invalid --jobserver-auth string", so on Linux, where Struo can hand
+/// children inherited descriptors, they get the FIFO as a descriptor pair,
+/// which every GNU Make and the Rust `jobserver` client accept.
 #[cfg(unix)]
 pub(super) struct Jobserver {
     _dir: tempfile::TempDir,
-    auth: String,
+    fifo_path: String,
     file: std::fs::File,
+    /// Blocking descriptor shared with children, separate from `file` so a
+    /// child changing its flags cannot affect the pool's own reads.
+    #[cfg(target_os = "linux")]
+    client: std::fs::File,
     capacity: usize,
     drained: usize,
 }
@@ -99,6 +145,12 @@ impl Jobserver {
             .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(&fifo_path)
             .ok()?;
+        #[cfg(target_os = "linux")]
+        let client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo_path)
+            .ok()?;
         let initial_drained = initial_used.min(capacity);
         let initial_tokens = capacity - initial_drained;
         let written = write_tokens(&mut file, initial_tokens);
@@ -107,15 +159,38 @@ impl Jobserver {
         }
         Some(Self {
             _dir: dir,
-            auth: format!("--jobserver-auth=fifo:{path_str}"),
+            fifo_path: path_str.to_owned(),
             file,
+            #[cfg(target_os = "linux")]
+            client,
             capacity,
             drained: initial_drained,
         })
     }
 
-    pub(super) fn auth(&self) -> &str {
-        &self.auth
+    pub(super) fn fifo_path(&self) -> &str {
+        &self.fifo_path
+    }
+
+    #[cfg(target_os = "linux")]
+    fn client(&self) -> Option<JobserverClient> {
+        use std::os::fd::AsRawFd;
+
+        let descriptor = self.client.try_clone().ok()?;
+        let fd = descriptor.as_raw_fd();
+        Some(JobserverClient {
+            makeflags: format!("--jobserver-fds={fd},{fd} --jobserver-auth={fd},{fd}"),
+            descriptor,
+        })
+    }
+
+    /// Apple's GNU Make 3.81 ignores the unknown `--jobserver-auth` option and
+    /// builds serially, while GNU Make 4.4 and later share the FIFO.
+    #[cfg(not(target_os = "linux"))]
+    fn client(&self) -> Option<JobserverClient> {
+        Some(JobserverClient {
+            makeflags: format!("--jobserver-auth=fifo:{}", self.fifo_path),
+        })
     }
 
     pub(super) fn sync(&mut self, used_cpu_slots: usize) {
@@ -188,8 +263,12 @@ impl Jobserver {
         None
     }
 
-    pub(super) fn auth(&self) -> &str {
+    pub(super) fn fifo_path(&self) -> &str {
         ""
+    }
+
+    fn client(&self) -> Option<JobserverClient> {
+        None
     }
 
     pub(super) fn sync(&mut self, _used_cpu_slots: usize) {}
@@ -205,10 +284,7 @@ mod tests {
     use super::*;
     use crate::{ResourceLimits, ResourcePool, ResourceRequest};
 
-    fn open_client(auth: &str) -> std::fs::File {
-        let path = auth
-            .strip_prefix("--jobserver-auth=fifo:")
-            .expect("fifo auth prefix");
+    fn open_client(path: &str) -> std::fs::File {
         OpenOptions::new()
             .read(true)
             .write(true)
@@ -234,7 +310,7 @@ mod tests {
     #[test]
     fn tokens_track_used_slots_and_rebalance_borrowed_tokens() {
         let mut js = Jobserver::create(4, 1).expect("jobserver created");
-        let mut client = open_client(js.auth());
+        let mut client = open_client(js.fifo_path());
 
         // 1 slot used -> 3 tokens available for children to borrow.
         assert_eq!(drain_all(&mut client), 3);
@@ -259,8 +335,12 @@ mod tests {
     async fn pool_keeps_fifo_tokens_aligned_with_active_cpu_permits() {
         let pool = Arc::new(ResourcePool::new(ResourceLimits::new(3, 0)));
         let p1 = pool.acquire(ResourceRequest::default()).await;
-        let auth = p1.jobserver_auth().expect("jobserver auth");
-        let mut client = open_client(&auth);
+        assert!(p1.jobserver_client().is_some());
+        let fifo = match &pool.lock_state().jobserver {
+            JobserverSlot::Active(jobserver) => jobserver.fifo_path().to_owned(),
+            _ => panic!("jobserver starts with the first cpu permit"),
+        };
+        let mut client = open_client(&fifo);
 
         // 1 of 3 slots active -> 2 tokens available.
         assert_eq!(drain_all(&mut client), 2);

@@ -86,7 +86,7 @@ impl GroupChild {
         stdout: Option<&File>,
         stderr: Option<&File>,
     ) -> io::Result<Option<Self>> {
-        Self::spawn_native_with_leases(command, stdout, stderr, &[])
+        Self::spawn_native_with_leases(command, stdout, stderr, &[], None)
     }
 
     pub(in crate::local) fn spawn_native_with_leases(
@@ -94,6 +94,7 @@ impl GroupChild {
         stdout: Option<&File>,
         stderr: Option<&File>,
         leases: &[std::sync::Arc<crate::local_state::KernelLease>],
+        inherited: Option<std::os::fd::RawFd>,
     ) -> io::Result<Option<Self>> {
         let args = std::iter::once(command.get_program())
             .chain(command.get_args())
@@ -129,11 +130,11 @@ impl GroupChild {
         #[cfg(target_os = "linux")]
         let mut actions = actions;
         #[cfg(target_os = "linux")]
-        for lease in leases {
-            actions.inherit(lease.fd())?;
+        for fd in leases.iter().map(|lease| lease.fd()).chain(inherited) {
+            actions.inherit(fd)?;
         }
         #[cfg(not(target_os = "linux"))]
-        let _ = leases;
+        let _ = (leases, inherited);
         let stdout = stdout
             .map(|fd| ChildStdout::from_std(fd.into()))
             .transpose()?;

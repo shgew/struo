@@ -571,3 +571,44 @@ async fn deny_fails_closed_without_an_enforcement_mechanism() {
         "{result:?}"
     );
 }
+
+/// GNU Make before 4.4 stops on a `fifo:` jobserver auth, so children must get
+/// the jobserver as descriptors that are open in the child and hold tokens.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn children_join_the_jobserver_through_inherited_descriptors() {
+    use std::sync::Arc;
+
+    let script = r#"
+case " $MAKEFLAGS " in
+  *" --jobserver-auth="[0-9]*,[0-9]*" "*) ;;
+  *) echo "unsupported jobserver auth: $MAKEFLAGS" >&2; exit 3 ;;
+esac
+auth=${MAKEFLAGS##*--jobserver-auth=}
+auth=${auth%% *}
+token=$(dd if="/proc/self/fd/${auth%,*}" bs=1 count=1 2>/dev/null) || exit 4
+[ -n "$token" ] || exit 5
+printf %s "$token" > "/proc/self/fd/${auth#*,}"
+"#;
+    for network in [NetworkPolicy::Unrestricted, NetworkPolicy::Deny] {
+        let (workspace, cache) = setup();
+        let resources = crate::ExecutorResources::new(Arc::new(crate::ResourcePool::new(
+            crate::ResourceLimits::new(2, 0),
+        )));
+        let permit = resources
+            .acquire(crate::Executor::Local, &crate::ResourceRequest::default())
+            .await;
+        let argv = shell(script);
+        let env = BTreeMap::new();
+        let mut action = invocation(&argv, &env, Some(10_000), network);
+        action.lease = Some(&permit);
+        let result = execute_command(action, workspace.path(), &cache)
+            .await
+            .unwrap();
+        let stderr = match result.stderr {
+            Some(digest) => String::from_utf8(cache.get_blob(&digest).await.unwrap()).unwrap(),
+            None => String::new(),
+        };
+        assert_eq!(result.exit_code, 0, "{network:?}: {stderr}");
+    }
+}

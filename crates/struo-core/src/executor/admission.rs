@@ -256,8 +256,8 @@ impl ExecutionPermit {
         self.leases.host.request()
     }
 
-    pub(crate) fn jobserver_auth(&self) -> Option<String> {
-        self.leases.host.jobserver_auth()
+    pub(crate) fn jobserver_client(&self) -> Option<crate::resources::JobserverClient> {
+        self.leases.host.jobserver_client()
     }
 
     /// Scope child process local-state lease inheritance to only the workspace

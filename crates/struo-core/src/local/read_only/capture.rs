@@ -73,6 +73,7 @@ pub async fn capture_read_only_command(
         None,
         workspace,
         None,
+        None,
     )
     .map_err(spawn_error)?;
     let stdout = group

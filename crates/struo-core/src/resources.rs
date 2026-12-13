@@ -6,5 +6,6 @@ mod queue;
 mod request;
 
 pub use limits::ResourceLimits;
+pub(crate) use pool::JobserverClient;
 pub use pool::{EvictableCache, ResourcePermit, ResourcePool};
 pub use request::{ResourceRequest, DEFAULT_ACTION_MEMORY_BYTES};

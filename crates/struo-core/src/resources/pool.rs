@@ -13,6 +13,7 @@ use crate::Result;
 mod cache;
 mod jobserver;
 pub use cache::EvictableCache;
+pub(crate) use jobserver::JobserverClient;
 
 #[derive(Debug, Default)]
 struct PoolState {
@@ -262,10 +263,10 @@ impl ResourcePool {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn jobserver_auth(&self) -> Option<String> {
+    pub(crate) fn jobserver_client(&self) -> Option<jobserver::JobserverClient> {
         let mut state = self.lock_state();
         let used = state.queue.used_cpu_slots();
-        state.jobserver.auth(self.limits.cpu_slots, used)
+        state.jobserver.client(self.limits.cpu_slots, used)
     }
 
     pub(crate) fn rebalance_jobserver(&self) {
@@ -390,10 +391,10 @@ impl ResourcePermit {
         &self.reservation.request
     }
 
-    pub(crate) fn jobserver_auth(&self) -> Option<String> {
+    pub(crate) fn jobserver_client(&self) -> Option<jobserver::JobserverClient> {
         (self.reservation.request.cpu_slots > 0
             && !self.reservation.cpu_slots_released.load(Ordering::Acquire))
-        .then(|| self.reservation.pool.jobserver_auth())
+        .then(|| self.reservation.pool.jobserver_client())
         .flatten()
     }
 

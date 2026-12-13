@@ -161,11 +161,20 @@ async fn spawn_retrying_busy(
     stderr: Option<std::fs::File>,
     workspace: &Path,
     lease_scope: Option<&crate::local_state::LeaseInheritance>,
+    jobserver: Option<&crate::resources::JobserverClient>,
 ) -> std::io::Result<GroupChild> {
     let (stdout, stderr) = (stdout.as_ref(), stderr.as_ref());
     let mut delay = std::time::Duration::from_millis(2);
     for _ in 0..BUSY_EXECUTABLE_RETRIES {
-        match spawn(command, network, stdout, stderr, workspace, lease_scope) {
+        match spawn(
+            command,
+            network,
+            stdout,
+            stderr,
+            workspace,
+            lease_scope,
+            jobserver,
+        ) {
             Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 debug!(%error, delay_ms = delay.as_millis(), "retrying busy executable");
                 tokio::time::sleep(delay).await;
@@ -174,7 +183,15 @@ async fn spawn_retrying_busy(
             result => return result,
         }
     }
-    spawn(command, network, stdout, stderr, workspace, lease_scope)
+    spawn(
+        command,
+        network,
+        stdout,
+        stderr,
+        workspace,
+        lease_scope,
+        jobserver,
+    )
 }
 
 fn spawn(
@@ -184,6 +201,7 @@ fn spawn(
     stderr: Option<&std::fs::File>,
     workspace: &Path,
     lease_scope: Option<&crate::local_state::LeaseInheritance>,
+    jobserver: Option<&crate::resources::JobserverClient>,
 ) -> std::io::Result<GroupChild> {
     let leases = match lease_scope {
         Some(crate::local_state::LeaseInheritance::Scoped(family)) => {
@@ -195,29 +213,38 @@ fn spawn(
     };
     #[cfg(target_os = "macos")]
     {
-        let _ = network;
+        let _ = (network, jobserver);
         // Avoid running libSystem fork handlers in a multithreaded process.
-        GroupChild::spawn_native_with_leases(command.as_std(), stdout, stderr, &leases)?.ok_or_else(
-            || {
+        GroupChild::spawn_native_with_leases(command.as_std(), stdout, stderr, &leases, None)?
+            .ok_or_else(|| {
                 std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
                     "local execution requires posix_spawn working-directory support",
                 )
-            },
-        )
+            })
     }
     #[cfg(not(target_os = "macos"))]
     {
+        #[cfg(not(target_os = "linux"))]
+        let _ = jobserver;
         #[cfg(all(feature = "linux-posix-spawn", target_os = "linux", target_env = "gnu"))]
         if !network.is_denied() {
-            if let Some(child) =
-                GroupChild::spawn_native_with_leases(command.as_std(), stdout, stderr, &leases)?
-            {
+            if let Some(child) = GroupChild::spawn_native_with_leases(
+                command.as_std(),
+                stdout,
+                stderr,
+                &leases,
+                jobserver.map(crate::resources::JobserverClient::raw_fd),
+            )? {
                 return Ok(child);
             }
         }
         let _ = network;
         crate::local_state::attach(command, leases);
+        #[cfg(target_os = "linux")]
+        if let Some(client) = jobserver {
+            client.inherit_on_exec(command);
+        }
         let stdio = |file: Option<&std::fs::File>| {
             file.map_or_else(
                 || Ok(Stdio::piped()),
@@ -301,13 +328,12 @@ async fn spawn_and_capture(
     } = invocation;
     let mut argv = resolve_execution_argv(argv, workspace_root);
     let mut env = resolve_execution_env(env, workspace_root);
-    if !read_only_workspace {
-        if let Some(auth) = invocation
-            .lease
-            .and_then(crate::ExecutionPermit::jobserver_auth)
-        {
-            inject_jobserver_env(&mut env, &auth);
-        }
+    let jobserver = invocation
+        .lease
+        .filter(|_| !read_only_workspace)
+        .and_then(crate::ExecutionPermit::jobserver_client);
+    if let Some(client) = &jobserver {
+        inject_jobserver_env(&mut env, &client.makeflags);
     }
     let scratch = private_outputs::prepare_scratch(invocation, &mut argv)?;
     let scratch_path = scratch.as_ref().map(|(_, path)| path);
@@ -369,6 +395,7 @@ async fn spawn_and_capture(
         stderr,
         workspace_root,
         lease_scope,
+        jobserver.as_ref(),
     )
     .await
     .map_err(|source| Error::Spawn {
