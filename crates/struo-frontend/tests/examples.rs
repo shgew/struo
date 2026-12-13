@@ -443,11 +443,14 @@ fn check_example_graph(root: &Path, slug: &str, kind: &str, entrypoint: Option<&
                     .capabilities
                     .iter()
                     .any(|capability| capability.name == "build")
-                && graph.iter().any(|promised| promised
+                && (graph.iter().any(|promised| promised
                     .deferred
                     .as_ref()
-                    .is_some_and(|expansion| expansion.owner == target.label))),
-            "example `{slug}` has no `{entrypoint}` target that owns a deferred expansion",
+                    .is_some_and(|expansion| expansion.owner == target.label))
+                    || graph
+                        .iter()
+                        .any(|generated| generated.kind == kind && generated.deferred.is_none()))),
+            "example `{slug}` has no `{entrypoint}` target that owns a deferred expansion or generates `{kind}`",
         );
     } else {
         assert!(

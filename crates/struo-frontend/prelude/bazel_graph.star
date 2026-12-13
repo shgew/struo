@@ -451,7 +451,7 @@ def _bazel_workspace_example(entrypoint = None):
         entrypoint = entrypoint,
     )
 
-_BAZEL_GENERATED_EXAMPLES = [_bazel_workspace_example()]
+_BAZEL_GENERATED_EXAMPLES = [_bazel_workspace_example("bazel_workspace")]
 
 bazel_resolved_graph = target_kind(
     docs = "Graph-resolved Bazel workspace build roots. Native tools do not select its module versions.",
