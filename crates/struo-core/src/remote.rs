@@ -15,9 +15,12 @@ mod docker;
 mod e2b;
 mod http;
 mod infrastructure;
-pub use infrastructure::with_operation_supervision;
+pub(crate) use infrastructure::scoped_state_root;
+pub use infrastructure::{with_operation_supervision, with_state_root};
 mod langsmith;
 mod lifecycle;
+mod limits;
+pub use limits::{executor_limits, static_executor_limits, ExecutorLimits};
 mod microsandbox;
 mod northflank;
 mod opensandbox;
@@ -302,6 +305,27 @@ pub(crate) async fn execute_command(
         }
         Executor::Local => unreachable!("local execution does not use a remote transport"),
     }
+}
+
+/// Bind Tuist execution to the image its service runs now when the binding
+/// does not pin one, so a worker image roll does not break it. Other
+/// bindings are returned unchanged.
+pub async fn bind_execution_image(
+    mut binding: RemoteExecution,
+    cache: &CacheProvider,
+) -> Result<RemoteExecution> {
+    if binding.environment.is_some()
+        || binding.executor.as_deref().unwrap_or(&binding.provider) != "tuist"
+    {
+        return Ok(binding);
+    }
+    let CacheProvider::Tuist(cache) = cache else {
+        return Ok(binding);
+    };
+    let execution = cache.execution().await?;
+    tracing::debug!(image = %execution.image(), "resolved Tuist execution image");
+    binding.environment = Some(execution.image().to_string());
+    Ok(binding)
 }
 
 pub(super) fn join_path(root: &str, rel: &str) -> String {

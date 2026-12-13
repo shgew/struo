@@ -58,7 +58,10 @@ mod remote;
 pub use remote::toolchain::{
     exclude_toolchain_placement, start_invocation, toolchain_placements, GuardSession,
 };
-pub use remote::with_operation_supervision;
+pub use remote::{
+    bind_execution_image, executor_limits, static_executor_limits, with_operation_supervision,
+    with_state_root, ExecutorLimits,
+};
 mod reproducibility;
 mod resource_scope;
 mod resources;

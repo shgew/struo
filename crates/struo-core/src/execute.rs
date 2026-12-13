@@ -768,11 +768,12 @@ async fn execute_command(
             _,
             _,
         ) => {
+            let state_root = remote::scoped_state_root();
             Box::pin(remote::execute_command(
                 executor,
                 remote.as_deref().expect("remote executor has a binding"),
                 remote::PreparedCommand {
-                    state_root: None,
+                    state_root: state_root.as_deref(),
                     lease: lease.clone(),
                     argv,
                     env,

@@ -54,23 +54,11 @@ pub(crate) fn resolve_execution(
 pub(crate) async fn resolve_execution_image(
     workspace: &Path,
     xdg: &Xdg,
-    mut binding: RemoteExecution,
+    binding: RemoteExecution,
 ) -> Result<RemoteExecution> {
-    if binding.environment.is_some()
-        || binding.executor.as_deref().unwrap_or(&binding.provider) != "tuist"
-    {
-        return Ok(binding);
-    }
-    let CacheProvider::Tuist(cache) = resolve(workspace, xdg)? else {
-        return Ok(binding);
-    };
-    let execution = cache
-        .execution()
+    struo_core::bind_execution_image(binding, &resolve(workspace, xdg)?)
         .await
-        .context("discovering the image Tuist remote execution runs")?;
-    tracing::debug!(image = %execution.image(), "resolved Tuist execution image");
-    binding.environment = Some(execution.image().to_string());
-    Ok(binding)
+        .context("discovering the image Tuist remote execution runs")
 }
 
 fn resolve_execution_unresolved(

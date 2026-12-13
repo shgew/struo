@@ -40,6 +40,17 @@ pub(super) async fn execute_command(
     .await
 }
 
+/// What the configured Docker daemon admits for one action.
+pub(super) async fn daemon_limits() -> Result<crate::ResourceLimits> {
+    let client = process::Client::new(
+        std::env::var_os("STRUO_DOCKER_BIN").unwrap_or_else(|| "docker".into()),
+        crate::RemoteIoLimits::default(),
+    )
+    .connect()
+    .await?;
+    capacity::limits(&client).await
+}
+
 async fn execute_with_client(
     remote: &RemoteExecution,
     mut command: PreparedCommand<'_>,

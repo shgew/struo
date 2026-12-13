@@ -51,6 +51,22 @@ pub(super) fn supervision() -> Arc<Supervision> {
     })
 }
 
+tokio::task_local! {
+    static STATE_ROOT: std::path::PathBuf;
+}
+
+/// Run `operation` with durable executor state, such as sandbox cleanup
+/// journals and retained workers, kept under `root` instead of the
+/// workspace each action stages in.
+pub async fn with_state_root<T>(root: std::path::PathBuf, operation: impl Future<Output = T>) -> T {
+    STATE_ROOT.scope(root, operation).await
+}
+
+/// The state root of the running operation, if it set one.
+pub(crate) fn scoped_state_root() -> Option<std::path::PathBuf> {
+    STATE_ROOT.try_with(Clone::clone).ok()
+}
+
 /// Run `operation` with a fresh budget and breakers of its own, so a
 /// long-lived embedder does not exhaust or reset another caller's.
 pub async fn with_operation_supervision<T>(operation: impl Future<Output = T>) -> T {

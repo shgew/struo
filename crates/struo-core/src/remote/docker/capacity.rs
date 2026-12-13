@@ -78,6 +78,11 @@ async fn read(client: &Client) -> Result<Capacity> {
     Capacity::parse(&bytes)
 }
 
+/// The budget the daemon's pool admits against: its CPUs and two thirds of its memory.
+pub(super) async fn limits(client: &Client) -> Result<ResourceLimits> {
+    Ok(read(client).await?.limits())
+}
+
 pub(super) async fn identity(client: &Client) -> Result<String> {
     Ok(read(client).await?.id)
 }

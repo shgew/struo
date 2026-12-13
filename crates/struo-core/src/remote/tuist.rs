@@ -35,7 +35,7 @@ const SMALL_INPUT_BYTES: u64 = 512 * 1024;
 /// Bytes of small inputs one upload request carries, the cache's batch size.
 const BATCH_INPUT_BYTES: u64 = 2 * 1024 * 1024;
 /// Tuist workers refuse actions that declare a longer timeout.
-const MAX_TIMEOUT: Duration = Duration::from_mins(10);
+const MAX_TIMEOUT: Duration = Duration::from_millis(super::limits::tuist_limits::MAX_TIMEOUT_MS);
 /// Largest output tree a Tuist worker returns.
 const MAX_OUTPUT_TREE_BYTES: u64 = 4 * 1024 * 1024;
 /// Search path for commands whose environment declares none. Workers resolve
@@ -43,9 +43,7 @@ const MAX_OUTPUT_TREE_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 /// Platform property that sizes the worker VM, in GB of guest memory.
 const MEMORY_PROPERTY: &str = "tuist-memory-gb";
-/// VM sizes workers offer, smallest first. Each has two vCPUs per 4 GB, and
-/// the smallest is the default, which actions get without the property.
-const VM_MEMORY_SIZES_GB: [u64; 3] = [4, 8, 16];
+use super::limits::tuist_limits::VM_MEMORY_SIZES_GB;
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// The smallest VM that holds the action's declared CPU slots and memory, or
