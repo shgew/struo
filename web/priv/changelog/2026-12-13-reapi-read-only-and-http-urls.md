@@ -14,4 +14,5 @@ storage caches. Use them for jobs that run untrusted code, such as pull
 requests from forks.
 
 A `reapi` cache can also be configured directly as `[cache_provider]` or as a
-personal default in `~/.config/struo/config.toml`.
+personal default in `~/.config/struo/config.toml`, and `username_env` and
+`password_env` send basic credentials to services that need them.

@@ -95,6 +95,8 @@ impl Cache {
                 let service = config.service;
                 let headers = struo_cas::ReapiConfig::headers_from_env(
                     service.token_env.as_deref(),
+                    service.username_env.as_deref(),
+                    service.password_env.as_deref(),
                     &service.headers_env,
                 )?;
                 CacheProvider::reapi(

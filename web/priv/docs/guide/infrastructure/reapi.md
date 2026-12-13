@@ -20,7 +20,7 @@ the outputs back by digest.
 | Remote execution | Yes, on gRPC services that implement the REAPI `Execution` service |
 | Artifact publication | No |
 | Project setup | Manual [configuration](#configuration) |
-| Authentication | [Bearer token or headers from environment variables](#authentication) |
+| Authentication | [Bearer token, basic credentials, or headers from environment variables](#authentication) |
 
 Cross-machine cache reuse is verified against bazel-remote, NativeLink, and
 Kura over gRPC, and against bazel-remote's HTTP port. Remote execution of
@@ -62,6 +62,7 @@ provider = "bazel"
 | `url` | Service endpoint. `grpcs://` uses TLS with the system's root certificates; `grpc://` connects without TLS. `https://` and `http://` select [Bazel's HTTP cache protocol](#bazel-http-caches). |
 | `instance_name` | REAPI instance name the service partitions entries by. Empty by default. gRPC only. |
 | `token_env` | Name of an environment variable holding a token sent as `authorization: Bearer <token>`. |
+| `username_env`, `password_env` | Names of environment variables holding credentials sent as `authorization: Basic`. Set both, and not `token_env`. |
 | `headers_env` | Headers mapped to the environment variables holding their values. |
 | `read_only` | Read the shared cache without publishing to it. See [untrusted jobs](#restrict-untrusted-jobs). |
 | `platform` | Platform properties each remote action requests. They are part of the action's cache key. |
@@ -94,6 +95,23 @@ kind = "reapi"
 url = "grpcs://remote.example.com"
 headers_env = { "x-api-key" = "REMOTE_API_KEY" }
 ```
+
+For a service that takes a user name and password, such as one behind a proxy
+with basic authentication, name both variables. Struo sends them as one
+`authorization: Basic` header over gRPC and HTTP alike, as Bazel does with
+credentials in a `--remote_cache` URL:
+
+```toml
+[infrastructures.bazel]
+kind = "reapi"
+url = "grpcs://remote.example.com"
+username_env = "REMOTE_CACHE_USER"
+password_env = "REMOTE_CACHE_PASSWORD"
+```
+
+Use either `token_env` or the basic credential pair, and leave `authorization`
+out of `headers_env` when you set them. A `grpc://` URL sends credentials
+without TLS, so use it only on a trusted network.
 
 Tokens are read when the command starts. A token that expires during a long
 command turns later requests into refusals.

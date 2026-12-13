@@ -329,7 +329,7 @@ platform = { OSFamily = "linux" }
     std::fs::remove_file(tmp.path().join("struo.toml")).unwrap();
     let user_config = write_user_config(
         tmp.path(),
-        "[infrastructure.cache]\nname = \"team\"\n\n[infrastructures.team]\nkind = \"reapi\"\nurl = \"grpcs://remote.example.com\"\n",
+        "[infrastructure.cache]\nname = \"team\"\n\n[infrastructures.team]\nkind = \"reapi\"\nurl = \"grpcs://remote.example.com\"\nusername_env = \"CACHE_USER\"\npassword_env = \"CACHE_PASSWORD\"\n",
     );
     let ResolvedCacheProviderConfig::Reapi(user) =
         resolve_cache_provider(tmp.path(), &user_config, None).unwrap()
@@ -337,6 +337,13 @@ platform = { OSFamily = "linux" }
         panic!("expected a personal reapi provider");
     };
     assert_eq!(user.provider_name, "team");
+    assert_eq!(
+        (
+            user.service.username_env.as_deref(),
+            user.service.password_env.as_deref()
+        ),
+        (Some("CACHE_USER"), Some("CACHE_PASSWORD"))
+    );
     assert!(!user.service.read_only);
 }
 

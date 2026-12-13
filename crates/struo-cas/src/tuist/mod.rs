@@ -51,28 +51,78 @@ pub struct ReapiConfig {
 }
 
 impl ReapiConfig {
-    /// gRPC metadata read from the environment: `token_env` becomes an
-    /// `authorization: Bearer` header, and each `headers_env` entry maps a
-    /// header name to the variable holding its value. A named variable that is
-    /// unset or empty fails instead of sending an anonymous request.
+    /// Request headers read from the environment: `token_env` becomes an
+    /// `authorization: Bearer` header, `username_env` and `password_env` an
+    /// `authorization: Basic` one, and each `headers_env` entry maps a header
+    /// name to the variable holding its value. A named variable that is unset
+    /// or empty fails instead of sending an anonymous request.
     pub fn headers_from_env<'a>(
         token_env: Option<&str>,
+        username_env: Option<&str>,
+        password_env: Option<&str>,
         headers_env: impl IntoIterator<Item = (&'a String, &'a String)>,
     ) -> Result<Vec<(String, String)>> {
+        Self::headers_from_lookup(
+            token_env,
+            username_env,
+            password_env,
+            headers_env,
+            env_token,
+        )
+    }
+
+    fn headers_from_lookup<'a>(
+        token_env: Option<&str>,
+        username_env: Option<&str>,
+        password_env: Option<&str>,
+        headers_env: impl IntoIterator<Item = (&'a String, &'a String)>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<(String, String)>> {
+        let invalid = |message: String| Error::InvalidConfig {
+            provider: "reapi",
+            message,
+        };
         let read = |name: &str| {
-            env_token(name).ok_or_else(|| Error::InvalidConfig {
-                provider: "reapi",
-                message: format!("environment variable `{name}` is not set"),
-            })
+            lookup(name).ok_or_else(|| invalid(format!("environment variable `{name}` is not set")))
         };
         let mut headers = Vec::new();
-        if let Some(name) = token_env {
-            headers.push((
-                "authorization".to_string(),
-                format!("Bearer {}", read(name)?),
-            ));
+        match (token_env, username_env, password_env) {
+            (None, None, None) => {}
+            (Some(token), None, None) => {
+                headers.push((
+                    "authorization".to_string(),
+                    format!("Bearer {}", read(token)?),
+                ));
+            }
+            (None, Some(username), Some(password)) => {
+                use base64::Engine as _;
+                let pair = format!("{}:{}", read(username)?, read(password)?);
+                headers.push((
+                    "authorization".to_string(),
+                    format!(
+                        "Basic {}",
+                        base64::engine::general_purpose::STANDARD.encode(pair)
+                    ),
+                ));
+            }
+            (Some(_), _, _) => {
+                return Err(invalid(
+                    "set `token_env` or `username_env` and `password_env`, not both".into(),
+                ))
+            }
+            _ => {
+                return Err(invalid(
+                    "`username_env` and `password_env` must be set together".into(),
+                ))
+            }
         }
         for (header, variable) in headers_env {
+            if !headers.is_empty() && header.eq_ignore_ascii_case("authorization") {
+                return Err(invalid(
+                    "`headers_env` sets `authorization`, which the credential fields already send"
+                        .into(),
+                ));
+            }
             headers.push((header.clone(), read(variable)?));
         }
         Ok(headers)
@@ -147,5 +197,65 @@ async fn remote_status_message(response: reqwest::Response) -> String {
         format!("HTTP {}", status.as_u16())
     } else {
         format!("HTTP {}: {}", status.as_u16(), body.trim())
+    }
+}
+
+#[cfg(test)]
+mod reapi_header_tests {
+    use super::ReapiConfig;
+    use std::collections::BTreeMap;
+
+    fn headers(
+        token: Option<&str>,
+        username: Option<&str>,
+        password: Option<&str>,
+        extra: &[(&str, &str)],
+    ) -> crate::Result<Vec<(String, String)>> {
+        let extra: BTreeMap<String, String> = extra
+            .iter()
+            .map(|(header, variable)| ((*header).to_string(), (*variable).to_string()))
+            .collect();
+        ReapiConfig::headers_from_lookup(token, username, password, &extra, |name| match name {
+            "USER" => Some("Aladdin".into()),
+            "PASS" => Some("open sesame".into()),
+            "TOKEN" => Some("t".into()),
+            "KEY" => Some("k".into()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn basic_credentials_become_one_authorization_header() {
+        assert_eq!(
+            headers(None, Some("USER"), Some("PASS"), &[("x-api-key", "KEY")]).unwrap(),
+            vec![
+                (
+                    "authorization".to_string(),
+                    "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==".to_string()
+                ),
+                ("x-api-key".to_string(), "k".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn conflicting_or_partial_credentials_are_rejected() {
+        for (token, username, password, extra) in [
+            (Some("TOKEN"), Some("USER"), Some("PASS"), &[][..]),
+            (None, Some("USER"), None, &[][..]),
+            (None, None, Some("PASS"), &[][..]),
+            (
+                None,
+                Some("USER"),
+                Some("PASS"),
+                &[("Authorization", "KEY")][..],
+            ),
+            (None, Some("USER"), Some("UNSET"), &[][..]),
+        ] {
+            assert!(
+                headers(token, username, password, extra).is_err(),
+                "{token:?} {username:?} {password:?} {extra:?}"
+            );
+        }
     }
 }

@@ -106,7 +106,13 @@ pub struct ReapiProviderConfig {
     /// Environment variable holding a token sent as `authorization: Bearer`.
     #[serde(default)]
     pub token_env: Option<String>,
-    /// gRPC metadata to send, mapped to the environment variables holding
+    /// Environment variable holding the user name for basic authentication.
+    #[serde(default)]
+    pub username_env: Option<String>,
+    /// Environment variable holding the password for basic authentication.
+    #[serde(default)]
+    pub password_env: Option<String>,
+    /// Headers to send, mapped to the environment variables holding
     /// their values, such as `{ "x-buildbuddy-api-key" = "BUILDBUDDY_API_KEY" }`.
     #[serde(default)]
     pub headers_env: BTreeMap<String, String>,
