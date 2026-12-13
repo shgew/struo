@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::{Error, Result};
@@ -32,10 +32,30 @@ const BREAKER_COOLDOWN: Duration = Duration::from_mins(1);
 /// Workers one action claims before its failure stands.
 const CLAIMS_PER_ACTION: u32 = 3;
 
-/// The invocation's budget and breakers.
-pub(super) fn supervision() -> &'static Supervision {
-    static SUPERVISION: OnceLock<Supervision> = OnceLock::new();
-    SUPERVISION.get_or_init(|| Supervision::new(RETRY_ATTEMPTS, RETRY_TIME, BREAKER_COOLDOWN))
+tokio::task_local! {
+    static OPERATION: Arc<Supervision>;
+}
+
+/// The budget and breakers of the running operation, or the process-wide
+/// ones the command line resets per invocation.
+pub(super) fn supervision() -> Arc<Supervision> {
+    static SUPERVISION: OnceLock<Arc<Supervision>> = OnceLock::new();
+    OPERATION.try_with(Arc::clone).unwrap_or_else(|_| {
+        Arc::clone(SUPERVISION.get_or_init(|| {
+            Arc::new(Supervision::new(
+                RETRY_ATTEMPTS,
+                RETRY_TIME,
+                BREAKER_COOLDOWN,
+            ))
+        }))
+    })
+}
+
+/// Run `operation` with a fresh budget and breakers of its own, so a
+/// long-lived embedder does not exhaust or reset another caller's.
+pub async fn with_operation_supervision<T>(operation: impl Future<Output = T>) -> T {
+    let supervision = Supervision::new(RETRY_ATTEMPTS, RETRY_TIME, BREAKER_COOLDOWN);
+    OPERATION.scope(Arc::new(supervision), operation).await
 }
 
 pub(super) struct Supervision {
@@ -209,6 +229,20 @@ mod tests {
     }
 
     const COOLDOWN: Duration = Duration::from_secs(60);
+
+    #[tokio::test]
+    async fn each_operation_spends_its_own_budget() {
+        let exhausted = with_operation_supervision(async {
+            while supervision().spend_retry(Duration::ZERO) {}
+            supervision().spend_retry(Duration::ZERO)
+        })
+        .await;
+        let fresh =
+            with_operation_supervision(async { supervision().spend_retry(Duration::ZERO) }).await;
+
+        assert!(!exhausted);
+        assert!(fresh, "a later operation inherited a spent budget");
+    }
 
     #[test]
     fn the_budget_runs_out_of_attempts_or_time_until_the_next_invocation() {

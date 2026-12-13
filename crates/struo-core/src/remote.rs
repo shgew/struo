@@ -15,6 +15,7 @@ mod docker;
 mod e2b;
 mod http;
 mod infrastructure;
+pub use infrastructure::with_operation_supervision;
 mod langsmith;
 mod lifecycle;
 mod microsandbox;
